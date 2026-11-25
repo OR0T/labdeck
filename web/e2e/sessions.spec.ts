@@ -198,3 +198,37 @@ test("the tab bar is hidden inside a session on the phone", async ({ lab, signed
   await page.getByRole("link", { name: "뒤로" }).click();
   await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
 });
+
+test("a pane that starts waiting raises a notice that opens it, and the title counts it", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, say.user("실험을 돌려 주세요"));
+  await page.goto(`${lab.url}/settings`);
+  await expect(page).toHaveTitle("labdeck");
+  const notice = page.getByTestId("notice");
+  await expect(notice).toHaveCount(0);
+  append(transcript, say.question("q1", "같은 시드로 다시 돌릴까요?", ["예", "아니오"]));
+  await expect(notice).toContainText("main");
+  await expect(notice).toContainText("같은 시드로 다시 돌릴까요?");
+  await expect(page).toHaveTitle("(1) labdeck");
+  await notice.getByRole("link").click();
+  await expect(page).toHaveURL(/\/s\/main/);
+  await expect(page.getByTestId("conversation")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("no notice is raised for the pane on screen, and a notice goes away by itself", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, say.user("시작"));
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("conversation")).toBeVisible();
+  append(transcript, say.question("q1", "계속할까요?", ["예", "아니오"]));
+  await expect(page.getByRole("button", { name: "터미널에서 답하기" })).toBeVisible();
+  await expect(page).toHaveTitle("(1) labdeck");
+  await expect(page.getByTestId("notice")).toHaveCount(0);
+
+  lab.tmux("new-session", "-d", "-s", "other", "-n", "w", "/bin/sh");
+  const second = lab.claude("other:0.0", { pid: 5151 });
+  append(second, say.question("q2", "다른 세션의 질문", ["예", "아니오"]));
+  await expect(page.getByTestId("notice")).toContainText("다른 세션의 질문");
+  await expect(page.getByTestId("notice")).toHaveCount(0, { timeout: 8000 });
+});

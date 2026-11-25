@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, UNAUTHORIZED } from "./api";
+import { Notices } from "./notices/Notices";
 import { EventsProvider, useEvents } from "./events-context";
 import { HostContext } from "./host";
 import { Login } from "./screens/Login";
@@ -78,6 +79,7 @@ function Signed({ onSignedOut }: { onSignedOut: () => void }) {
   return (
     <>
       <ConnectionBanner />
+      <Notices />
       <Suspense fallback={null}>
         <Routes>
           <Route element={wide ? <WideShell /> : <PhoneShell />}>
