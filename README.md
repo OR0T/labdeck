@@ -53,6 +53,22 @@ State (password hash, signed-in devices, saved commands) is in `~/.local/share/l
 is `~/.local/state/labdeck/labdeck.log`, rotated at 10 MB with one older file kept. Passwords,
 cookies, terminal input and conversation text are not logged.
 
+## Files
+
+Anyone signed in can browse, view, download and upload files anywhere the server's user can
+read or write, the same reach as the terminal. The app has no delete, rename or move.
+
+- An upload goes to the folder on screen, up to 2 GiB, and asks before replacing a file.
+- A file attached to a Claude message is stored under `~/.local/share/labdeck/attachments` and
+  its path is written into the message. Attachments are limited to 100 MiB each and removed
+  after 30 days.
+- Typing `/` in a message suggests the commands and skills of the pane's project, of
+  `~/.claude`, and of installed plugins.
+- When a session starts waiting for an answer, the app shows a notice and counts waiting
+  sessions in the page title. It sends no notifications while it is closed.
+
+File names and contents are not logged.
+
 ## What labdeck does to tmux
 
 - A terminal opened in "fit" mode resizes that tmux window to the browser's size, like attaching
