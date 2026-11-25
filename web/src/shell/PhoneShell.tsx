@@ -16,6 +16,7 @@ export function PhoneShell() {
             {strings.nav.today}
           </NavLink>
           <NavLink to="/sessions">{strings.nav.sessions}</NavLink>
+          <NavLink to="/files">{strings.nav.files}</NavLink>
         </nav>
       )}
     </div>

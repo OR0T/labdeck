@@ -37,6 +37,9 @@ export class Lab {
   get claudeDir() {
     return join(this.dir, "claude");
   }
+  get home() {
+    return join(this.dir, "home");
+  }
   get procDir() {
     return join(this.dir, "proc");
   }
@@ -56,13 +59,15 @@ export class Lab {
     this.port ||= await freePort();
     mkdirSync(this.claudeDir, { recursive: true });
     mkdirSync(this.procDir, { recursive: true });
+    mkdirSync(this.home, { recursive: true });
     this.server = spawn(
       BINARY,
       [
         "serve", "--port", String(this.port), "--tmux", TMUX, "--tmux-socket", this.socket,
         "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir,
       ],
-      { stdio: "ignore" },
+      // Its own home, so the file browser never starts in the real one.
+      { stdio: "ignore", env: { ...process.env, HOME: this.home } },
     );
     for (let attempt = 0; attempt < 100; attempt++) {
       try {

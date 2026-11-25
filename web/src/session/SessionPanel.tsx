@@ -10,6 +10,8 @@ import { ActionSheet, Dialog } from "../ui/Dialog";
 import "./session.css";
 
 // The terminal emulator is the heaviest part of the app; fetch it when a terminal is first shown.
+import { folderUrl } from "../files/format";
+
 const Terminal = lazy(() => import("./Terminal"));
 const Conversation = lazy(() => import("./Conversation"));
 
@@ -166,6 +168,7 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
         <ActionSheet label={t.menu} onClose={close}>
           <div className="sheet-title">{session.name}</div>
           <button onClick={newWindow}>{t.newWindow}</button>
+          <button onClick={() => navigate(folderUrl(pane.path))}>{t.openFolder}</button>
           {onOpenBeside && (
             <button
               onClick={() => {

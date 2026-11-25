@@ -97,6 +97,8 @@ async fn responses_carry_security_headers() {
     let response = app.client.get(app.url("/api/health")).send().await.unwrap();
     let headers = response.headers();
     assert!(headers["content-security-policy"].to_str().unwrap().contains("default-src 'self'"));
+    // The web build inlines small font files as data: addresses.
+    assert!(headers["content-security-policy"].to_str().unwrap().contains("font-src 'self' data:"));
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert_eq!(headers["referrer-policy"], "no-referrer");
 }
