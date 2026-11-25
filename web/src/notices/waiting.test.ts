@@ -4,10 +4,10 @@ import { newlyWaiting, waitingCount } from "./waiting";
 
 function snap(states: Record<string, AgentState | null>): Snapshot {
   const panes = Object.entries(states).map(([id, state], index) => ({
-    id, index, command: "claude", path: "/w", width: 80, height: 24, active: index === 0, dead: false,
+    id, index, command: "claude", path: "/w", width: 80, height: 24, left: 0, top: 0, active: index === 0, dead: false,
     agent: state ? { kind: "claude" as const, state, summary: `summary of ${id}`, since: 1 } : null,
   }));
-  return { sessions: [{ id: "$0", name: "main", activity: 1, windows: [{ id: "@0", index: 0, name: "w", active: true, activity: 1, panes }] }] };
+  return { sessions: [{ id: "$0", name: "main", activity: 1, windows: [{ id: "@0", index: 0, name: "w", active: true, activity: 1, width: 80, height: 24, zoomed: false, panes }] }] };
 }
 
 describe("newlyWaiting", () => {

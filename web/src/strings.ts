@@ -74,6 +74,7 @@ export const strings = {
     menu: "세션 메뉴",
     windows: "window",
     panes: "pane",
+    whole: "전체",
     newWindow: "새 window",
     rename: "이름 바꾸기",
     windowName: "window 이름",

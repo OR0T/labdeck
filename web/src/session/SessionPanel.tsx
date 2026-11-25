@@ -4,7 +4,8 @@ import { api, ApiError, idPath, type Pane, type Snapshot, type TmuxWindow } from
 import { useEvents } from "../events-context";
 import { readPref, removePref, writePref } from "../prefs";
 import { PaneRows } from "./PaneRows";
-import { pick, type Wanted } from "./select";
+import { pick, showsWhole, type Wanted } from "./select";
+import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { ActionSheet, Dialog } from "../ui/Dialog";
 import "./session.css";
@@ -13,6 +14,7 @@ import "./session.css";
 import { folderUrl } from "../files/format";
 
 const Terminal = lazy(() => import("./Terminal"));
+const WindowTiles = lazy(() => import("./WindowTiles"));
 const Conversation = lazy(() => import("./Conversation"));
 
 const t = strings.session;
@@ -61,10 +63,21 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
   const windowId = choice?.window.id;
   const paneId = choice?.pane.id;
   const isBeside = Boolean(beside);
+  const wide = useWide();
+  // A split window is shown as tmux lays it out, unless one pane was asked for. A pane with
+  // an agent still opens as its conversation first.
+  const split = choice ? choice.window.panes.length > 1 : false;
+  const whole =
+    choice && !beside?.native && (target.view === "whole" || !choice.pane.agent)
+      ? showsWhole(choice.window, target, readPref<Wanted>(prefKey, {}), wide)
+      : false;
 
   useEffect(() => {
-    if (windowId && paneId && !isBeside) writePref(prefKey, { window: windowId, pane: paneId });
-  }, [prefKey, windowId, paneId, isBeside]);
+    if (!windowId || !paneId || isBeside) return;
+    // What a split window showed is remembered only while looking at a split window.
+    const before = readPref<Wanted>(prefKey, {});
+    writePref(prefKey, { window: windowId, pane: paneId, whole: split ? whole : before.whole });
+  }, [prefKey, windowId, paneId, isBeside, split, whole]);
 
   if (!snapshot) return null;
   if (!session || !choice) {
@@ -131,10 +144,10 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
         <h1 className="ellipsis">{session.name}</h1>
         {pane.agent && (
           <div className="seg" role="group" aria-label={t.view}>
-            <button aria-pressed={view === "chat"} onClick={() => show({ view: undefined })}>
+            <button aria-pressed={view === "chat" && !whole} onClick={() => show({ view: undefined })}>
               {t.chat}
             </button>
-            <button aria-pressed={view === "term"} onClick={() => show({ view: "term" })}>
+            <button aria-pressed={view === "term" && !whole} onClick={() => show({ view: "term" })}>
               {t.terminal}
             </button>
           </div>
@@ -147,12 +160,18 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
         session={session}
         window={window}
         pane={pane}
+        whole={whole}
+        onWhole={() => show({ p: undefined, view: "whole" })}
         onPick={onPick}
         onNewWindow={newWindow}
         onWindowMenu={(w) => setAsking({ kind: "window-menu", window: w })}
       />
       <div className="session-body">
-        {view === "chat" ? (
+        {whole ? (
+          <Suspense fallback={null}>
+            <WindowTiles key={window.id} window={window} />
+          </Suspense>
+        ) : view === "chat" ? (
           <Suspense fallback={null}>
             <Conversation key={pane.id} pane={pane.id} state={pane.agent?.state ?? null} onOpenTerminal={() => show({ view: "term" })} />
           </Suspense>

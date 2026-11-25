@@ -442,3 +442,28 @@ async fn a_pane_nobody_watches_keeps_running() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn tile_mode_sizes_the_window_and_keeps_its_split() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-h", "-t", "base:"]);
+    let (left, right) = (pane_of(&tmux, "base:.0"), pane_of(&tmux, "base:.1"));
+    let app = app_on(&tmux).await;
+    // The window is shown as tmux lays it out: one socket per pane, and none of them zooms.
+    let mut first = app.ws(&format!("{}&cols=101&rows=31", term_path(&left, "tile"))).await;
+    let reset = next_text(&mut first, "reset", Duration::from_secs(3)).await;
+    assert_eq!(zoomed(&tmux, "base:"), "0");
+    assert_eq!(window_size(&tmux, "base:"), "101x31");
+    let half = |reset: &Value, whole: u64| reset["cols"].as_u64().unwrap().abs_diff(whole / 2) <= 1;
+    assert!(half(&reset, 101), "the pane keeps its half of the window: {reset}");
+    let mut second = open(&app, &right, "tile").await;
+    let reset = next_text(&mut second, "reset", Duration::from_secs(3)).await;
+    assert!(half(&reset, 101), "{reset}");
+    assert_eq!(window_size(&tmux, "base:"), "101x31", "a tile that names no size leaves the window as it is");
+
+    // The window is sized again through one tile; every tile is drawn again at its new size.
+    first.send(Message::Text(json!({"type": "resize", "cols": 81, "rows": 25}).to_string().into())).await.unwrap();
+    assert!(half(&next_text(&mut first, "reset", Duration::from_secs(3)).await, 81));
+    assert!(half(&next_text(&mut second, "reset", Duration::from_secs(3)).await, 81));
+    assert_eq!(zoomed(&tmux, "base:"), "0");
+}

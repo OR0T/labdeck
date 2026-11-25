@@ -2,7 +2,7 @@
 
 import { announceSignedOut, askIfSignedOut, SIGNED_OUT, silenceWatch, type SilenceWatch } from "../live";
 
-export type TermMode = "fit" | "native";
+export type TermMode = "fit" | "native" | "tile";
 
 export interface TermHandlers {
   /** The server is about to resend the whole screen at this size. */
@@ -43,7 +43,7 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
   function connect() {
     timer = null;
     const query = new URLSearchParams({ pane, mode });
-    const wanted = mode === "fit" ? size() : null;
+    const wanted = mode === "native" ? null : size();
     if (wanted) {
       query.set("cols", String(wanted.cols));
       query.set("rows", String(wanted.rows));

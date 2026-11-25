@@ -25,6 +25,11 @@ pub struct Window {
     pub name: String,
     pub active: bool,
     pub activity: i64,
+    /// In cells.
+    pub width: u32,
+    pub height: u32,
+    /// One pane fills the window for now (tmux's own zoom).
+    pub zoomed: bool,
     pub panes: Vec<Pane>,
 }
 
@@ -36,6 +41,9 @@ pub struct Pane {
     pub path: String,
     pub width: u32,
     pub height: u32,
+    /// Where the pane starts inside its window, in cells.
+    pub left: u32,
+    pub top: u32,
     pub active: bool,
     pub dead: bool,
     pub agent: Option<Agent>,
@@ -56,10 +64,11 @@ pub struct Agent {
 
 // A separator that cannot appear in a tmux name; tmux prints it unchanged.
 const SEP: char = '\x1f';
-const FIELDS: [&str; 17] = [
+const FIELDS: [&str; 22] = [
     "session_id", "session_name", "session_activity", "window_id", "window_index", "window_name",
     "window_active", "window_activity", "pane_id", "pane_index", "pane_current_command",
     "pane_current_path", "pane_pid", "pane_width", "pane_height", "pane_active", "pane_dead",
+    "pane_left", "pane_top", "window_width", "window_height", "window_zoomed_flag",
 ];
 
 pub fn format() -> String {
@@ -96,6 +105,8 @@ pub fn parse(text: &str) -> Snapshot {
             pid: number(12),
             width: number(13),
             height: number(14),
+            left: number(17),
+            top: number(18),
             active: f[15] == "1",
             dead: f[16] == "1",
             agent: None,
@@ -116,6 +127,9 @@ pub fn parse(text: &str) -> Snapshot {
                 name: f[5].to_string(),
                 active: f[6] == "1",
                 activity: f[7].parse().unwrap_or(0),
+                width: number(19),
+                height: number(20),
+                zoomed: f[21] == "1",
                 panes: Vec::new(),
             });
         }

@@ -31,6 +31,9 @@ pub enum Mode {
     Fit,
     /// The window keeps its size; the viewer scrolls.
     Native,
+    /// One pane of a split window that is shown whole: the window is resized to the
+    /// viewer's screen through any of its panes, and no pane is zoomed.
+    Tile,
 }
 
 impl Mode {
@@ -38,6 +41,7 @@ impl Mode {
         match self {
             Mode::Fit => "fit",
             Mode::Native => "native",
+            Mode::Tile => "tile",
         }
     }
 }
@@ -218,6 +222,7 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
         return;
     };
     let fit = params.mode == Mode::Fit;
+    let sizes = params.mode != Mode::Native;
     if fit {
         registry.enter_fit(&place, &pane).await;
     }
@@ -228,7 +233,7 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
         send_closed(&mut socket, "gone").await;
         return;
     };
-    if let (true, Some(cols), Some(rows)) = (fit, params.cols, params.rows) {
+    if let (true, Some(cols), Some(rows)) = (sizes, params.cols, params.rows) {
         if valid_size(cols, rows) {
             control.resize(&place.window, cols, rows).await;
             // The screen was captured at the old size; take it again.
@@ -279,7 +284,7 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                 match incoming {
                     Some(Ok(Message::Binary(bytes))) => control.input(&pane, &bytes),
                     Some(Ok(Message::Text(text))) => {
-                        if let (true, Ok(Incoming::Resize { cols, rows })) = (fit, serde_json::from_str(&text)) {
+                        if let (true, Ok(Incoming::Resize { cols, rows })) = (sizes, serde_json::from_str(&text)) {
                             if valid_size(cols, rows) {
                                 control.resize(&place.window, cols, rows).await;
                                 registry.release_viewer_only(&control, &pane, subscription.id);

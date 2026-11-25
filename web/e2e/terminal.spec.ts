@@ -268,3 +268,43 @@ test("Hangul typed on the terminal itself arrives as whole syllables", async ({ 
   await expect(screen(page)).not.toContainText("ㅎ");
   expect(lab.screen("main:0.0")).not.toContain("ㄱ");
 });
+
+test("a split window is shown as tmux lays it out", async ({ lab, signedIn: page }) => {
+  lab.tmux("split-window", "-h", "-d", "-t", "main:0", "/bin/sh");
+  const [left, right] = lab.tmux("list-panes", "-t", "main:0", "-F", "#{pane_id}").split("\n");
+  lab.tmux("send-keys", "-t", left, "echo LEFT-$((1+1))", "Enter");
+  lab.tmux("send-keys", "-t", right, "echo RIGHT-$((2+2))", "Enter");
+  await page.goto(`${lab.url}/s/main?view=whole`);
+  const tile = (pane: string) => page.locator(`[data-testid="tile"][data-pane="${pane}"]`);
+  await expect(tile(left)).toContainText("LEFT-2");
+  await expect(tile(right)).toContainText("RIGHT-4");
+  await expect(page.getByRole("tab", { name: "전체" })).toHaveAttribute("aria-selected", "true");
+  // No pane is zoomed, and the panes sit side by side as in tmux.
+  expect(lab.tmux("display-message", "-p", "-t", "main:0", "#{window_zoomed_flag}")).toBe("0");
+  await expect.poll(async () => ((await tile(right).boundingBox())?.x ?? 0) > ((await tile(left).boundingBox())?.x ?? 0) + 50).toBe(true);
+  await expect
+    .poll(async () => {
+      const [a, b] = [(await tile(left).boundingBox())!, (await tile(right).boundingBox())!];
+      return Math.abs(a.y - b.y) < 2 && b.x >= a.x + a.width;
+    })
+    .toBe(true);
+
+  // The keys go to the pane that was touched last.
+  await tile(right).locator(".xterm-screen").click();
+  await expect(tile(right)).toHaveAttribute("data-active", "true");
+  await page.keyboard.type("echo typed-$((3+3))");
+  await page.keyboard.press("Enter");
+  await expect(tile(right)).toContainText("typed-6");
+  await expect(tile(left)).not.toContainText("typed-6");
+  await line(page).fill("echo lined-$((4+4))");
+  await line(page).press("Enter");
+  await expect(tile(right)).toContainText("lined-8");
+
+  // One pane alone is tmux's own zoom, and going back to the whole undoes it.
+  await page.getByRole("tablist", { name: "pane" }).getByRole("tab").nth(1).click();
+  await expect(terminal(page)).toHaveAttribute("data-pane", left);
+  await expect.poll(() => lab.tmux("display-message", "-p", "-t", "main:0", "#{window_zoomed_flag}")).toBe("1");
+  await page.getByRole("tab", { name: "전체" }).click();
+  await expect(page.getByTestId("tile")).toHaveCount(2);
+  await expect.poll(() => lab.tmux("display-message", "-p", "-t", "main:0", "#{window_zoomed_flag}")).toBe("0");
+});

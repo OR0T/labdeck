@@ -18,6 +18,9 @@ export interface Pane {
   path: string;
   width: number;
   height: number;
+  /** Where the pane starts inside its window, in cells. */
+  left: number;
+  top: number;
   active: boolean;
   dead: boolean;
   agent: Agent | null;
@@ -29,6 +32,11 @@ export interface TmuxWindow {
   name: string;
   active: boolean;
   activity: number;
+  /** In cells. */
+  width: number;
+  height: number;
+  /** One pane fills the window for now (tmux's own zoom). */
+  zoomed: boolean;
   panes: Pane[];
 }
 

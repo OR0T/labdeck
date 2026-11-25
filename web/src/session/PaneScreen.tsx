@@ -1,0 +1,243 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { Terminal as Xterm } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import "@fontsource/jetbrains-mono/400.css";
+import "@fontsource/jetbrains-mono/700.css";
+import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { terminalFontSize } from "../prefs";
+import { strings } from "../strings";
+import { terminalColours, THEME_CHANGED } from "../theme";
+import { bytes } from "./keys";
+import { termSocket, type TermMode } from "./termSocket";
+import { wireTyping } from "./typing";
+import "./terminal.css";
+
+const t = strings.terminal;
+const RESIZE_WAIT_MS = 150;
+const FONT_WAIT_MS = 1500;
+
+/** What the keys below a terminal need from the screen they type into. */
+export interface PaneHandle {
+  send(text: string): void;
+  /** Sends what the field on the terminal still holds. */
+  flush(): void;
+  applicationCursor(): boolean;
+  focus(): void;
+}
+
+interface Props {
+  pane: string;
+  mode: TermMode;
+  handle?: Ref<PaneHandle | null>;
+  /** Whether the on-screen Ctrl button is armed, and what to do once it was used. */
+  ctrl: () => boolean;
+  ctrlUsed: () => void;
+  onSize?: (size: { cols: number; rows: number } | null) => void;
+  onClosed?: (closed: boolean) => void;
+  /** The keyboard came to this screen. */
+  onActive?: () => void;
+  /** In tile mode: the space the whole window is fitted to. Given to one tile only. */
+  fitTo?: () => HTMLElement | null;
+  /** The size of one character cell, once known. */
+  onCell?: (width: number, height: number) => void;
+}
+
+/** One tmux pane's screen, live, with the keyboard when it is clicked. */
+export function PaneScreen(props: Props) {
+  const { pane, mode } = props;
+  const host = useRef<HTMLDivElement>(null);
+  const handle = useRef<PaneHandle | null>(null);
+  const now = useRef(props);
+  now.current = props;
+  const leads = Boolean(props.fitTo);
+  useImperativeHandle(props.handle, () => ({
+    send: (text) => handle.current?.send(text),
+    flush: () => handle.current?.flush(),
+    applicationCursor: () => handle.current?.applicationCursor() ?? false,
+    focus: () => handle.current?.focus(),
+  }));
+
+  useEffect(() => {
+    let cancelled = false;
+    let teardown = () => {};
+    const fontSize = terminalFontSize();
+    // The cell width is measured once, when the terminal opens, so the font must be there first.
+    const fonts = document.fonts
+      ? Promise.race([document.fonts.load(`${fontSize}px "JetBrains Mono"`), new Promise((done) => setTimeout(done, FONT_WAIT_MS))])
+      : Promise.resolve();
+    fonts.catch(() => {}).then(() => {
+      if (!cancelled) teardown = start(host.current!, fontSize);
+    });
+    return () => {
+      cancelled = true;
+      teardown();
+    };
+  }, [pane, mode, leads]);
+
+  function start(element: HTMLDivElement, fontSize: number): () => void {
+    const style = getComputedStyle(document.documentElement);
+    const term = new Xterm({
+      fontFamily: style.getPropertyValue("--font-term").trim(),
+      fontSize,
+      scrollback: 5000,
+      cursorBlink: false,
+      allowProposedApi: true,
+      // Also the width of the scrollbar, which the fit calculation leaves free.
+      overviewRuler: { width: 6 },
+      theme: terminalColours(),
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
+    term.open(element);
+    // Typing on the terminal goes to a field of our own, placed at the cursor so a syllable
+    // being composed shows where it will land. The emulator's hidden field splits Hangul
+    // into jamo on iPad, so it is never given the keyboard.
+    if (term.textarea) term.textarea.disabled = true;
+    const capture = document.createElement("textarea");
+    capture.className = "term-capture";
+    capture.rows = 1;
+    capture.setAttribute("aria-label", t.capture);
+    for (const [name, value] of [["autocapitalize", "off"], ["autocorrect", "off"], ["autocomplete", "off"], ["spellcheck", "false"]]) capture.setAttribute(name, value);
+    term.element!.append(capture);
+    const typing = wireTyping(capture, {
+      direct: () => true,
+      send: (text) => link.send(bytes(text)),
+      ctrl: () => now.current.ctrl(),
+      ctrlUsed: () => now.current.ctrlUsed(),
+      applicationCursor: () => term.modes.applicationCursorKeysMode,
+      bracketedPaste: () => term.modes.bracketedPasteMode,
+    });
+    const place = () => {
+      const screen = term.element!.querySelector<HTMLElement>(".xterm-screen");
+      if (!screen || !term.cols || !term.rows) return;
+      const cursor = term.buffer.active;
+      capture.style.left = `${screen.offsetLeft + (cursor.cursorX * screen.clientWidth) / term.cols}px`;
+      capture.style.top = `${screen.offsetTop + (cursor.cursorY * screen.clientHeight) / term.rows}px`;
+      capture.style.height = `${screen.clientHeight / term.rows}px`;
+    };
+    const moved = term.onCursorMove(place);
+    const filled = () => capture.classList.toggle("filled", capture.value !== "");
+    const active = (on: boolean) => () => (term.options.cursorInactiveStyle = on ? "block" : "outline");
+    const lit = active(true);
+    const onFocus = () => {
+      lit();
+      now.current.onActive?.();
+    };
+    const onBlur = active(false);
+    // A click, not a drag: selecting text or scrolling does not ask for the keyboard.
+    const toCapture = () => {
+      place();
+      capture.focus({ preventScroll: true });
+    };
+    capture.addEventListener("input", filled);
+    capture.addEventListener("compositionend", filled);
+    capture.addEventListener("focus", onFocus);
+    capture.addEventListener("blur", onBlur);
+    element.addEventListener("click", toCapture);
+    // With a mouse there is a keyboard: typing works without a click first.
+    if (mode !== "tile" && matchMedia("(pointer: fine)").matches && !document.activeElement?.matches("input, textarea")) toCapture();
+    now.current.onClosed?.(false);
+    now.current.onSize?.(null);
+
+    const cell = () => {
+      const screen = term.element?.querySelector<HTMLElement>(".xterm-screen");
+      return screen && screen.clientWidth && term.cols && term.rows ? { w: screen.clientWidth / term.cols, h: screen.clientHeight / term.rows } : null;
+    };
+    // A tile that leads sizes the whole window to the space all the tiles share.
+    const windowSize = () => {
+      const space = now.current.fitTo?.();
+      const each = cell();
+      if (!space || !each) return null;
+      return { cols: Math.floor(space.clientWidth / each.w), rows: Math.floor(space.clientHeight / each.h) };
+    };
+    const wanted = () => (mode === "fit" ? (fit.proposeDimensions() ?? null) : mode === "tile" ? windowSize() : null);
+    const tellCell = () => {
+      const each = cell();
+      if (each) now.current.onCell?.(each.w, each.h);
+    };
+
+    // Output is gathered and written once per frame, so a burst costs one layout.
+    let waiting: Uint8Array[] = [];
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      if (waiting.length === 0) return;
+      const total = waiting.reduce((sum, part) => sum + part.length, 0);
+      const all = new Uint8Array(total);
+      let at = 0;
+      for (const part of waiting) {
+        all.set(part, at);
+        at += part.length;
+      }
+      waiting = [];
+      term.write(all);
+    };
+
+    const link = termSocket(pane, mode, wanted, {
+      onReset(cols, rows) {
+        waiting = [];
+        if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
+        term.reset();
+        now.current.onSize?.({ cols, rows });
+        tellCell();
+      },
+      onData(data) {
+        waiting.push(data);
+        // A hidden tab gets no animation frames; write at once so nothing piles up.
+        if (document.hidden) flush();
+        else if (!frame) frame = requestAnimationFrame(flush);
+      },
+      onClosed: () => now.current.onClosed?.(true),
+      onConnection() {},
+    });
+    handle.current = {
+      send: (text) => link.send(bytes(text)),
+      flush: () => typing.flush(),
+      applicationCursor: () => term.modes.applicationCursorKeysMode,
+      focus: toCapture,
+    };
+
+    const recolour = () => (term.options.theme = terminalColours());
+    window.addEventListener(THEME_CHANGED, recolour);
+
+    const typed = term.onData((text) => link.send(bytes(text)));
+    const binary = term.onBinary((text) => link.send(Uint8Array.from(text, (ch) => ch.charCodeAt(0))));
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let sent = "";
+    const refit = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        const next = wanted();
+        if (!next || !Number.isFinite(next.cols) || `${next.cols}x${next.rows}` === sent) return;
+        if (next.cols === term.cols && next.rows === term.rows) return;
+        sent = `${next.cols}x${next.rows}`;
+        link.resize(next.cols, next.rows);
+      }, RESIZE_WAIT_MS);
+    };
+    const observer = new ResizeObserver(refit);
+    if (mode === "fit") observer.observe(element);
+    const space = mode === "tile" ? now.current.fitTo?.() : null;
+    if (space) observer.observe(space);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener(THEME_CHANGED, recolour);
+      if (timer) clearTimeout(timer);
+      if (frame) cancelAnimationFrame(frame);
+      typed.dispose();
+      binary.dispose();
+      moved.dispose();
+      element.removeEventListener("click", toCapture);
+      typing.dispose();
+      handle.current = null;
+      link.close();
+      term.dispose();
+    };
+  }
+
+  return <div className="term-host" ref={host} />;
+}

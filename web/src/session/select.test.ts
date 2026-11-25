@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Session, TmuxWindow } from "../api";
-import { agentPlaces, isWaiting, pick, sessionPath } from "./select";
+import { agentPlaces, isWaiting, pick, sessionPath, showsWhole } from "./select";
 
 const pane = (id: string, active = false, agent: Pane["agent"] = null): Pane => ({
-  id, index: 0, command: "sh", path: "/", width: 80, height: 24, active, dead: false, agent,
+  id, index: 0, command: "sh", path: "/", width: 80, height: 24, left: 0, top: 0, active, dead: false, agent,
 });
-const win = (id: string, active: boolean, panes: Pane[]): TmuxWindow => ({ id, index: 0, name: id, active, activity: 0, panes });
+const win = (id: string, active: boolean, panes: Pane[]): TmuxWindow => ({ id, index: 0, name: id, active, activity: 0, width: 80, height: 24, zoomed: false, panes });
 const session: Session = {
   id: "$0",
   name: "main",
@@ -60,5 +60,26 @@ describe("helpers", () => {
   it("escapes names and ids in a session address", () => {
     expect(sessionPath("a b/c")).toBe("/s/a%20b%2Fc");
     expect(sessionPath("main", "@1", "%2")).toBe("/s/main?w=%401&p=%252");
+  });
+});
+
+describe("showsWhole", () => {
+  const split = win("@1", true, [pane("%1", true), pane("%2")]);
+  it("shows a split window whole on a wide screen until one pane is asked for", () => {
+    expect(showsWhole(split, {}, {}, true)).toBe(true);
+    expect(showsWhole(split, { pane: "%2" }, {}, true)).toBe(false);
+    expect(showsWhole(split, { view: "term" }, {}, true)).toBe(false);
+  });
+  it("keeps to one pane on a narrow screen unless asked", () => {
+    expect(showsWhole(split, {}, {}, false)).toBe(false);
+    expect(showsWhole(split, { view: "whole" }, {}, false)).toBe(true);
+  });
+  it("remembers that one pane was chosen last time", () => {
+    expect(showsWhole(split, {}, { whole: false }, true)).toBe(false);
+    expect(showsWhole(split, { view: "whole" }, { whole: false }, true)).toBe(true);
+    expect(showsWhole(split, {}, { whole: true }, false)).toBe(true);
+  });
+  it("has nothing to show whole for a single pane", () => {
+    expect(showsWhole(win("@2", true, [pane("%3", true)]), { view: "whole" }, {}, true)).toBe(false);
   });
 });

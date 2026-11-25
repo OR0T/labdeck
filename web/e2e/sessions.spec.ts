@@ -73,10 +73,12 @@ test("picking a window and then a pane updates the address and the body", async 
   const ids = lab.tmux("list-panes", "-t", "main:logs", "-F", "#{pane_id}").split("\n");
   await page.goto(`${lab.url}/s/main`);
   await page.getByRole("tablist", { name: "window" }).getByRole("tab", { name: /logs/ }).click();
-  await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", ids[0]);
+  // A wide screen shows the split window whole; a narrow one starts with one pane.
+  if (test.info().project.name === "tablet") await expect(page.getByTestId("tile")).toHaveCount(2);
+  else await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", ids[0]);
   const panes = page.getByRole("tablist", { name: "pane" }).getByRole("tab");
-  await expect(panes).toHaveCount(2);
-  await panes.nth(1).click();
+  await expect(panes).toHaveText([/전체/, /sh/, /sh/]);
+  await panes.nth(2).click();
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", ids[1]);
   await expect(page).toHaveURL(new RegExp(`p=${encodeURIComponent(ids[1])}`));
   // Coming back later opens the pane that was looked at last.

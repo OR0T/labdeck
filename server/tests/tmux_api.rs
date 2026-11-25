@@ -73,6 +73,9 @@ async fn snapshot_lists_sessions_windows_panes() {
     assert_eq!(pane["command"], "sh");
     assert_eq!(pane["path"], "/tmp");
     assert_eq!(pane["width"], 80);
+    // Where the pane sits in its window, for drawing a split window as tmux lays it out.
+    assert_eq!((&pane["left"], &pane["top"]), (&json!(0), &json!(0)));
+    assert_eq!((&windows[0]["width"], &windows[0]["height"], &windows[0]["zoomed"]), (&json!(80), &json!(24), &json!(false)));
     assert_eq!(pane["dead"], false);
     assert_eq!(pane["agent"], Value::Null);
     assert!(pane.get("pid").is_none(), "process ids stay inside the server");

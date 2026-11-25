@@ -11,13 +11,16 @@ interface Props {
   session: Session;
   window: TmuxWindow;
   pane: Pane;
+  /** The split window is shown whole, not one pane of it. */
+  whole: boolean;
+  onWhole: () => void;
   onPick: (window: TmuxWindow, pane?: Pane) => void;
   onNewWindow: () => void;
   onWindowMenu: (window: TmuxWindow) => void;
 }
 
 /** The window row and the pane row. A row with a single entry is not drawn. */
-export function PaneRows({ session, window, pane, onPick, onNewWindow, onWindowMenu }: Props) {
+export function PaneRows({ session, window, pane, whole, onWhole, onPick, onNewWindow, onWindowMenu }: Props) {
   return (
     <>
       {session.windows.length > 1 && (
@@ -35,8 +38,11 @@ export function PaneRows({ session, window, pane, onPick, onNewWindow, onWindowM
       {window.panes.length > 1 && (
         <div className="tabrow sub">
           <div className="tabs" role="tablist" aria-label={t.panes}>
+            <button role="tab" aria-selected={whole} className="tab" onClick={onWhole}>
+              {t.whole}
+            </button>
             {window.panes.map((p) => (
-              <button key={p.id} role="tab" aria-selected={p.id === pane.id} className="tab" onClick={() => onPick(window, p)}>
+              <button key={p.id} role="tab" aria-selected={!whole && p.id === pane.id} className="tab" onClick={() => onPick(window, p)}>
                 <span className="num idx">{p.index}</span>
                 {p.agent ? p.agent.kind : p.command}
                 <WaitingDot agent={p.agent} />

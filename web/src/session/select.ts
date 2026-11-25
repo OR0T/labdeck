@@ -8,6 +8,20 @@ export interface Choice {
 export interface Wanted {
   window?: string | null;
   pane?: string | null;
+  /** Remembered: whether a split window was last shown whole. */
+  whole?: boolean;
+}
+
+/**
+ * Whether a split window is shown as tmux lays it out, every pane at once. That is what a
+ * wide screen starts with; a narrow one starts with one pane. Asking for a pane, or for
+ * the whole, wins, and the last choice is remembered.
+ */
+export function showsWhole(window: TmuxWindow, asked: { pane?: string | null; view?: string | null }, remembered: Wanted, wide: boolean): boolean {
+  if (window.panes.length < 2) return false;
+  if (asked.view === "whole") return true;
+  if (asked.pane || asked.view) return false;
+  return remembered.whole ?? wide;
 }
 
 /**

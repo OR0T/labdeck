@@ -1,0 +1,61 @@
+import { useRef, useState } from "react";
+import type { TmuxWindow } from "../api";
+import { PaneScreen, type PaneHandle } from "./PaneScreen";
+import { TermTools } from "./TermTools";
+import "./terminal.css";
+
+/**
+ * A split window as tmux lays it out: every pane at its own place and size, the window
+ * resized to the space here. The keys below go to the pane that was touched last.
+ */
+export default function WindowTiles({ window }: { window: TmuxWindow }) {
+  const space = useRef<HTMLDivElement>(null);
+  const screens = useRef(new Map<string, PaneHandle | null>());
+  const [cell, setCell] = useState<{ w: number; h: number } | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [ctrl, setCtrl] = useState(false);
+  const armed = useRef(ctrl);
+  armed.current = ctrl;
+
+  // While tmux has one pane zoomed, that pane is the window.
+  const panes = window.zoomed ? window.panes.filter((pane) => pane.active) : window.panes;
+  const active = panes.find((pane) => pane.id === picked) ?? panes.find((pane) => pane.active) ?? panes[0];
+  // One pane sizes the window for all of them.
+  const lead = panes[0].id;
+  // Until a cell has been measured the panes are placed by their share of the window.
+  const place = (cells: number, of: number, size: number | undefined) => (size ? `${cells * size}px` : `${(cells / Math.max(of, 1)) * 100}%`);
+
+  return (
+    <div className="term" data-testid="tiles" data-window={window.id} data-cols={window.width} data-rows={window.height}>
+      <div className="tiles">
+        <div className="tiles-space" ref={space} style={cell ? ({ "--cell-w": `${cell.w}px`, "--cell-h": `${cell.h}px` } as React.CSSProperties) : undefined}>
+          {panes.map((pane) => (
+            <div
+              key={pane.id}
+              className="tile"
+              data-testid="tile"
+              data-pane={pane.id}
+              data-active={pane.id === active.id}
+              style={{ left: place(pane.left, window.width, cell?.w), top: place(pane.top, window.height, cell?.h) }}
+              onPointerDown={() => setPicked(pane.id)}
+            >
+              <PaneScreen
+                pane={pane.id}
+                mode="tile"
+                handle={(handle) => {
+                  screens.current.set(pane.id, handle);
+                }}
+                ctrl={() => armed.current}
+                ctrlUsed={() => setCtrl(false)}
+                onActive={() => setPicked(pane.id)}
+                fitTo={pane.id === lead ? () => space.current : undefined}
+                onCell={pane.id === lead ? (w, h) => setCell((old) => (old && old.w === w && old.h === h ? old : { w, h })) : undefined}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+      <TermTools screen={() => screens.current.get(active.id) ?? null} ctrl={ctrl} onCtrl={setCtrl} />
+    </div>
+  );
+}
