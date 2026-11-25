@@ -10,6 +10,7 @@ pub mod guard;
 pub mod live;
 pub mod machine;
 pub mod papers;
+pub mod relay;
 pub mod reviews;
 pub mod store;
 pub mod supervise;

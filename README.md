@@ -36,8 +36,8 @@ If your tmux is not the first one on `PATH`, set `LABDECK_TMUX=/path/to/tmux`.
 A forgotten password is reset the same way: "비밀번호를 잊었습니다" on the sign-in page, then a
 new setup code.
 
-The address has to be `localhost:<port>` or `127.0.0.1:<port>`; requests under any other host
-name are refused.
+The address has to be `localhost:<port>`, `127.0.0.1:<port>` or `labdeck.localhost:<port>`;
+requests under any other host name are refused.
 
 ## Commands
 
@@ -85,10 +85,18 @@ them. Other users' command lines are never read.
 ## Paper and slide review
 
 The "검토" screen lists the tools you have running (tex-mcp-web, html-mcp-web, Sunlight) with
-their files, open comments and ports, and opens one inside the app. labdeck does not relay them:
-each is opened at its own port, so that port has to be forwarded from your device as well, for
-example `ssh -L 8770:localhost:8770 -L 8774:localhost:8774 you@server`. When a port is not
-forwarded, the screen says which one.
+their files, open comments and ports, and opens one inside the app.
+
+Open the app as `http://labdeck.localhost:8770` and only labdeck's port has to be forwarded: each
+tool is then reached through labdeck under a name of its own, `p<port>.labdeck.localhost:8770`,
+behind labdeck's sign-in. Every `*.localhost` name is the device itself, so nothing has to be
+set up for these names. Sign in once more under this address; it is another site to the browser
+than `localhost:8770`.
+
+Opened as plain `localhost:8770`, or in a browser that does not know `*.localhost` names, each
+tool is opened at its own port, which has to be forwarded as well, for example
+`ssh -L 8770:localhost:8770 -L 8774:localhost:8774 you@server`. When a port is not forwarded,
+the screen says which one.
 
 What labdeck knows about a tool is one TOML file: its process names, the address that lists its
 items, the fields of the answer and the address to open. The three built-in descriptions are in

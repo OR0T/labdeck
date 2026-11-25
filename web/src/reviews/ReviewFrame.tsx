@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
 import { api } from "../api";
-import { reviewUrl } from "./address";
+import { RELAY_HOST, relayBase, reviewUrl } from "./address";
 import "./reviews.css";
 
 const t = strings.reviews;
@@ -12,26 +12,40 @@ export default function ReviewFrame() {
   const [params] = useSearchParams();
   const port = Number(params.get("port"));
   const name = params.get("name") || t.port(port);
-  const url = reviewUrl(window.location.hostname, port, params.get("path") ?? "/");
+  const path = params.get("path") ?? "/";
+  const direct = reviewUrl(window.location.hostname, port, path);
+  const relay = relayBase(port, window.location.port);
   const [reach, setReach] = useState<"checking" | "yes" | "no" | "unlisted">("checking");
+  /** What the frame loads first, and the address for a new tab. */
+  const [shown, setShown] = useState({ frame: direct, url: direct });
 
   // Only a port on the server's list is opened: a link can name any port, and whatever
-  // else listens there must not end up in the frame. The review server itself is reached
-  // straight from this device, which works only when the device forwards that port too;
-  // an answer of any kind means it does.
+  // else listens there must not end up in the frame. When the app was opened as
+  // labdeck.localhost, the tool comes through labdeck's own port under a name of its own,
+  // and nothing more has to be forwarded. Opened under another name, the tool's own port
+  // is used, which has to be forwarded then; an answer of any kind means it is.
   const check = useCallback(() => {
     setReach("checking");
+    const straight = () =>
+      fetch(direct, { mode: "no-cors", cache: "no-store" }).then(
+        () => {
+          setShown({ frame: direct, url: direct });
+          setReach("yes");
+        },
+        () => setReach("no"),
+      );
     api.get<{ port: number }[]>("/api/reviews").then(
       (listed) => {
         if (!listed.some((review) => review.port === port)) return setReach("unlisted");
-        fetch(url, { mode: "no-cors", cache: "no-store" }).then(
-          () => setReach("yes"),
-          () => setReach("no"),
-        );
+        if (window.location.hostname !== RELAY_HOST) return void straight();
+        api.post<{ ticket: string }>("/api/relay/ticket", { port }).then(({ ticket }) => {
+          setShown({ frame: `${relay}/__labdeck/enter?${new URLSearchParams({ ticket, to: path })}`, url: `${relay}${path.startsWith("/") ? path : "/"}` });
+          setReach("yes");
+        }, straight);
       },
       () => setReach("unlisted"),
     );
-  }, [url, port]);
+  }, [direct, relay, path, port]);
   useEffect(check, [check]);
 
   const valid = reach !== "unlisted";
@@ -43,12 +57,12 @@ export default function ReviewFrame() {
         </Link>
         <h1 className="ellipsis">{name}</h1>
         {valid && (
-          <a className="btn" href={url} target="_blank" rel="noreferrer">
+          <a className="btn" href={shown.url} target="_blank" rel="noreferrer">
             {t.newTab}
           </a>
         )}
       </header>
-      {reach === "yes" && <iframe title={name} src={url} allow="clipboard-read; clipboard-write; fullscreen" />}
+      {reach === "yes" && <iframe title={name} src={shown.frame} allow="clipboard-read; clipboard-write; fullscreen" />}
       {reach === "unlisted" && (
         <div className="review-hint" role="alert">
           <p>{t.unlisted}</p>
@@ -60,6 +74,12 @@ export default function ReviewFrame() {
           <code>
             ssh -L {port}:localhost:{port} …
           </code>
+          <p>
+            {t.orOnePort}{" "}
+            <a href={`http://${RELAY_HOST}:${window.location.port}/reviews`}>
+              http://{RELAY_HOST}:{window.location.port}
+            </a>
+          </p>
           <button className="btn primary" onClick={check}>
             {t.again}
           </button>

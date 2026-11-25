@@ -98,6 +98,17 @@ export class Lab {
     expect(response.status()).toBe(204);
   }
 
+  /** The app under the name that makes it one site with the tools it relays. */
+  get oneSite() {
+    return `http://labdeck.localhost:${this.port}`;
+  }
+
+  /** Signs the page in under that name as well; the password is already set. */
+  async signInOneSite(page: Page) {
+    const response = await page.request.post(`${this.oneSite}/api/auth/login`, { data: { password: PASSWORD, remember: true } });
+    expect(response.status()).toBe(204);
+  }
+
   /** A stand-in for nvidia-smi that prints the files next to it; with empty files the machine has no GPU. */
   private fakeSmi(): string {
     const dir = join(this.dir, "smi");

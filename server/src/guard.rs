@@ -14,8 +14,8 @@ use crate::app::AppState;
 use crate::error::ApiError;
 
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
-connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*; \
-frame-src 'self' http://localhost:* http://127.0.0.1:*; img-src 'self' data: blob:; font-src 'self' data:; \
+connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:* http://*.localhost:*; \
+frame-src 'self' http://localhost:* http://127.0.0.1:* http://*.localhost:*; img-src 'self' data: blob:; font-src 'self' data:; \
 frame-ancestors 'none'";
 
 fn forbidden() -> Response {
@@ -24,7 +24,9 @@ fn forbidden() -> Response {
 
 pub async fn check(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let port = state.config.port;
-    let hosts = [format!("localhost:{port}"), format!("127.0.0.1:{port}")];
+    // `labdeck.localhost` is this machine too; under it the tools the relay names
+    // (`p<port>.labdeck.localhost`) are the same site as the app, so they open in a frame.
+    let hosts = [format!("localhost:{port}"), format!("127.0.0.1:{port}"), format!("labdeck.localhost:{port}")];
     let host = request.headers().get(HOST).and_then(|v| v.to_str().ok());
     if !host.is_some_and(|h| hosts.iter().any(|allowed| allowed == h)) {
         return forbidden();

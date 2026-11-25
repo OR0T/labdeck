@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { reviewUrl, shortFolder } from "./address";
+import { relayBase, reviewUrl, shortFolder } from "./address";
 
 it("addresses a review server by the name the app itself was opened with", () => {
   expect(reviewUrl("localhost", 8774, "/")).toBe("http://localhost:8774/");
@@ -7,6 +7,10 @@ it("addresses a review server by the name the app itself was opened with", () =>
   // A path that could name another host is not used.
   expect(reviewUrl("localhost", 8774, "@evil.example/")).toBe("http://localhost:8774/");
   expect(reviewUrl("localhost", 8774, "")).toBe("http://localhost:8774/");
+});
+
+it("names a tool under labdeck's own port", () => {
+  expect(relayBase(8785, "8770")).toBe("http://p8785.labdeck.localhost:8770");
 });
 
 it("shortens a folder to its last two parts", () => {

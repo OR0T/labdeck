@@ -28,6 +28,7 @@ pub struct AppState {
     pub machine: Arc<crate::machine::Sampler>,
     pub reviews: Arc<crate::reviews::Projects>,
     pub tools: Arc<Vec<crate::tools::Tool>>,
+    pub relay: Arc<crate::relay::Relay>,
     /// Bumped whenever a device is signed out, so its open sockets find out at once.
     pub sign_outs: tokio::sync::watch::Sender<u64>,
 }
@@ -40,6 +41,7 @@ impl AppState {
             claude: Arc::new(Claude::default()),
             machine: Arc::default(),
             reviews: Arc::default(),
+            relay: Arc::default(),
             tools: Arc::new(crate::tools::load(&config.tools_dir)),
             sign_outs: tokio::sync::watch::Sender::new(0),
             terminals: Arc::new(Registry::new(tmux.clone())),
@@ -70,12 +72,15 @@ pub fn build(state: AppState) -> Router {
         .merge(api::machine::routes())
         .merge(api::papers::routes())
         .merge(api::reviews::routes())
+        .merge(crate::relay::routes())
         .merge(api::tmux::routes())
         .merge(api::panes::routes())
         .route("/ws/events", get(events::socket))
         .route("/ws/term", get(term::socket))
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(state.clone(), guard::check))
+        // Outside the guard: a relay name is not one of the app's own, and answers for itself.
+        .layer(middleware::from_fn_with_state(state.clone(), crate::relay::route))
         .with_state(state)
 }
 
