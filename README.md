@@ -106,8 +106,8 @@ renames its command or a field, copy its description there and edit it. No rebui
 
 ## Papers
 
-The "논문" screen lists the PDFs under `~/papers` (`LABDECK_PAPERS` picks another folder), four
-folders deep, newest first. A paper opens in a reader where an Apple Pencil, a mouse or, when
+The "논문" screen walks the folders under `~/papers` (`LABDECK_PAPERS` picks another folder), four
+folders deep, newest first in each, and searches the whole library by name. A paper opens in a reader where an Apple Pencil, a mouse or, when
 "손가락으로 쓰기" is on, a finger writes on the pages with a pen, a highlighter and an eraser.
 
 The notes of `name.pdf` are saved as `name.notes.json` beside it; the PDF is never changed. If

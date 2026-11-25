@@ -55,9 +55,9 @@ test("lists the PDFs of the papers folder and opens one", async ({ lab, signedIn
 
   shelve(lab, "2026/placement survey.pdf");
   await page.reload();
+  await page.getByTestId("paper-folder").filter({ hasText: "2026" }).click();
   const row = page.getByTestId("paper");
   await expect(row).toContainText("placement survey.pdf");
-  await expect(row).toContainText("2026");
   await row.click();
   await expect(page).toHaveURL(/\/papers\/view\?/);
   await expect(page.getByRole("heading", { name: "placement survey.pdf" })).toBeVisible();
@@ -247,4 +247,31 @@ test("what was just written is saved when the page is left", async ({ lab, signe
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   // Well before the one-second wait after a stroke.
   await expect.poll(() => existsSync(notesOf(pdf)), { timeout: 600, intervals: [50] }).toBe(true);
+});
+
+test("the library is walked by folder and searched by name", async ({ lab, signedIn: page }) => {
+  shelve(lab, "top.pdf");
+  shelve(lab, "eda/placement.pdf");
+  shelve(lab, "eda/routing/maze router.pdf");
+  shelve(lab, "ml/attention.pdf");
+  await page.goto(`${lab.url}/papers`);
+  await expect(page.getByTestId("paper")).toHaveText([/top/]);
+  await expect(page.getByTestId("paper-folder")).toHaveText([/eda.*2편/, /ml.*1편/]);
+  await page.getByTestId("paper-folder").filter({ hasText: "eda" }).click();
+  await expect(page).toHaveURL(/dir=eda$/);
+  await expect(page.getByTestId("paper")).toHaveText([/placement/]);
+  await page.getByTestId("paper-folder").filter({ hasText: "routing" }).click();
+  await expect(page.getByTestId("paper")).toHaveText([/maze router/]);
+  // The way back up, one folder at a time.
+  await page.getByRole("navigation", { name: "폴더 위치" }).getByRole("link", { name: "eda" }).click();
+  await expect(page.getByTestId("paper")).toHaveText([/placement/]);
+
+  // A search looks everywhere and tells where each paper lies.
+  await page.getByRole("searchbox", { name: "논문 찾기" }).fill("ROUTER maze");
+  await expect(page.getByTestId("paper")).toHaveText([/maze router.*eda\/routing/]);
+  await expect(page.getByTestId("paper-folder")).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "논문 찾기" }).fill("없는 논문");
+  await expect(page.getByText("찾는 논문이 없습니다.")).toBeVisible();
+  await page.getByRole("searchbox", { name: "논문 찾기" }).fill("");
+  await expect(page.getByTestId("paper")).toHaveText([/placement/]);
 });

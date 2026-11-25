@@ -1,27 +1,21 @@
-.paper {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 12px;
-  align-items: center;
-  padding: 12px 16px;
-  min-height: 56px;
-  color: var(--ink);
-  text-decoration: none;
+.papers .paper-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
-.paper-name {
-  font-weight: 600;
+.papers .paper-text .name {
+  flex: none;
 }
-.paper-meta {
-  grid-column: 1;
-  font-size: 13px;
+.papers .paper-meta {
+  font-size: 12px;
   color: var(--muted);
 }
 .paper-tag {
-  grid-column: 2;
-  grid-row: 1 / span 2;
+  flex: none;
   font-size: 12px;
   font-weight: 600;
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: var(--good-bg);
   color: var(--good-ink);
