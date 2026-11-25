@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { api, ApiError, type Device } from "../api";
+import { FONT_MAX, FONT_MIN, terminalFontSize, writePref } from "../prefs";
+import { strings } from "../strings";
+import { ago } from "../time";
+import "./screens.css";
+
+const t = strings.settings;
+
+export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [fontSize, setFontSize] = useState(terminalFontSize);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+
+  const load = useCallback(() => {
+    api.get<Device[]>("/api/auth/devices").then(setDevices, () => {});
+  }, []);
+  useEffect(load, [load]);
+
+  function changeFont(by: number) {
+    const size = Math.min(FONT_MAX, Math.max(FONT_MIN, fontSize + by));
+    setFontSize(size);
+    writePref("terminal-font", size);
+  }
+
+  async function changePassword(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setDone("");
+    try {
+      await api.post("/api/auth/password", { current, new: next });
+      setCurrent("");
+      setNext("");
+      setDone(t.passwordChanged);
+      load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+
+  async function signOut(id: number) {
+    await api.del(`/api/auth/devices/${id}`).catch(() => {});
+    load();
+  }
+
+  async function signOutOthers() {
+    await Promise.all(devices.filter((d) => !d.current).map((d) => api.del(`/api/auth/devices/${d.id}`).catch(() => {})));
+    load();
+  }
+
+  async function logout() {
+    await api.post("/api/auth/logout").catch(() => {});
+    onSignedOut();
+  }
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <h1>{t.title}</h1>
+      </header>
+
+      <p className="group-label" id="devices-label">
+        {t.devices}
+      </p>
+      <div className="group">
+        <ul className="device-list" aria-labelledby="devices-label">
+          {devices.map((device) => (
+            <li className="row" key={device.id}>
+              <div className="grow">
+                <div style={{ fontWeight: 700 }}>
+                  {device.label}
+                  {device.current && <span className="badge">{t.thisDevice}</span>}
+                </div>
+                <div className="muted">
+                  {t.lastSeen} {ago(device.seen)}
+                </div>
+              </div>
+              {!device.current && (
+                <button className="btn danger" onClick={() => signOut(device.id)}>
+                  {t.signOutDevice}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {devices.some((d) => !d.current) && (
+          <div className="row">
+            <button className="btn danger wide" onClick={signOutOthers}>
+              {t.signOutOthers}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <p className="group-label">{t.password}</p>
+      <form className="group settings-form" onSubmit={changePassword}>
+        <label className="field">
+          <span>{t.currentPassword}</span>
+          <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
+        </label>
+        <label className="field">
+          <span>{t.newPassword}</span>
+          <input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" required />
+        </label>
+        {error && (
+          <div className="notice bad" role="alert">
+            {error}
+          </div>
+        )}
+        {done && (
+          <div className="notice good" role="status">
+            {done}
+          </div>
+        )}
+        <button className="btn primary">{t.changePassword}</button>
+      </form>
+
+      <p className="group-label">{t.terminal}</p>
+      <div className="group">
+        <div className="row">
+          <span style={{ fontWeight: 700 }}>{t.fontSize}</span>
+          <div className="stepper">
+            <button className="btn icon" aria-label={t.smaller} onClick={() => changeFont(-1)} disabled={fontSize <= FONT_MIN}>
+              −
+            </button>
+            <span className="value num" data-testid="font-size">
+              {fontSize}
+            </span>
+            <button className="btn icon" aria-label={t.larger} onClick={() => changeFont(1)} disabled={fontSize >= FONT_MAX}>
+              +
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 28 }}>
+        <button className="btn danger wide" onClick={logout}>
+          {t.logout}
+        </button>
+      </div>
+    </div>
+  );
+}

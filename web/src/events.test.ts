@@ -1,0 +1,131 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EventsClient } from "./events";
+
+class FakeSocket {
+  static made: FakeSocket[] = [];
+  sent: string[] = [];
+  readyState: 0 | 1 | 2 | 3 = 0;
+  onopen: ((e: Event) => void) | null = null;
+  onclose: ((e: CloseEvent) => void) | null = null;
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  onerror: ((e: Event) => void) | null = null;
+  constructor() {
+    FakeSocket.made.push(this);
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.readyState = 3;
+    this.onclose?.({} as CloseEvent);
+  }
+  accept() {
+    this.readyState = 1;
+    this.onopen?.({} as Event);
+  }
+  receive(frame: unknown) {
+    this.onmessage?.({ data: typeof frame === "string" ? frame : JSON.stringify(frame) } as MessageEvent);
+  }
+}
+
+const latest = () => FakeSocket.made[FakeSocket.made.length - 1];
+
+beforeEach(() => {
+  FakeSocket.made = [];
+  vi.useFakeTimers();
+});
+afterEach(() => vi.useRealTimers());
+
+describe("EventsClient", () => {
+  it("reconnects_with_backoff_and_resends_watch", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().accept();
+    client.watch("%1");
+    expect(JSON.parse(latest().sent[0])).toEqual({ type: "watch", panes: ["%1"] });
+
+    // Each failed attempt doubles the wait: 500, 1000, 2000, 4000, then 5000 at most.
+    latest().close();
+    expect(client.getState().connected).toBe(false);
+    for (const wait of [500, 1000, 2000, 4000, 5000, 5000]) {
+      const before = FakeSocket.made.length;
+      vi.advanceTimersByTime(wait - 1);
+      expect(FakeSocket.made.length).toBe(before);
+      vi.advanceTimersByTime(1);
+      expect(FakeSocket.made.length).toBe(before + 1);
+      latest().close();
+    }
+
+    vi.advanceTimersByTime(5000);
+    latest().accept();
+    expect(client.getState().connected).toBe(true);
+    expect(JSON.parse(latest().sent[0])).toEqual({ type: "watch", panes: ["%1"] });
+
+    // A success starts the waits over.
+    latest().close();
+    const before = FakeSocket.made.length;
+    vi.advanceTimersByTime(500);
+    expect(FakeSocket.made.length).toBe(before + 1);
+  });
+
+  it("replaces_snapshot_on_tmux_frame", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    const changed = vi.fn();
+    client.subscribe(changed);
+    client.start();
+    latest().accept();
+    latest().receive({ type: "tmux", snapshot: { sessions: [{ id: "$0", name: "a", activity: 1, windows: [] }] } });
+    expect(client.getState().snapshot?.sessions[0].name).toBe("a");
+    latest().receive({ type: "tmux", snapshot: { sessions: [] } });
+    expect(client.getState().snapshot?.sessions).toEqual([]);
+    expect(changed).toHaveBeenCalledTimes(3);
+  });
+
+  it("delivers conversation items to listeners of that pane only", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    const mine = vi.fn();
+    const other = vi.fn();
+    client.onConversation("%1", mine);
+    const undo = client.onConversation("%2", other);
+    client.start();
+    latest().accept();
+    latest().receive({ type: "conversation", pane: "%1", items: [{ id: "a", kind: "assistant", text: "hi", ts: null }] });
+    expect(mine).toHaveBeenCalledWith([{ id: "a", kind: "assistant", text: "hi", ts: null }]);
+    expect(other).not.toHaveBeenCalled();
+    undo();
+    latest().receive({ type: "conversation", pane: "%2", items: [] });
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("counts watchers so one leaving does not unwatch for the other", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().accept();
+    const first = client.watch("%1");
+    const second = client.watch("%1");
+    first();
+    expect(JSON.parse(latest().sent[latest().sent.length - 1]).panes).toEqual(["%1"]);
+    second();
+    expect(JSON.parse(latest().sent[latest().sent.length - 1]).panes).toEqual([]);
+  });
+
+  it("ignores frames that are not JSON", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().accept();
+    expect(() => latest().receive("not json")).not.toThrow();
+  });
+
+  it("stops reconnecting after stop, and wake reconnects at once", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().accept();
+    latest().close();
+    client.wake();
+    expect(FakeSocket.made.length).toBe(2);
+    latest().accept();
+    client.stop();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.made.length).toBe(2);
+  });
+});

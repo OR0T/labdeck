@@ -1,5 +1,102 @@
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { api, UNAUTHORIZED } from "./api";
+import { EventsProvider, useEvents } from "./events-context";
+import { Login } from "./screens/Login";
+import { PhoneShell } from "./shell/PhoneShell";
+import { useWide } from "./shell/useWide";
+import { WideShell } from "./shell/WideShell";
 import { strings } from "./strings";
+import "./ui.css";
+
+// Each screen is fetched when first opened, so the first paint stays small.
+const Today = lazy(() => import("./screens/Today"));
+const Sessions = lazy(() => import("./screens/Sessions"));
+const Settings = lazy(() => import("./screens/Settings").then((m) => ({ default: m.Settings })));
+
+interface AuthState {
+  configured: boolean;
+  authed: boolean;
+}
 
 export function App() {
-  return <h1>{strings.appName}</h1>;
+  return (
+    <BrowserRouter>
+      <Gate />
+    </BrowserRouter>
+  );
+}
+
+function Gate() {
+  const [auth, setAuth] = useState<AuthState | null>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const check = useCallback(() => {
+    api.get<AuthState>("/api/auth/state").then(setAuth, () => setTimeout(check, 2000));
+  }, []);
+  useEffect(check, [check]);
+  useEffect(() => {
+    const signedOut = () => setAuth((known) => (known ? { ...known, authed: false } : known));
+    window.addEventListener(UNAUTHORIZED, signedOut);
+    return () => window.removeEventListener(UNAUTHORIZED, signedOut);
+  }, []);
+
+  if (!auth) return null;
+  if (!auth.authed) {
+    if (location.pathname !== "/login") return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+    return (
+      <Login
+        configured={auth.configured}
+        onSignedIn={() => {
+          setAuth({ configured: true, authed: true });
+          navigate((location.state as { from?: string } | null)?.from ?? "/", { replace: true });
+        }}
+      />
+    );
+  }
+  if (location.pathname === "/login") return <Navigate to="/" replace />;
+  return (
+    <EventsProvider>
+      <Signed onSignedOut={() => setAuth({ configured: true, authed: false })} />
+    </EventsProvider>
+  );
+}
+
+function Signed({ onSignedOut }: { onSignedOut: () => void }) {
+  const wide = useWide();
+  return (
+    <>
+      <ConnectionBanner />
+      <Suspense fallback={null}>
+        <Routes>
+          <Route element={wide ? <WideShell /> : <PhoneShell />}>
+            <Route index element={<Today />} />
+            <Route path="sessions" element={<Sessions />} />
+            <Route path="settings" element={<Settings onSignedOut={onSignedOut} />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
+      </Suspense>
+    </>
+  );
+}
+
+/** Shown once the connection has been down for a moment, not on every blip. */
+function ConnectionBanner() {
+  const { connected } = useEvents();
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (connected) {
+      setShow(false);
+      return;
+    }
+    const timer = setTimeout(() => setShow(true), 1000);
+    return () => clearTimeout(timer);
+  }, [connected]);
+  return show ? (
+    <div className="banner" role="status">
+      {strings.reconnecting}
+    </div>
+  ) : null;
 }

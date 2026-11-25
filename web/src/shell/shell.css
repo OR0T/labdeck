@@ -1,0 +1,101 @@
+.shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.shell-main {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.shell.phone .shell-main.with-tabs {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Phone: a pill that floats above the content. */
+.tabbar {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left, 0px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  background: var(--ink);
+  border-radius: var(--radius-pill);
+  padding: 6px;
+  box-shadow: 0 8px 24px rgba(24, 32, 38, 0.18);
+  z-index: 20;
+}
+.tabbar a {
+  flex: 1;
+  min-height: 48px;
+  border-radius: var(--radius-pill);
+  color: #c3ccd3;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tabbar a[aria-current="page"] {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+/* Wide: a column on the left. */
+.shell.wide {
+  flex-direction: row;
+}
+.sidebar {
+  width: 240px;
+  flex: none;
+  height: 100%;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding: calc(18px + env(safe-area-inset-top, 0px)) 12px 12px;
+  gap: 4px;
+  overflow-y: auto;
+}
+.sidebar .brand {
+  font-family: var(--font-num);
+  font-weight: 500;
+  font-size: 15px;
+  padding: 4px 12px 14px;
+  color: var(--muted);
+}
+.sidebar a.nav {
+  min-height: var(--tap);
+  padding: 0 12px;
+  border-radius: 12px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sidebar a.nav[aria-current="page"] {
+  background: var(--bg);
+  font-weight: 800;
+}
+.sidebar .spacer {
+  flex: 1;
+}
+
+.banner {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  z-index: 50;
+}

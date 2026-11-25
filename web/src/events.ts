@@ -1,0 +1,133 @@
+// The live connection that carries tmux changes and new conversation items.
+
+import type { Item, ItemPatch, Snapshot } from "./api";
+
+export type ConversationListener = (items: (Item | ItemPatch)[]) => void;
+
+type SocketLike = Pick<WebSocket, "send" | "close" | "readyState"> & {
+  onopen: ((event: Event) => void) | null;
+  onclose: ((event: CloseEvent) => void) | null;
+  onmessage: ((event: MessageEvent) => void) | null;
+  onerror: ((event: Event) => void) | null;
+};
+
+const FIRST_RETRY_MS = 500;
+const LONGEST_RETRY_MS = 5000;
+
+export interface EventsState {
+  snapshot: Snapshot | null;
+  connected: boolean;
+}
+
+export class EventsClient {
+  private socket: SocketLike | null = null;
+  private retry = FIRST_RETRY_MS;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private stopped = true;
+  private state: EventsState = { snapshot: null, connected: false };
+  private listeners = new Set<() => void>();
+  private watched = new Map<string, number>();
+  private conversation = new Map<string, Set<ConversationListener>>();
+
+  constructor(private readonly open: () => SocketLike = defaultSocket) {}
+
+  getState = (): EventsState => this.state;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  start() {
+    if (!this.stopped) return;
+    this.stopped = false;
+    this.connect();
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.socket?.close();
+    this.socket = null;
+    this.set({ connected: false });
+  }
+
+  /** Reconnects now instead of at the end of the current wait. */
+  wake() {
+    if (this.stopped || this.state.connected || this.socket) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.connect();
+  }
+
+  /** Asks for the conversation of a pane to be pushed. Returns the undo. */
+  watch(pane: string): () => void {
+    this.watched.set(pane, (this.watched.get(pane) ?? 0) + 1);
+    this.sendWatch();
+    return () => {
+      const left = (this.watched.get(pane) ?? 1) - 1;
+      if (left > 0) this.watched.set(pane, left);
+      else this.watched.delete(pane);
+      this.sendWatch();
+    };
+  }
+
+  onConversation(pane: string, listener: ConversationListener): () => void {
+    const set = this.conversation.get(pane) ?? new Set();
+    set.add(listener);
+    this.conversation.set(pane, set);
+    return () => set.delete(listener);
+  }
+
+  private set(change: Partial<EventsState>) {
+    this.state = { ...this.state, ...change };
+    for (const listener of this.listeners) listener();
+  }
+
+  private sendWatch() {
+    if (this.socket && this.state.connected) {
+      this.socket.send(JSON.stringify({ type: "watch", panes: [...this.watched.keys()] }));
+    }
+  }
+
+  private connect() {
+    const socket = this.open();
+    this.socket = socket;
+    socket.onopen = () => {
+      this.retry = FIRST_RETRY_MS;
+      this.set({ connected: true });
+      if (this.watched.size > 0) this.sendWatch();
+    };
+    socket.onmessage = (event) => {
+      let frame: { type?: string; snapshot?: Snapshot; pane?: string; items?: (Item | ItemPatch)[] };
+      try {
+        frame = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (frame.type === "tmux" && frame.snapshot) {
+        this.set({ snapshot: frame.snapshot });
+      } else if (frame.type === "conversation" && frame.pane && frame.items) {
+        for (const listener of this.conversation.get(frame.pane) ?? []) listener(frame.items);
+      }
+    };
+    socket.onerror = () => socket.close();
+    socket.onclose = () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      this.set({ connected: false });
+      if (this.stopped) return;
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.connect();
+      }, this.retry);
+      this.retry = Math.min(this.retry * 2, LONGEST_RETRY_MS);
+    };
+  }
+}
+
+function defaultSocket(): SocketLike {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  return new WebSocket(`${scheme}://${location.host}/ws/events`);
+}

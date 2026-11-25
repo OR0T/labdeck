@@ -1,0 +1,190 @@
+import { test as base, expect, type Page } from "@playwright/test";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+// The debug build reads web/dist from disk, so a web rebuild is enough between runs.
+const BINARY = resolve(here, "../../target/debug/labdeck");
+const TMUX = process.env.LABDECK_TMUX ?? join(homedir(), ".local/bin/tmux");
+export const PASSWORD = "correct horse 1!";
+let counter = 0;
+
+function freePort(): Promise<number> {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.on("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => done(port));
+    });
+  });
+}
+
+/** One labdeck server with its own tmux server and made-up Claude Code files. */
+export class Lab {
+  readonly dir = mkdtempSync(join(tmpdir(), "labdeck-e2e-"));
+  readonly socket = `labdeck-e2e-${process.pid}-${counter++}`;
+  port = 0;
+  private server?: ChildProcess;
+
+  get url() {
+    return `http://localhost:${this.port}`;
+  }
+  get claudeDir() {
+    return join(this.dir, "claude");
+  }
+  get procDir() {
+    return join(this.dir, "proc");
+  }
+
+  /** Runs a tmux command on the private server and returns what it printed. */
+  tmux(...args: string[]): string {
+    const env = { ...process.env };
+    delete env.TMUX;
+    return execFileSync(TMUX, ["-L", this.socket, "-f", "/dev/null", ...args], { env, encoding: "utf8" }).trimEnd();
+  }
+
+  screen(target: string): string {
+    return this.tmux("capture-pane", "-p", "-t", target);
+  }
+
+  async start() {
+    this.port ||= await freePort();
+    mkdirSync(this.claudeDir, { recursive: true });
+    mkdirSync(this.procDir, { recursive: true });
+    this.server = spawn(
+      BINARY,
+      [
+        "serve", "--port", String(this.port), "--tmux", TMUX, "--tmux-socket", this.socket,
+        "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir,
+      ],
+      { stdio: "ignore" },
+    );
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try {
+        if ((await fetch(`${this.url}/api/health`)).ok) return;
+      } catch {
+        // not listening yet
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("labdeck did not start");
+  }
+
+  stopServer() {
+    this.server?.kill("SIGKILL");
+    this.server = undefined;
+  }
+
+  setupCode(): string {
+    const out = execFileSync(BINARY, ["setup-code", "--state-dir", join(this.dir, "state")], { encoding: "utf8" });
+    return out.split("\n")[0].replace("Setup code: ", "").trim();
+  }
+
+  /** Sets the password and leaves the page's browser signed in. */
+  async signIn(page: Page) {
+    const response = await page.request.post(`${this.url}/api/auth/setup`, {
+      data: { code: this.setupCode(), password: PASSWORD, remember: true },
+    });
+    expect(response.status()).toBe(204);
+  }
+
+  /** Pretends Claude Code runs in a pane; returns the transcript path to append to. */
+  claude(target: string, options: { pid?: number; status?: string } = {}): string {
+    const pid = options.pid ?? 4242;
+    const panePid = this.tmux("display-message", "-p", "-t", target, "#{pane_pid}");
+    const start = 700000 + pid;
+    mkdirSync(join(this.procDir, String(pid)), { recursive: true });
+    writeFileSync(
+      join(this.procDir, String(pid), "stat"),
+      `${pid} (claude) S ${panePid} ${pid} ${pid} 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 ${start} 1000 100 0\n`,
+    );
+    const cwd = "/work/proj";
+    const session = `sess-${pid}`;
+    mkdirSync(join(this.claudeDir, "sessions"), { recursive: true });
+    writeFileSync(
+      join(this.claudeDir, "sessions", `${pid}.json`),
+      JSON.stringify({ pid, sessionId: session, cwd, procStart: String(start), status: options.status ?? "busy" }),
+    );
+    const project = join(this.claudeDir, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+    mkdirSync(project, { recursive: true });
+    const transcript = join(project, `${session}.jsonl`);
+    appendFileSync(transcript, "");
+    return transcript;
+  }
+
+  cleanup() {
+    this.stopServer();
+    try {
+      this.tmux("kill-server");
+    } catch {
+      // no tmux server was started
+    }
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+}
+
+let line = 0;
+function record(kind: "user" | "assistant", content: unknown) {
+  line += 1;
+  return JSON.stringify({
+    type: kind,
+    uuid: `${kind[0]}${line}`,
+    timestamp: new Date().toISOString(),
+    isSidechain: false,
+    message: { role: kind, content },
+  });
+}
+
+/** Lines for a made-up transcript. */
+export const say = {
+  user: (text: string) => record("user", text),
+  assistant: (text: string) => record("assistant", [{ type: "text", text }]),
+  thinking: (text: string) => record("assistant", [{ type: "thinking", thinking: text }]),
+  tool: (id: string, name: string, input: unknown) => record("assistant", [{ type: "tool_use", id, name, input }]),
+  result: (id: string, text: string, error = false) =>
+    record("user", [{ type: "tool_result", tool_use_id: id, content: text, is_error: error }]),
+  question: (id: string, text: string, options: string[]) =>
+    record("assistant", [
+      {
+        type: "tool_use",
+        id,
+        name: "AskUserQuestion",
+        input: { questions: [{ question: text, options: options.map((label) => ({ label, description: `${label} 설명` })) }] },
+      },
+    ]),
+};
+
+export function append(path: string, ...lines: string[]) {
+  appendFileSync(path, lines.map((l) => `${l}\n`).join(""));
+}
+
+/** Makes a transcript look untouched for a while, so a finished turn counts as done. */
+export function age(path: string, seconds: number) {
+  const then = new Date(Date.now() - seconds * 1000);
+  utimesSync(path, then, then);
+}
+
+export const test = base.extend<{ lab: Lab; signedIn: Page }>({
+  lab: async ({}, use) => {
+    const lab = new Lab();
+    // A named window, so tmux does not rename it after the test has looked at it.
+    lab.tmux("new-session", "-d", "-s", "main", "-n", "shell", "-x", "100", "-y", "30", "/bin/sh");
+    lab.tmux("set-option", "-g", "default-shell", "/bin/sh");
+    await lab.start();
+    await use(lab);
+    lab.cleanup();
+  },
+  /** A page that is already signed in and showing the app. */
+  signedIn: async ({ lab, page }, use) => {
+    await lab.signIn(page);
+    await page.goto(lab.url);
+    await use(page);
+  },
+});
+
+export { expect };
