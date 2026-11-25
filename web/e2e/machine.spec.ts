@@ -84,7 +84,7 @@ test("stops asking while hidden and asks at once when shown again", async ({ lab
     }, state);
   await show("hidden");
   const before = asked;
-  await page.waitForTimeout(6500);
+  await page.waitForTimeout(2500);
   expect(asked).toBe(before);
   await show("visible");
   await expect.poll(() => asked).toBe(before + 1);
@@ -137,10 +137,10 @@ test("does not ask again while an answer is still on its way", async ({ lab, sig
   let asked = 0;
   await page.route("**/api/machine", async (route) => {
     asked++;
-    await new Promise((done) => setTimeout(done, 12000));
+    await new Promise((done) => setTimeout(done, 5000));
     await route.continue().catch(() => {});
   });
-  await page.waitForTimeout(11500);
+  await page.waitForTimeout(4000);
   expect(asked).toBe(1);
 });
 
@@ -165,4 +165,31 @@ test("jobs that end together are each told, and stay until dismissed", async ({ 
   await expect(notices).toHaveCount(2);
   await notices.filter({ hasText: "big --run" }).getByRole("button", { name: "닫기" }).click();
   await expect(notices).toHaveCount(1);
+});
+
+test("asks again every second and draws how CPU and memory went", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  let asked = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/machine") asked++;
+  });
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용량").getByTestId("meter-memory")).toContainText("75%");
+  await page.waitForTimeout(3500);
+  expect(asked).toBeGreaterThanOrEqual(3);
+  for (const id of ["meter-cpu", "meter-memory"]) {
+    const drawn = await section(page, "사용량").getByTestId(id).getByTestId("history").locator("polyline").getAttribute("points");
+    expect(drawn!.split(" ").length).toBeGreaterThanOrEqual(3);
+  }
+});
+
+test("each user has bars for CPU, memory and GPU memory", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  // 2 GiB of the machine's 8 GiB.
+  lab.process({ pid: 700, comm: "work", pages: (2 * KB_PER_GIB) / 4 });
+  await page.goto(`${lab.url}/machine`);
+  const mine = section(page, "사용자").locator(".user-row.mine");
+  await expect(mine.getByRole("progressbar", { name: "메모리" })).toHaveAttribute("aria-valuenow", "25");
+  await expect(mine.getByRole("progressbar", { name: "CPU" })).toHaveAttribute("aria-valuenow", "0");
+  await expect(mine.getByRole("progressbar")).toHaveCount(2, { timeout: 1000 });
 });

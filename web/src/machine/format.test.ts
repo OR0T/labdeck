@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cores, lasted, percent, used } from "./format";
+import { cores, lasted, percent, used, points, ranked } from "./format";
 
 describe("machine numbers", () => {
   it("writes a share as a whole percent, and a dash when it is not known", () => {
@@ -22,5 +22,26 @@ describe("machine numbers", () => {
   it("tells the used share from a total and what is left", () => {
     expect(used(1000, 250)).toBe(0.75);
     expect(used(0, 0)).toBe(null);
+  });
+});
+
+describe("points", () => {
+  it("spreads the values over the width, higher values higher up", () => {
+    expect(points([0, 0.5, 1], 20, 10)).toBe("0,10 10,5 20,0");
+  });
+  it("draws values that are not known yet at the bottom and clamps the rest", () => {
+    expect(points([null, 2], 10, 10)).toBe("0,10 10,0");
+  });
+  it("has nothing to draw for fewer than two values", () => {
+    expect(points([0.3], 20, 10)).toBe("");
+  });
+});
+
+describe("ranked", () => {
+  it("keeps the rows where they were between rankings", () => {
+    expect(ranked(["a", "b", "c"], ["c", "a", "d"], false)).toEqual(["a", "c", "d"]);
+  });
+  it("takes the new ranking when it is time", () => {
+    expect(ranked(["a", "b", "c"], ["c", "a", "d"], true)).toEqual(["c", "a", "d"]);
   });
 });

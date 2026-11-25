@@ -364,3 +364,14 @@ async fn a_stuck_nvidia_smi_is_left_alone_for_a_while() {
     machine(&app, &client).await;
     assert!(started.elapsed() >= Duration::from_millis(400), "{:?}", started.elapsed());
 }
+
+#[tokio::test]
+async fn a_sample_is_measured_anew_every_second() {
+    let (app, client) = app_with(|_| {}).await;
+    cpu(app.proc_dir.path(), 100, 100, 800);
+    machine(&app, &client).await;
+    cpu(app.proc_dir.path(), 400, 200, 1000);
+    assert_eq!(machine(&app, &client).await["cpu"]["busy"], Value::Null, "the same second gives the same sample");
+    app.clock.advance(1);
+    assert!(close(&machine(&app, &client).await["cpu"]["busy"], 400.0 / 600.0));
+}

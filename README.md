@@ -76,7 +76,8 @@ job is one process group of yours: the commands running in tmux panes, and heavy
 them. Other users' command lines are never read.
 
 - Nothing is measured unless the screen is open; then `/proc` and `nvidia-smi` are read every
-  five seconds. Set `LABDECK_NVIDIA_SMI=/path/to/nvidia-smi` if it is not on `PATH`, or to an
+  second. CPU and memory have a line for the last minute, and each user has bars for their part
+  of the machine's CPU, memory and GPU memory. Set `LABDECK_NVIDIA_SMI=/path/to/nvidia-smi` if it is not on `PATH`, or to an
   empty value to leave GPUs out.
 - "알림" on a job tells you, while the app is open, when that job has ended.
 - Jobs are not stopped from the app; use the pane's terminal.
@@ -88,6 +89,11 @@ files, open comments and ports, and opens one inside the app. labdeck does not r
 is opened at its own port, so that port has to be forwarded from your device as well, for
 example `ssh -L 8770:localhost:8770 -L 8774:localhost:8774 you@server`. When a port is not
 forwarded, the screen says which one.
+
+## Themes
+
+"설정" has a theme for the app (the device's setting, light or dark) and one for the terminal
+(the same as the app, light or dark). Both are kept per device.
 
 ## What labdeck does to tmux
 

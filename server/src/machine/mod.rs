@@ -15,7 +15,7 @@ use crate::config::Config;
 use processes::Process;
 
 /// A sample this young is given again instead of measuring anew, in seconds.
-const FRESH: i64 = 2;
+const FRESH: i64 = 1;
 /// Counters older than this are too old to compare against, in seconds.
 const STALE: i64 = 30;
 /// After `nvidia-smi` failed, it is not asked again for this long, in seconds.

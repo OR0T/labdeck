@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { fileSize } from "../files/format";
@@ -6,12 +6,21 @@ import { HostContext } from "../host";
 import { unwatch, watch, watched } from "../notices/jobs";
 import { sessionPath } from "../session/select";
 import { strings } from "../strings";
-import { cores, lasted, percent, used } from "./format";
+import { cores, lasted, percent, points, ranked, used } from "./format";
 import "../screens/screens.css";
 import "./machine.css";
 
 const t = strings.machine;
-const EVERY_MS = 5000;
+const EVERY_MS = 1000;
+/** How many samples the history lines go back. */
+const HISTORY = 60;
+const RANK_EVERY_MS = 10_000;
+const LINE = { width: 120, height: 24 };
+
+interface Past {
+  cpu: (number | null)[];
+  memory: (number | null)[];
+}
 
 interface PaneRef {
   session: string;
@@ -56,10 +65,12 @@ interface Sample {
   jobs: Job[];
 }
 
-/** The latest sample, asked for again every few seconds while the page can be seen. */
+/** The latest sample, asked for again every second while the page can be seen, and how it went before. */
 function useSample() {
   const [sample, setSample] = useState<Sample | null>(null);
+  const [past, setPast] = useState<Past>({ cpu: [], memory: [] });
   const [error, setError] = useState("");
+  const busy = useRef<number | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined;
     let over = false;
@@ -73,7 +84,14 @@ function useSample() {
         .then(
           (found) => {
             if (over) return;
-            setSample(found);
+            // Two readings with no machine time between them say nothing new about the CPU.
+            busy.current = found.cpu.busy ?? busy.current;
+            const now = { ...found, cpu: { ...found.cpu, busy: busy.current } };
+            setSample(now);
+            setPast((before) => ({
+              cpu: [...before.cpu, now.cpu.busy].slice(-HISTORY),
+              memory: [...before.memory, used(now.memory.total, now.memory.available)].slice(-HISTORY),
+            }));
             setError("");
           },
           (e) => {
@@ -99,15 +117,21 @@ function useSample() {
       document.removeEventListener("visibilitychange", pace);
     };
   }, []);
-  return { sample, error };
+  return { sample, past, error };
 }
 
-function Meter({ id, label, share, detail }: { id: string; label: string; share: number | null; detail: string }) {
+function Meter({ id, label, share, detail, history }: { id: string; label: string; share: number | null; detail: string; history?: (number | null)[] }) {
+  const line = history ? points(history, LINE.width, LINE.height) : "";
   const value = share === null ? undefined : Math.round(share * 100);
   return (
     <div className="meter" data-testid={`meter-${id}`}>
       <div className="meter-top">
         <span className="meter-label ellipsis">{label}</span>
+        {line && (
+          <svg className="history" data-testid="history" viewBox={`0 0 ${LINE.width} ${LINE.height}`} preserveAspectRatio="none" aria-hidden="true">
+            <polyline points={line} />
+          </svg>
+        )}
         <span className="meter-value">
           {percent(share)} <span className="meter-detail">{detail}</span>
         </span>
@@ -119,9 +143,23 @@ function Meter({ id, label, share, detail }: { id: string; label: string; share:
   );
 }
 
+/** A number with a thin bar under it: one user's part of the whole machine. */
+function Part({ label, share, text }: { label: string; share: number; text: string }) {
+  const value = Math.round(Math.min(1, Math.max(0, share)) * 100);
+  return (
+    <span className="part">
+      <span className="num">{text}</span>
+      <span className="bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
+        <span style={{ width: `${value}%` }} />
+      </span>
+    </span>
+  );
+}
+
 export default function Machine() {
   const host = useContext(HostContext);
-  const { sample, error } = useSample();
+  const { sample, past, error } = useSample();
+  const order = useRef<{ names: string[]; at: number }>({ names: [], at: 0 });
   const [watching, setWatching] = useState(() => watched().map((job) => job.id));
 
   function toggle(job: Job) {
@@ -131,6 +169,11 @@ export default function Machine() {
   }
 
   const now = Date.now() / 1000;
+  const names = sample?.users.map((user) => user.name) ?? [];
+  const settle = Date.now() - order.current.at >= RANK_EVERY_MS;
+  order.current = { names: ranked(order.current.names, names, settle), at: settle ? Date.now() : order.current.at };
+  const users = order.current.names.flatMap((name) => sample?.users.find((user) => user.name === name) ?? []);
+  const gpuTotal = sample?.gpus.reduce((sum, gpu) => sum + gpu.memory_total, 0) ?? 0;
   return (
     <div className="page machine">
       <header className="page-head">
@@ -149,12 +192,13 @@ export default function Machine() {
           <section aria-label={t.use}>
             <p className="group-label">{t.use}</p>
             <div className="group">
-              <Meter id="cpu" label="CPU" share={sample.cpu.busy} detail={t.cpuDetail(sample.cpu.cores, sample.cpu.load[0].toFixed(2))} />
+              <Meter id="cpu" label="CPU" share={sample.cpu.busy} detail={t.cpuDetail(sample.cpu.cores, sample.cpu.load[0].toFixed(2))} history={past.cpu} />
               <Meter
                 id="memory"
                 label={t.memory}
                 share={used(sample.memory.total, sample.memory.available)}
                 detail={`${fileSize(sample.memory.total - sample.memory.available)} / ${fileSize(sample.memory.total)}`}
+                history={past.memory}
               />
               {sample.disks.map((disk) => (
                 <Meter key={disk.path} id="disk" label={disk.path} share={used(disk.total, disk.available)} detail={t.left(fileSize(disk.available))} />
@@ -200,12 +244,12 @@ export default function Machine() {
                 <span>{t.memory}</span>
                 <span>GPU</span>
               </div>
-              {sample.users.map((user) => (
+              {users.map((user) => (
                 <div className={user.mine ? "user-row mine" : "user-row"} key={user.name}>
                   <span className="ellipsis">{user.name}</span>
-                  <span className="num">{cores(user.cpu)}</span>
-                  <span className="num">{fileSize(user.memory)}</span>
-                  <span className="num">{user.gpu_memory > 0 ? fileSize(user.gpu_memory) : "–"}</span>
+                  <Part label="CPU" share={sample.cpu.cores > 0 ? user.cpu / sample.cpu.cores : 0} text={cores(user.cpu)} />
+                  <Part label={t.memory} share={sample.memory.total > 0 ? user.memory / sample.memory.total : 0} text={fileSize(user.memory)} />
+                  {gpuTotal > 0 ? <Part label="GPU" share={user.gpu_memory / gpuTotal} text={user.gpu_memory > 0 ? fileSize(user.gpu_memory) : "–"} /> : <span className="num">–</span>}
                 </div>
               ))}
             </div>

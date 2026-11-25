@@ -43,7 +43,40 @@
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width 0.3s;
+  transition: width 1s linear;
+}
+.history {
+  flex: 1;
+  min-width: 0;
+  max-width: 160px;
+  height: 18px;
+  margin-left: auto;
+  align-self: center;
+}
+.history polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.part .bar {
+  display: block;
+  height: 4px;
+  margin-top: 0;
+}
+.part .bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 1s linear;
 }
 .bar.high > div {
   background: var(--waiting);
@@ -92,7 +125,7 @@
 
 .user-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 56px 84px 84px;
+  grid-template-columns: minmax(0, 1fr) 64px 84px 84px;
   gap: 8px;
   align-items: center;
   padding: 7px 16px;
