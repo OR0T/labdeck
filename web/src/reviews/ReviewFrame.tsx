@@ -12,7 +12,7 @@ export default function ReviewFrame() {
   const [params] = useSearchParams();
   const port = Number(params.get("port"));
   const name = params.get("name") || t.port(port);
-  const url = reviewUrl(window.location.hostname, port, params.get("artifact"));
+  const url = reviewUrl(window.location.hostname, port, params.get("path") ?? "/");
   const [reach, setReach] = useState<"checking" | "yes" | "no" | "unlisted">("checking");
 
   // Only a port on the server's list is opened: a link can name any port, and whatever

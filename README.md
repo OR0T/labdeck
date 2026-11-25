@@ -84,11 +84,42 @@ them. Other users' command lines are never read.
 
 ## Paper and slide review
 
-The "검토" screen lists the tex-mcp-web and html-mcp-web servers you have running, with their
-files, open comments and ports, and opens one inside the app. labdeck does not relay them: each
-is opened at its own port, so that port has to be forwarded from your device as well, for
+The "검토" screen lists the tools you have running (tex-mcp-web, html-mcp-web, Sunlight) with
+their files, open comments and ports, and opens one inside the app. labdeck does not relay them:
+each is opened at its own port, so that port has to be forwarded from your device as well, for
 example `ssh -L 8770:localhost:8770 -L 8774:localhost:8774 you@server`. When a port is not
 forwarded, the screen says which one.
+
+What labdeck knows about a tool is one TOML file: its process names, the address that lists its
+items, the fields of the answer and the address to open. The three built-in descriptions are in
+`server/tools/`. A file of the same `name` in `~/.config/labdeck/tools/` replaces the built-in
+one, and any other file there adds a tool; restart labdeck after changing one. So when a tool
+renames its command or a field, copy its description there and edit it. No rebuild is needed.
+
+## Papers
+
+The "논문" screen lists the PDFs under `~/papers` (`LABDECK_PAPERS` picks another folder), four
+folders deep, newest first. A paper opens in a reader where an Apple Pencil, a mouse or, when
+"손가락으로 쓰기" is on, a finger writes on the pages with a pen, a highlighter and an eraser.
+
+The notes of `name.pdf` are saved as `name.notes.json` beside it; the PDF is never changed. If
+two devices write on the same paper, the later one loads the other's notes and loses the strokes
+it had not saved yet.
+
+### Sunlight
+
+Translation, summaries and questions about a paper come from Sunlight, which uses the Claude
+Code or Codex signed in on the server. Build it from its source folder:
+
+```
+scripts/sunlight.sh ~/tools/Sunlight-rs-1.1.0-src     # --port N, --prefix DIR
+```
+
+This puts it in `~/.local/share/labdeck/tools/sunlight` (port 8780) and prints the command to
+start it. Run the script again with a newer source folder to update; `config.ini` and `data/` are
+kept. While Sunlight runs, the reader has "Sunlight로 열기", which sends the PDF to it and opens it
+there. Sunlight has no sign-in of its own: like the review servers, anyone with an account on the
+server can reach its port.
 
 ## Themes
 

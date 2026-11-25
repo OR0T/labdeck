@@ -1,0 +1,28 @@
+import { expect, it } from "vitest";
+import { hit, pathOf, writes, type Stroke } from "./ink";
+
+const line: Stroke = { tool: "pen", colour: "#111", width: 0.003, points: [0.1, 0.1, 0.5, 0.1] };
+
+it("draws a stroke as a path in the page's own units", () => {
+  expect(pathOf([0.1, 0.2, 0.5, 0.25], 1000, 1400)).toBe("M100 280L500 350");
+  expect(pathOf([0.12345, 0.5], 1000, 1000)).toBe("M123.5 500L123.5 500");
+  expect(pathOf([], 1000, 1000)).toBe("");
+});
+
+it("an eraser touches a stroke anywhere along it, not only at its points", () => {
+  expect(hit(line, 0.3, 0.105, 0.01, 1)).toBe(true);
+  expect(hit(line, 0.3, 0.2, 0.01, 1)).toBe(false);
+  expect(hit(line, 0.52, 0.1, 0.01, 1)).toBe(false);
+  // On a tall page the same fraction of the height is further away.
+  expect(hit(line, 0.3, 0.108, 0.01, 1)).toBe(true);
+  expect(hit(line, 0.3, 0.108, 0.01, 1.5)).toBe(false);
+  expect(hit({ ...line, points: [0.4, 0.4] }, 0.401, 0.4, 0.01, 1)).toBe(true);
+});
+
+it("a pen and a mouse write with a writing tool; a finger only when asked", () => {
+  expect(writes("pen", "pen", false)).toBe(true);
+  expect(writes("mouse", "marker", false)).toBe(true);
+  expect(writes("touch", "pen", false)).toBe(false);
+  expect(writes("touch", "eraser", true)).toBe(true);
+  expect(writes("pen", "hand", true)).toBe(false);
+});

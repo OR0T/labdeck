@@ -155,6 +155,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T = void>(path: string, body?: unknown) => request<T>("POST", path, body ?? {}),
+  put: <T = void>(path: string, body: unknown) => request<T>("PUT", path, body),
   patch: <T = void>(path: string, body?: unknown) => request<T>("PATCH", path, body ?? {}),
   del: <T = void>(path: string) => request<T>("DELETE", path),
 };

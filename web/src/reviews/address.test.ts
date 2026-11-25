@@ -2,8 +2,11 @@ import { expect, it } from "vitest";
 import { reviewUrl, shortFolder } from "./address";
 
 it("addresses a review server by the name the app itself was opened with", () => {
-  expect(reviewUrl("localhost", 8774, null)).toBe("http://localhost:8774/");
-  expect(reviewUrl("127.0.0.1", 8775, "my slides")).toBe("http://127.0.0.1:8775/?artifact=my%20slides");
+  expect(reviewUrl("localhost", 8774, "/")).toBe("http://localhost:8774/");
+  expect(reviewUrl("127.0.0.1", 8775, "/?artifact=my%20slides")).toBe("http://127.0.0.1:8775/?artifact=my%20slides");
+  // A path that could name another host is not used.
+  expect(reviewUrl("localhost", 8774, "@evil.example/")).toBe("http://localhost:8774/");
+  expect(reviewUrl("localhost", 8774, "")).toBe("http://localhost:8774/");
 });
 
 it("shortens a folder to its last two parts", () => {

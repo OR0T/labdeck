@@ -20,6 +20,8 @@ const Files = lazy(() => import("./files/Files"));
 const Machine = lazy(() => import("./machine/Machine"));
 const Reviews = lazy(() => import("./reviews/Reviews"));
 const ReviewFrame = lazy(() => import("./reviews/ReviewFrame"));
+const Papers = lazy(() => import("./papers/Papers"));
+const Reader = lazy(() => import("./papers/Reader"));
 const FileView = lazy(() => import("./files/FileView"));
 const Settings = lazy(() => import("./screens/Settings").then((m) => ({ default: m.Settings })));
 
@@ -94,6 +96,8 @@ function Signed({ onSignedOut }: { onSignedOut: () => void }) {
             <Route path="machine" element={<Machine />} />
             <Route path="reviews" element={<Reviews />} />
             <Route path="reviews/open" element={<ReviewFrame />} />
+            <Route path="papers" element={<Papers />} />
+            <Route path="papers/view" element={<Reader />} />
             <Route path="settings" element={<Settings onSignedOut={onSignedOut} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

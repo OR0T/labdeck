@@ -56,6 +56,9 @@ export function WideShell() {
         <NavLink className="nav" to="/reviews">
           {strings.nav.reviews}
         </NavLink>
+        <NavLink className="nav" to="/papers">
+          {strings.nav.papers}
+        </NavLink>
         <div className="spacer" />
         <NavLink className="nav" to="/settings">
           {strings.nav.settings}

@@ -1,0 +1,196 @@
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { expect, test, type Lab } from "./fixtures";
+
+/** A small PDF with one blank A5 page per entry. */
+function tinyPdf(pages: number): Buffer {
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Count ${pages} /Kids [${Array.from({ length: pages }, (_, n) => `${n + 3} 0 R`).join(" ")}] >>`];
+  for (let n = 0; n < pages; n++) objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] >>");
+  let text = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((body, n) => {
+    offsets.push(text.length);
+    text += `${n + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = text.length;
+  text += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`;
+  text += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(text, "latin1");
+}
+
+function shelve(lab: Lab, name: string, pages = 2): string {
+  const path = join(lab.home, "papers", name);
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, tinyPdf(pages));
+  return path;
+}
+
+const notesOf = (pdf: string) => pdf.replace(/\.pdf$/, ".notes.json");
+
+async function openPaper(page: Page, lab: Lab, name: string) {
+  await page.goto(`${lab.url}/papers`);
+  await page.getByTestId("paper").filter({ hasText: name }).click();
+  await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
+}
+
+/** Drags the mouse across the first page, in fractions of its size. */
+async function drag(page: Page, from: [number, number], to: [number, number]) {
+  const box = (await page.getByTestId("page").first().boundingBox())!;
+  await page.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * ((from[0] + to[0]) / 2), box.y + box.height * ((from[1] + to[1]) / 2), { steps: 3 });
+  await page.mouse.move(box.x + box.width * to[0], box.y + box.height * to[1], { steps: 3 });
+  await page.mouse.up();
+}
+
+const strokes = (page: Page) => page.locator('[data-testid="page"]').first().locator("svg path[d^='M']");
+
+test("lists the PDFs of the papers folder and opens one", async ({ lab, signedIn: page }) => {
+  await page.goto(lab.url);
+  await page.getByRole("link", { name: "논문", exact: true }).click();
+  await expect(page.getByText("폴더에 PDF를 넣으면 여기에 나옵니다")).toBeVisible();
+
+  shelve(lab, "2026/placement survey.pdf");
+  await page.reload();
+  const row = page.getByTestId("paper");
+  await expect(row).toContainText("placement survey.pdf");
+  await expect(row).toContainText("2026");
+  await row.click();
+  await expect(page).toHaveURL(/\/papers\/view\?/);
+  await expect(page.getByRole("heading", { name: "placement survey.pdf" })).toBeVisible();
+  await expect(page.getByTestId("page")).toHaveCount(2);
+  await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
+  // The page keeps the PDF's own shape (420 by 595).
+  const box = (await page.getByTestId("page").first().boundingBox())!;
+  expect(box.height / box.width).toBeCloseTo(595 / 420, 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a stroke is kept beside the PDF, which stays as it was", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  const original = readFileSync(pdf);
+  await openPaper(page, lab, "paper.pdf");
+
+  // With the hand, dragging writes nothing.
+  await drag(page, [0.2, 0.2], [0.6, 0.3]);
+  await expect(strokes(page)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  await page.getByRole("button", { name: "색 2" }).click();
+  await drag(page, [0.2, 0.2], [0.6, 0.3]);
+  await expect(strokes(page)).toHaveCount(1);
+  await expect(page.getByRole("status")).toHaveText("저장됨");
+  await expect.poll(() => existsSync(notesOf(pdf))).toBe(true);
+
+  const notes = JSON.parse(readFileSync(notesOf(pdf), "utf8"));
+  expect(notes.rev).toBe(1);
+  const [stroke] = notes.pages["1"];
+  expect(stroke.tool).toBe("pen");
+  expect(stroke.colour).toBe("#d1343b");
+  expect(stroke.points[0]).toBeCloseTo(0.2, 1);
+  expect(stroke.points.at(-1)).toBeCloseTo(0.3, 1);
+  expect(readFileSync(pdf).equals(original)).toBe(true);
+
+  await page.reload();
+  await expect(strokes(page)).toHaveCount(1);
+  await page.goto(`${lab.url}/papers`);
+  await expect(page.getByTestId("paper")).toContainText("필기");
+});
+
+test("the eraser removes a stroke and undo brings it back", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.getByRole("button", { name: "형광펜" }).click();
+  await drag(page, [0.2, 0.2], [0.7, 0.2]);
+  await drag(page, [0.2, 0.5], [0.7, 0.5]);
+  await expect(strokes(page)).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "되돌리기" })).toBeEnabled();
+
+  await page.getByRole("button", { name: "지우개" }).click();
+  await drag(page, [0.45, 0.1], [0.45, 0.3]);
+  await expect(strokes(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await expect(strokes(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await expect(strokes(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "되돌리기" })).toBeDisabled();
+  await expect(page.getByRole("status")).toHaveText("저장됨");
+  await expect.poll(() => JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages).toEqual({});
+});
+
+test("a finger scrolls and writes only when asked", async ({ lab, signedIn: page }) => {
+  shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  const box = (await page.getByTestId("page").first().boundingBox())!;
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 3);
+  await expect(strokes(page)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "손가락으로 쓰기" }).click();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 3);
+  await expect(strokes(page)).toHaveCount(1);
+});
+
+test("notes changed on another device are loaded instead of written over", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  const theirs = { tool: "pen", colour: "#1f5fd1", width: 0.0025, points: [0.1, 0.8, 0.9, 0.8, 0.9, 0.9] };
+  writeFileSync(notesOf(pdf), JSON.stringify({ version: 1, rev: 5, pages: { "1": [theirs, theirs] } }));
+
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  await drag(page, [0.2, 0.2], [0.6, 0.3]);
+  await expect(page.getByRole("alert")).toContainText("다른 기기에서 필기가 바뀌어");
+  await expect(strokes(page)).toHaveCount(2);
+  expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).rev).toBe(5);
+  // What is written from here on is saved on top of theirs.
+  await drag(page, [0.2, 0.4], [0.6, 0.4]);
+  await expect.poll(() => JSON.parse(readFileSync(notesOf(pdf), "utf8")).rev).toBe(6);
+  expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"]).toHaveLength(3);
+});
+
+/** A stand-in for Sunlight: takes a PDF and shows a page for it. */
+function fakeReader(got: { bytes: number }): Promise<Server> {
+  const server = createServer((request, response) => {
+    if (request.method === "POST" && request.url === "/api/papers") {
+      let size = 0;
+      request.on("data", (chunk: Buffer) => (size += chunk.length));
+      request.on("end", () => {
+        got.bytes = size;
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ id: "abc123", status: "analyzing" }));
+      });
+    } else {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end("<!doctype html><title>reader</title><h1 id=h></h1><script>h.textContent = '가짜 리더 ' + location.hash</script>");
+    }
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+test("a paper is handed to the running reader after asking", async ({ lab, signedIn: page }) => {
+  const got = { bytes: 0 };
+  const server = await fakeReader(got);
+  try {
+    const port = (server.address() as AddressInfo).port;
+    shelve(lab, "paper.pdf");
+    await openPaper(page, lab, "paper.pdf");
+    await expect(page.getByRole("button", { name: "Sunlight로 열기" })).toHaveCount(0);
+
+    lab.review(300, "sunlight", port);
+    await page.reload();
+    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Claude 구독으로 번역과 요약을 시작합니다");
+    expect(got.bytes).toBe(0);
+    await dialog.getByRole("button", { name: "보내고 열기" }).click();
+    await expect(page).toHaveURL(/\/reviews\/open\?/);
+    await expect(page.frameLocator('iframe[title="Sunlight"]').getByRole("heading")).toHaveText("가짜 리더 #/paper/abc123");
+    expect(got.bytes).toBeGreaterThan(tinyPdf(2).length);
+  } finally {
+    server.close();
+  }
+});

@@ -67,7 +67,7 @@ export class Lab {
         "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir,
       ],
       // Its own home, so the file browser never starts in the real one.
-      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_NVIDIA_SMI: this.fakeSmi() } },
+      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi() } },
     );
     for (let attempt = 0; attempt < 100; attempt++) {
       try {
@@ -142,7 +142,7 @@ export class Lab {
   }
 
   /** A review server (tex-mcp or html-mcp) of mine, listening on a loopback port. */
-  review(pid: number, comm: "tex-mcp" | "html-mcp", port: number) {
+  review(pid: number, comm: "tex-mcp" | "html-mcp" | "sunlight", port: number) {
     this.process({ pid, comm });
     const inode = 5000 + pid;
     mkdirSync(join(this.procDir, String(pid), "fd"), { recursive: true });

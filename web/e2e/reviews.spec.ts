@@ -87,3 +87,18 @@ test("opens only review servers that are on the list", async ({ lab, signedIn: p
     server.close();
   }
 });
+
+test("lists a reader that tells nothing about itself by its title, and opens it", async ({ lab, signedIn: page }) => {
+  const server = await fakePaper();
+  try {
+    const port = (server.address() as AddressInfo).port;
+    lab.review(300, "sunlight", port);
+    await page.goto(`${lab.url}/reviews`);
+    const row = page.getByTestId("review").filter({ hasText: "Sunlight" });
+    await expect(row).toContainText("리더");
+    await row.getByRole("link").click();
+    await expect(page.frameLocator('iframe[title="Sunlight"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
+  } finally {
+    server.close();
+  }
+});

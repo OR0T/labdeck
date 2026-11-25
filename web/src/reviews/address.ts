@@ -4,8 +4,8 @@
  * The review server's own address. It answers only under its own name and port, so it is
  * opened there directly, with the host name the app itself was opened with.
  */
-export function reviewUrl(hostname: string, port: number, artifact: string | null): string {
-  return `http://${hostname}:${port}/${artifact ? `?artifact=${encodeURIComponent(artifact)}` : ""}`;
+export function reviewUrl(hostname: string, port: number, path: string): string {
+  return `http://${hostname}:${port}${path.startsWith("/") ? path : "/"}`;
 }
 
 /** The last two parts of a folder, enough to tell projects apart on a narrow screen. */

@@ -11,13 +11,16 @@ const EVERY_MS = 10_000;
 
 interface Item {
   name: string;
-  artifact: string | null;
+  id: string | null;
   layout: string | null;
   open: number;
   busy: boolean;
+  path: string;
 }
 interface Review {
-  kind: "paper" | "pages";
+  tool: string;
+  title: string;
+  kind: string;
   port: number;
   folder: string | null;
   items: Item[];
@@ -27,13 +30,13 @@ function kindOf(review: Review, item: Item | null): string {
   if (review.kind === "paper") return t.paper;
   if (item?.layout === "slides") return t.slides;
   if (item?.layout === "report") return t.report;
-  return t.pages;
+  if (review.kind === "pages") return t.pages;
+  if (review.kind === "reader") return t.reader;
+  return review.kind;
 }
 
-export function openPath(port: number, name: string, artifact: string | null): string {
-  const query = new URLSearchParams({ port: String(port), name });
-  if (artifact) query.set("artifact", artifact);
-  return `/reviews/open?${query}`;
+export function openPath(port: number, name: string, path: string): string {
+  return `/reviews/open?${new URLSearchParams({ port: String(port), name, path })}`;
 }
 
 export default function Reviews() {
@@ -92,10 +95,10 @@ export default function Reviews() {
       {rows.length > 0 && (
         <div className="group">
           {rows.map(({ review, item }) => {
-            const name = item?.name ?? t.port(review.port);
+            const name = item?.name ?? review.title;
             return (
-              <div className="review" data-testid="review" key={`${review.port}:${item?.artifact ?? ""}`}>
-                <Link className="review-body" to={openPath(review.port, name, item?.artifact ?? null)}>
+              <div className="review" data-testid="review" key={`${review.port}:${item?.id ?? ""}`}>
+                <Link className="review-body" to={openPath(review.port, name, item?.path ?? "/")}>
                   <span className="review-name ellipsis">{name}</span>
                   <span className="review-meta ellipsis">
                     {kindOf(review, item)}

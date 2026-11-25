@@ -1,0 +1,59 @@
+// Handwriting on a page. Points are fractions of the page's width and height, so the same
+// notes fit any zoom and any screen.
+
+export type Tool = "hand" | "pen" | "marker" | "eraser";
+
+export interface Stroke {
+  tool: "pen" | "marker";
+  colour: string;
+  /** A fraction of the page width. */
+  width: number;
+  /** x0, y0, x1, y1, … */
+  points: number[];
+}
+
+export interface Notes {
+  version: 1;
+  rev: number;
+  pages: Record<string, Stroke[]>;
+}
+
+const tenth = (value: number) => Math.round(value * 10) / 10;
+
+/** The stroke as an SVG path on a page `width` by `height` units large. */
+export function pathOf(points: number[], width: number, height: number): string {
+  let path = "";
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    path += `${i === 0 ? "M" : "L"}${tenth(points[i] * width)} ${tenth(points[i + 1] * height)}`;
+  }
+  // One point alone is a dot: a line to itself, which round caps make visible.
+  return points.length === 2 ? path + path.replace("M", "L") : path;
+}
+
+/**
+ * Whether the point is within `reach` (a fraction of the page width) of the stroke.
+ * `aspect` is the page's height over its width.
+ */
+export function hit(stroke: Stroke, x: number, y: number, reach: number, aspect: number): boolean {
+  const p = stroke.points;
+  const py = y * aspect;
+  for (let i = 0; i + 1 < p.length; i += 2) {
+    const ax = p[i];
+    const ay = p[i + 1] * aspect;
+    const last = i + 3 >= p.length;
+    const bx = last ? ax : p[i + 2];
+    const by = last ? ay : p[i + 3] * aspect;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const length = dx * dx + dy * dy;
+    const along = length === 0 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (py - ay) * dy) / length));
+    if (Math.hypot(x - (ax + along * dx), py - (ay + along * dy)) <= reach) return true;
+  }
+  return false;
+}
+
+/** Whether this kind of pointer writes with the chosen tool. A finger scrolls unless asked. */
+export function writes(pointerType: string, tool: Tool, fingerWrites: boolean): boolean {
+  if (tool === "hand") return false;
+  return pointerType === "touch" ? fingerWrites : true;
+}
