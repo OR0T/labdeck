@@ -37,6 +37,16 @@ async fn tool() -> u16 {
         .route("/seen", any(seen))
         .route("/teapot", post(|| async { (axum::http::StatusCode::IM_A_TEAPOT, "short and stout") }))
         .route(
+            "/cookies",
+            get(|| async {
+                let mut headers = HeaderMap::new();
+                for cookie in ["own=1; Path=/", "wide=1; Domain=labdeck.localhost; Path=/api", "labdeck_session=x; Path=/api", "LABDECK_RELAY=x", "sly=1; path=/; DOMAIN = labdeck.localhost"] {
+                    headers.append("set-cookie", cookie.parse().unwrap());
+                }
+                headers
+            }),
+        )
+        .route(
             "/ws",
             get(|upgrade: WebSocketUpgrade| async {
                 upgrade.on_upgrade(|mut socket| async move {
@@ -209,4 +219,109 @@ async fn the_app_itself_answers_as_labdeck_localhost() {
     assert_ne!(own.status(), 403);
     let other = bare().post(app.url("/api/auth/logout")).header("host", &host).header("origin", "http://localhost:1").send().await.unwrap();
     assert_eq!(other.status(), 403);
+}
+
+#[tokio::test]
+async fn opening_a_tool_does_not_keep_other_devices_signed_in() {
+    let tool = tool().await;
+    let app = spawn_app().await;
+    let remembered = app.login().await;
+    running(&app, "sunlight", tool);
+    // A device signed in without "remember" opens the tool once and is then left alone.
+    let brief = app.login_again().await;
+    let cookie = enter(&app, &brief, tool).await;
+    let host = relay_host(&app, tool);
+    let get = || bare().get(app.url("/seen")).header("host", &host).header("cookie", &cookie).send();
+    assert_eq!(get().await.unwrap().status(), 200);
+
+    // Another device opening tools must not count as use of the first one.
+    app.clock.advance(11 * 3600);
+    enter(&app, &remembered, tool).await;
+    app.clock.advance(2 * 3600);
+    assert_eq!(get().await.unwrap().status(), 401, "its twelve hours are over");
+    assert_eq!(brief.get(app.url("/api/reviews")).send().await.unwrap().status(), 401);
+}
+
+#[tokio::test]
+async fn a_joined_websocket_ends_when_the_device_is_signed_out() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let tool = tool().await;
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", tool);
+    let cookie = enter(&app, &signed, tool).await;
+    let mut request = format!("ws://127.0.0.1:{}/ws", app.port).into_client_request().unwrap();
+    request.headers_mut().insert("host", relay_host(&app, tool).parse().unwrap());
+    request.headers_mut().insert("cookie", cookie.parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    socket.send(tokio_tungstenite::tungstenite::Message::Text("a".into())).await.unwrap();
+    assert_eq!(socket.next().await.unwrap().unwrap().into_text().unwrap().as_str(), "echo a");
+
+    assert_eq!(signed.post(app.url("/api/auth/logout")).send().await.unwrap().status(), 204);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(3), socket.next()).await.expect("the socket is closed");
+    assert!(!matches!(ended, Some(Ok(tokio_tungstenite::tungstenite::Message::Text(_)))));
+}
+
+#[tokio::test]
+async fn a_cookie_planted_by_a_tool_page_neither_locks_the_user_out_nor_reaches_other_hosts() {
+    let tool = tool().await;
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", tool);
+    let cookie = enter(&app, &signed, tool).await;
+    let host = relay_host(&app, tool);
+
+    // A planted cookie of the same name comes first in what the browser sends.
+    let shadowed = bare().get(app.url("/seen")).header("host", &host).header("cookie", format!("labdeck_relay=planted; {cookie}")).send().await.unwrap();
+    assert_eq!(shadowed.status(), 200);
+    let session = app.cookie().await;
+    let shadowed = bare().get(app.url("/api/reviews")).header("cookie", format!("labdeck_session=planted; {session}")).send().await.unwrap();
+    assert_eq!(shadowed.status(), 200);
+
+    // What a tool sets stays on its own host and cannot use labdeck's names.
+    let set = bare().get(app.url("/cookies")).header("host", &host).header("cookie", &cookie).send().await.unwrap();
+    let kept: Vec<_> = set.headers().get_all("set-cookie").iter().map(|v| v.to_str().unwrap().to_string()).collect();
+    assert_eq!(kept, ["own=1; Path=/"]);
+}
+
+#[tokio::test]
+async fn a_page_of_another_origin_cannot_make_requests_through_the_relay() {
+    let tool = tool().await;
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", tool);
+    let cookie = enter(&app, &signed, tool).await;
+    let host = relay_host(&app, tool);
+    let get = |site: &'static str, mode: &'static str| bare().get(app.url("/seen")).header("host", &host).header("cookie", &cookie).header("sec-fetch-site", site).header("sec-fetch-mode", mode).send();
+    // Another tool's page (the same site, so the cookie comes along) loading this one as an
+    // image or script: browsers send no Origin on that.
+    assert_eq!(get("same-site", "no-cors").await.unwrap().status(), 403);
+    assert_eq!(get("cross-site", "no-cors").await.unwrap().status(), 403);
+    assert_eq!(get("same-site", "cors").await.unwrap().status(), 403);
+    // The tool's own page, the frame being opened by the app, and a typed address.
+    assert_eq!(get("same-origin", "cors").await.unwrap().status(), 200);
+    assert_eq!(get("same-site", "navigate").await.unwrap().status(), 200);
+    assert_eq!(get("none", "navigate").await.unwrap().status(), 200);
+    let posted = bare().post(app.url("/seen")).header("host", &host).header("cookie", &cookie).header("sec-fetch-site", "same-site").header("sec-fetch-mode", "navigate").send().await.unwrap();
+    assert_eq!(posted.status(), 403, "a form posted from another page");
+}
+
+#[tokio::test]
+async fn enter_leads_only_to_an_address_on_the_tool() {
+    let tool = tool().await;
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", tool);
+    let host = relay_host(&app, tool);
+    // A tab or a newline is dropped by browsers, which would turn "/<tab>/host" into "//host".
+    for to in ["/%09/evil.example/", "/%0A/evil.example/", "/%5Cevil.example/", "https://evil.example/", "%2F%2Fevil.example", "/a%00b"] {
+        let ticket: Value = signed.post(app.url("/api/relay/ticket")).json(&json!({"port": tool})).send().await.unwrap().json().await.unwrap();
+        let url = app.url(&format!("/__labdeck/enter?ticket={}&to={to}", ticket["ticket"].as_str().unwrap()));
+        let entered = bare().get(url).header("host", &host).send().await.unwrap();
+        assert_eq!(entered.headers()["location"], "/", "{to}");
+    }
+    // One name per tool: the same port written another way is not a relay name.
+    for odd in [format!("p0{tool}.labdeck.localhost:{}", app.port), format!("p0.labdeck.localhost:{}", app.port)] {
+        assert_eq!(bare().get(app.url("/__labdeck/ping")).header("host", &odd).send().await.unwrap().status(), 403, "{odd}");
+    }
 }

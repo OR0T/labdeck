@@ -133,10 +133,12 @@ pub fn device_label(headers: &HeaderMap) -> String {
     }
 }
 
-pub fn token_from_headers(headers: &HeaderMap) -> Option<&str> {
-    headers.get_all(COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|pair| {
+/// Every cookie of the name. A page on a sibling host can plant one of the same name, which
+/// the browser may send first, so the first one is not always ours.
+pub fn cookies_named<'a>(headers: &'a HeaderMap, wanted: &'a str) -> impl Iterator<Item = &'a str> {
+    headers.get_all(COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).filter_map(move |pair| {
         let (name, value) = pair.trim().split_once('=')?;
-        (name == COOKIE_NAME).then_some(value)
+        (name == wanted).then_some(value)
     })
 }
 
@@ -147,9 +149,8 @@ pub struct Device {
 }
 
 pub fn device_from_headers(state: &AppState, headers: &HeaderMap) -> Option<Device> {
-    let token = token_from_headers(headers)?;
     let now = state.clock.now();
-    let row = state.store.device_by_token(&sha256_hex(token), now).ok()??;
+    let row = cookies_named(headers, COOKIE_NAME).find_map(|token| state.store.device_by_token(&sha256_hex(token), now).ok().flatten())?;
     // Writing on every request would be wasteful; a minute is fine for "last seen".
     if now - row.seen >= 60 {
         let _ = state.store.touch_device(row.id, now);

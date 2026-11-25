@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::header::{CACHE_CONTROL, COOKIE, HOST, LOCATION, ORIGIN, REFERER, SET_COOKIE, UPGRADE};
-use axum::http::{HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -39,6 +39,10 @@ const COOKIE_NAME: &str = "labdeck_relay";
 const TICKET_KEPT: i64 = 60;
 /// How long the list of running tools is trusted, in seconds.
 const PORTS_KEPT: i64 = 5;
+/// How long a tool may take to begin its answer.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+/// How often a joined WebSocket asks whether its device is still signed in.
+const SOCKET_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 
 struct Pass {
     port: u16,
@@ -112,7 +116,8 @@ async fn ticket(State(state): State<AppState>, Authed(device): Authed, JsonBody(
 /// The tool's port, if the request came under a relay name of this server.
 fn tool_port(host: Option<&str>, own: u16) -> Option<u16> {
     let digits = host?.strip_suffix(&format!(".labdeck.localhost:{own}"))?.strip_prefix('p')?;
-    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok())?
+    // No leading zero, so a tool has one name and with it one origin.
+    (!digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok())?
 }
 
 fn refused(status: StatusCode, text: &'static str) -> Response {
@@ -146,11 +151,16 @@ fn percent(text: &str) -> std::borrow::Cow<'_, str> {
     String::from_utf8_lossy(&out).into_owned().into()
 }
 
-fn relay_cookie(request: &Request) -> Option<&str> {
-    request.headers().get_all(COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|pair| {
-        let (name, value) = pair.trim().split_once('=')?;
-        (name == COOKIE_NAME).then_some(value)
-    })
+/// Whether the browser says the request was made by a page of another origin. Browsers send
+/// no Origin on a plain GET (an image, a script, a frame), and the other tools are the same
+/// site, so the cookie alone would let one tool's page read another tool.
+fn from_elsewhere(request: &Request) -> bool {
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
+    match header("sec-fetch-site") {
+        None | Some("same-origin" | "none") => false,
+        // Opening the tool as a page or a frame is how the app itself gets here.
+        Some(_) => !(header("sec-fetch-mode") == Some("navigate") && request.method() == Method::GET),
+    }
 }
 
 /// Requests under a relay name are answered here; everything else goes on to the app.
@@ -175,17 +185,20 @@ async fn serve(state: AppState, port: u16, host: String, request: Request) -> Re
     if origin.is_some_and(|origin| origin != format!("http://{host}")) {
         return refused(StatusCode::FORBIDDEN, "forbidden");
     }
-    let device = relay_cookie(&request).and_then(|token| {
-        let sessions = state.relay.sessions.lock().unwrap();
-        sessions.get(token).filter(|pass| pass.port == port).map(|pass| pass.device)
-    });
-    if !device.is_some_and(|device| auth::device_signed_in(&state, device)) {
-        return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.");
+    if from_elsewhere(&request) {
+        return refused(StatusCode::FORBIDDEN, "forbidden");
     }
+    let device = {
+        let sessions = state.relay.sessions.lock().unwrap();
+        auth::cookies_named(request.headers(), COOKIE_NAME).find_map(|token| sessions.get(token).filter(|pass| pass.port == port).map(|pass| pass.device))
+    };
+    let Some(device) = device.filter(|device| auth::device_signed_in(&state, *device)) else {
+        return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.");
+    };
     if !is_tool(&state, port).await {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
     }
-    forward(&state, port, &host, request).await
+    forward(&state, port, device, &host, request).await
 }
 
 /// Trades a ticket for the relay cookie and goes on to the tool's page.
@@ -197,11 +210,14 @@ fn enter(state: &AppState, port: u16, uri: &Uri) -> Response {
         tickets.get(ticket.as_ref()).is_some_and(|pass| pass.port == port && pass.until > now).then(|| tickets.remove(ticket.as_ref())).flatten()
     });
     let Some(pass) = pass else { return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.") };
-    // Only an address on this tool: one slash, then anything but a second slash or backslash.
-    let to = query(uri, "to").filter(|to| to.starts_with('/') && !to[1..].starts_with(['/', '\\']) && !to.contains(['\r', '\n'])).map_or("/".to_string(), |to| to.into_owned());
+    // Only an address on this tool: one slash, not a second, and nothing a browser drops or
+    // reads as a slash (a tab, a newline, a backslash), which could make it "//host".
+    let plain = |to: &str| !to.chars().any(|c| c.is_control() || c == '\\');
+    let to = query(uri, "to").filter(|to| to.starts_with('/') && !to[1..].starts_with('/') && plain(to)).map_or("/".to_string(), |to| to.into_owned());
     let token = auth::new_token();
     let mut sessions = state.relay.sessions.lock().unwrap();
-    sessions.retain(|_, known| auth::device_signed_in(state, known.device));
+    // Asked without counting as use of those devices, and one pass per device and tool.
+    sessions.retain(|_, known| (known.device, known.port) != (pass.device, pass.port) && matches!(state.store.device_seen(known.device, now), Ok(Some(_))));
     sessions.insert(token.clone(), pass);
     drop(sessions);
     let cookie = format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax");
@@ -213,7 +229,7 @@ fn enter(state: &AppState, port: u16, uri: &Uri) -> Response {
 
 /// Passes the request to the tool as if it had come to the tool's own port from the
 /// tool's own page, and passes the answer back as it is.
-async fn forward(state: &AppState, port: u16, host: &str, mut request: Request) -> Response {
+async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut request: Request) -> Response {
     let own = format!("http://{host}");
     let theirs = format!("http://localhost:{port}");
     let target = format!("http://127.0.0.1:{port}{}", request.uri().path_and_query().map_or("/", |path| path.as_str()));
@@ -252,16 +268,43 @@ async fn forward(state: &AppState, port: u16, host: &str, mut request: Request) 
 
     // A WebSocket: once the tool agrees, the two connections are joined byte for byte.
     let ours = request.headers().contains_key(UPGRADE).then(|| hyper::upgrade::on(&mut request));
-    let Ok(mut response) = state.relay.client.request(request).await else {
+    let Ok(Ok(mut response)) = tokio::time::timeout(ANSWER_WAIT, state.relay.client.request(request)).await else {
         return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.");
     };
     if let (Some(ours), StatusCode::SWITCHING_PROTOCOLS) = (ours, response.status()) {
         let theirs = hyper::upgrade::on(&mut response);
+        let state = state.clone();
         tokio::spawn(async move {
-            if let (Ok(ours), Ok(theirs)) = tokio::join!(ours, theirs) {
-                let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(ours), &mut TokioIo::new(theirs)).await;
+            let (Ok(ours), Ok(theirs)) = tokio::join!(ours, theirs) else { return };
+            let (mut ours, mut theirs) = (TokioIo::new(ours), TokioIo::new(theirs));
+            let joined = tokio::io::copy_bidirectional(&mut ours, &mut theirs);
+            tokio::pin!(joined);
+            let mut sign_outs = state.sign_outs.subscribe();
+            let mut check = tokio::time::interval(SOCKET_CHECK);
+            // Ends with the device's sign-in, like the app's own sockets.
+            loop {
+                tokio::select! {
+                    _ = &mut joined => break,
+                    _ = sign_outs.changed() => {}
+                    _ = check.tick() => {}
+                }
+                if !auth::device_signed_in(&state, device) {
+                    break;
+                }
             }
         });
     }
+    // What the tool sets stays on its own name and cannot take labdeck's cookie names.
+    let kept: Vec<HeaderValue> = response.headers().get_all(SET_COOKIE).iter().filter(|cookie| cookie.to_str().is_ok_and(own_cookie)).cloned().collect();
+    response.headers_mut().remove(SET_COOKIE);
+    for cookie in kept {
+        response.headers_mut().append(SET_COOKIE, cookie);
+    }
     response.map(Body::new)
+}
+
+fn own_cookie(cookie: &str) -> bool {
+    let mut parts = cookie.split(';');
+    let name = parts.next().and_then(|pair| pair.split_once('=')).map_or("", |(name, _)| name.trim());
+    !name.to_ascii_lowercase().starts_with("labdeck_") && !parts.any(|part| part.split('=').next().is_some_and(|key| key.trim().eq_ignore_ascii_case("domain")))
 }
