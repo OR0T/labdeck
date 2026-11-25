@@ -29,11 +29,31 @@ export interface Typing {
 const ARROWS: Record<string, Arrow> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 /** Keys that move in the field's own text while a line is being written. */
 const EDITING: Record<string, string> = { Home: "\x1b[H", End: "\x1b[F", PageUp: "\x1b[5~", PageDown: "\x1b[6~", Delete: "\x1b[3~" };
+/** Keys that are never text. */
+const FUNCTION: Record<string, string> = {
+  F1: "\x1bOP", F2: "\x1bOQ", F3: "\x1bOR", F4: "\x1bOS", F5: "\x1b[15~", F6: "\x1b[17~", F7: "\x1b[18~", F8: "\x1b[19~",
+  F9: "\x1b[20~", F10: "\x1b[21~", F11: "\x1b[23~", F12: "\x1b[24~", Insert: "\x1b[2~",
+};
+/** Two Enter keys this close together are one press told twice. */
+const SAME_ENTER_MS = 50;
+
+/** The Latin letter printed on a key, whatever the layout types with it. */
+const latin = (code: string) => /^Key[A-Z]$/.exec(code)?.[0].slice(3).toLowerCase() ?? "";
+/** On Apple keyboards Option types characters of its own, so it is not taken as Meta. */
+const apple = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** A key with Shift, Alt or Ctrl held, the way xterm tells it: `ESC [ 1 ; m A`. */
+function modified(sequence: string, modifiers: number): string {
+  if (modifiers === 1) return sequence;
+  const tilde = /^\x1b\[(\d+)~$/.exec(sequence);
+  return tilde ? `\x1b[${tilde[1]};${modifiers}~` : `\x1b[1;${modifiers}${sequence.slice(-1)}`;
+}
 
 export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: TypingHost): Typing {
   let composing = false;
   // Enter pressed on an unfinished syllable: it follows the syllable.
   let enterWaits = false;
+  let enterSent = -Infinity;
 
   const take = () => {
     const text = field.value;
@@ -72,6 +92,7 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: 
     }
     if (enterWaits) {
       enterWaits = false;
+      enterSent = Date.now();
       enter();
     }
   };
@@ -92,15 +113,33 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: 
       flush();
       host.send(text);
     };
+    const modifiers = 1 + (key.shiftKey ? 1 : 0) + (key.altKey ? 2 : 0) + (key.ctrlKey ? 4 : 0);
     if (key.key.length === 1 && !key.altKey && (key.ctrlKey || host.ctrl())) {
-      if (control(key.key)) {
+      // With Shift these are the browser's own: copy, paste.
+      if (key.ctrlKey && key.shiftKey) return;
+      // A Korean layout tells the jamo; Ctrl means the letter printed on the key.
+      if (control(ctrlByte(key.key) === null ? latin(key.code) || key.key : key.key)) {
         key.preventDefault();
         if (!key.ctrlKey) host.ctrlUsed();
       }
       return;
     }
+    if (key.altKey && !key.ctrlKey) {
+      // Alt is Meta: Escape, then the key. Readline and editors move by words with it.
+      const meta =
+        key.key === "Backspace" ? "\x7f" : key.key === "ArrowLeft" ? "b" : key.key === "ArrowRight" ? "f" : key.key.length === 1 && !apple() ? latin(key.code) || key.key : "";
+      if (meta) {
+        say(`\x1b${meta}`);
+        return;
+      }
+    }
     if (key.key === "Enter") {
       key.preventDefault();
+      // Chrome on macOS tells the Enter that ended a syllable a second time.
+      if (Date.now() - enterSent < SAME_ENTER_MS) {
+        enterSent = -Infinity;
+        return;
+      }
       // Shift+Enter is a new line inside the program's own input, where it has one.
       enter(key.shiftKey ? "\x1b\r" : "\r");
     } else if (key.key === "Escape") {
@@ -112,12 +151,14 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: 
       else host.send(`${take()}\t`);
     } else if (key.key === "Backspace") {
       if (empty) say("\x7f");
+    } else if (key.key in FUNCTION) {
+      say(modified(FUNCTION[key.key], modifiers));
     } else if (key.key === "ArrowUp" || key.key === "ArrowDown") {
-      say(arrowSequence(ARROWS[key.key], host.applicationCursor()));
+      say(modified(arrowSequence(ARROWS[key.key], host.applicationCursor() && modifiers === 1), modifiers));
     } else if (key.key in ARROWS) {
-      if (direct || empty) say(arrowSequence(ARROWS[key.key], host.applicationCursor()));
+      if (direct || empty) say(modified(arrowSequence(ARROWS[key.key], host.applicationCursor() && modifiers === 1), modifiers));
     } else if (key.key in EDITING) {
-      if (direct || empty) say(EDITING[key.key]);
+      if (direct || empty) say(modified(EDITING[key.key], modifiers));
     }
   };
 
@@ -157,6 +198,8 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: 
   };
 
   const onPaste = (event: Event) => {
+    // The terminal around the field listens for a paste as well and would send it again.
+    event.stopPropagation();
     if (!host.direct()) return;
     const text = (event as ClipboardEvent).clipboardData?.getData("text/plain");
     if (text === undefined) return;

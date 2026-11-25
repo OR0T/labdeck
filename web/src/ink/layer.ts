@@ -16,6 +16,9 @@ import { ERASER_REACH, type InkTools } from "./tools";
 /** iOS gives a page a few hundred megabytes of canvas in all; a page of ink gets 20 of them. */
 const LARGEST = 5_000_000;
 
+/** A pointer that stays within this many pixels of where it came down has not moved. */
+const TAP_REACH = 4;
+
 interface Writing_ {
   pointer: number;
   tool: Writing;
@@ -24,6 +27,11 @@ interface Writing_ {
   pressed: boolean;
   /** Points the system expects next; drawn, never kept. */
   ahead: number[];
+  /** The eraser has taken something in this drag already. */
+  erased?: boolean;
+  /** Where the pointer came down, in CSS pixels, and whether it has left that spot. */
+  tapped?: [number, number];
+  moved?: boolean;
 }
 
 export class InkLayer {
@@ -33,6 +41,9 @@ export class InkLayer {
   private writing: Writing_ | null = null;
   private frame = 0;
   private sized: ResizeObserver;
+  private seen: IntersectionObserver;
+  /** Near the screen; far from it the ink gives its canvas back. */
+  private near = true;
   private stops: (() => void)[] = [];
   private width = 0;
   private height = 0;
@@ -50,6 +61,21 @@ export class InkLayer {
     host.append(this.base, this.live);
     this.sized = new ResizeObserver(() => this.resize());
     this.sized.observe(host);
+    this.seen = new IntersectionObserver(
+      (entries) => {
+        const near = entries[entries.length - 1].isIntersecting;
+        if (near === this.near) return;
+        this.near = near;
+        if (near) this.refresh();
+        else if (!this.writing) {
+          this.base.width = 0;
+          this.base.height = 0;
+          this.drawn = [];
+        }
+      },
+      { rootMargin: "800px 0px" },
+    );
+    this.seen.observe(host);
     this.stops.push(book.subscribe(() => this.refresh()), tools.subscribe(() => this.mark()));
     const on = <K extends keyof HTMLElementEventMap>(name: K, handler: (event: HTMLElementEventMap[K]) => void, options?: AddEventListenerOptions) => {
       host.addEventListener(name, handler, options);
@@ -59,6 +85,8 @@ export class InkLayer {
     on("pointermove", (event) => this.move(event));
     on("pointerup", (event) => this.up(event));
     on("pointercancel", (event) => this.cancel(event));
+    // Capture that goes without an up or a cancel must not leave the layer deaf to the next pen.
+    on("lostpointercapture", (event) => this.cancel(event));
     // A Pencil is a touch to Safari and would scroll the page; stopping the touch here
     // leaves the pointer events that write. A finger keeps scrolling unless it writes too.
     const touch = (event: TouchEvent) => {
@@ -83,9 +111,14 @@ export class InkLayer {
   destroy() {
     cancelAnimationFrame(this.frame);
     this.sized.disconnect();
+    this.seen.disconnect();
     for (const stop of this.stops) stop();
-    this.base.remove();
-    this.live.remove();
+    for (const canvas of [this.base, this.live]) {
+      // Safari gives a canvas's memory back at once only when it is sized to nothing.
+      canvas.width = 0;
+      canvas.height = 0;
+      canvas.remove();
+    }
     this.host.classList.remove("ink-page", "ink-writing", "ink-finger");
     this.host.removeAttribute("data-strokes");
   }
@@ -123,7 +156,7 @@ export class InkLayer {
   private refresh() {
     const strokes = this.book.page(this.page);
     this.host.setAttribute("data-strokes", String(strokes.length));
-    if (strokes === this.drawn || !this.width) return;
+    if ((strokes === this.drawn && this.base.width > 0) || !this.width || !this.near) return;
     const sized = this.base.width === this.width && this.base.height === this.height;
     if (strokes.length === 0 && !this.base.width) {
       this.drawn = strokes;
@@ -162,10 +195,13 @@ export class InkLayer {
     return [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height];
   }
 
-  private erase(x: number, y: number) {
+  private erase(x: number, y: number, now: Writing_) {
     const all = this.book.page(this.page);
     const left = all.filter((stroke) => !hit(stroke, x, y, ERASER_REACH, this.host.clientHeight / this.host.clientWidth));
-    if (left.length !== all.length) this.book.replace(this.page, left);
+    if (left.length === all.length) return;
+    // One drag is one step to undo, however many strokes it passes over.
+    this.book.replace(this.page, left, now.erased);
+    now.erased = true;
   }
 
   private down(event: PointerEvent) {
@@ -182,8 +218,8 @@ export class InkLayer {
     const [x, y] = this.where(event);
     const kind = tool === "eraser" ? this.tools.lastWriting : tool;
     const stroke: Stroke = { tool: kind, colour: this.tools.colour(kind), width: this.tools.width(kind), points: [x, y], pressure: [event.pressure] };
-    this.writing = { pointer: event.pointerId, tool, stroke, pressed: false, ahead: [] };
-    if (tool === "eraser") this.erase(x, y);
+    this.writing = { pointer: event.pointerId, tool, stroke, pressed: false, ahead: [], tapped: [event.clientX, event.clientY] };
+    if (tool === "eraser") this.erase(x, y, this.writing);
     else {
       this.fit(this.live);
       this.ask();
@@ -193,11 +229,12 @@ export class InkLayer {
   private move(event: PointerEvent) {
     const now = this.writing;
     if (!now || now.pointer !== event.pointerId) return;
+    if (now.tapped && Math.hypot(event.clientX - now.tapped[0], event.clientY - now.tapped[1]) > TAP_REACH) now.moved = true;
     const events = event.getCoalescedEvents?.() ?? [];
     for (const one of events.length > 0 ? events : [event]) {
       const [x, y] = this.where(one);
       if (now.tool === "eraser") {
-        this.erase(x, y);
+        this.erase(x, y, now);
         continue;
       }
       now.stroke.points.push(x, y);
@@ -215,6 +252,14 @@ export class InkLayer {
     const now = this.writing;
     if (!now || now.pointer !== event.pointerId) return;
     this.writing = null;
+    if (now.tapped && this.tools.tool === "hand" && !now.moved) {
+      // With the hand chosen, a Pencil that only touched the page meant what lies there
+      // (a link, a button of the tool underneath), not a dot of ink.
+      this.sketch();
+      const under = document.elementFromPoint(event.clientX, event.clientY);
+      if (under instanceof HTMLElement) under.click();
+      return;
+    }
     this.quietUntil = performance.now() + 350;
     if (now.tool !== "eraser") {
       const round = (value: number, to: number) => Math.round(value * to) / to;

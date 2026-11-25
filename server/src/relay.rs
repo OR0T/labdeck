@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, UPGRADE};
+use axum::http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, TRANSFER_ENCODING, UPGRADE};
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -196,12 +196,16 @@ fn word(text: &str) -> bool {
 }
 
 /// Where the notes of the tool's item are kept: beside the PDF it was sent from, or, for
-/// an item put into the tool directly, in labdeck's own folder.
-fn notes_of(state: &AppState, tool: &Tool, id: &str) -> std::path::PathBuf {
-    let sent = state.store.linked_path(&tool.name, id).ok().flatten();
-    let pdf = sent.and_then(|path| papers::resolve(&state.config.papers_dir, std::path::Path::new(&path)));
-    let name: String = tool.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
-    pdf.map_or_else(|| state.config.state_dir.join("notes").join(format!("{name}-{id}.notes.json")), |pdf| papers::notes_file(&pdf))
+/// an item put into the tool directly, in labdeck's own folder. `None` when the PDF it was
+/// sent from is no longer there: its notes are not started anew somewhere else.
+fn notes_of(state: &AppState, tool: &Tool, id: &str) -> Option<std::path::PathBuf> {
+    match state.store.linked_path(&tool.name, id).ok().flatten() {
+        Some(path) => papers::resolve(&state.config.papers_dir, std::path::Path::new(&path)).map(|pdf| papers::notes_file(&pdf)),
+        None => {
+            let name: String = tool.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+            Some(state.config.state_dir.join("notes").join(format!("{name}-{id}.notes.json")))
+        }
+    }
 }
 
 async fn own(state: &AppState, tool: &Tool, ink: &Ink, rest: &str, request: Request) -> Response {
@@ -213,7 +217,9 @@ async fn own(state: &AppState, tool: &Tool, ink: &Ink, rest: &str, request: Requ
             let Some(paper) = paper.filter(|paper| word(paper)) else {
                 return ApiError::bad_request("bad_paper", "paper가 올바르지 않습니다.").into_response();
             };
-            let file = notes_of(state, tool, paper);
+            let Some(file) = notes_of(state, tool, paper) else {
+                return ApiError::new(StatusCode::GONE, "moved", "이 논문의 PDF가 옮겨졌거나 지워져 필기를 열 수 없습니다. 논문 화면에서 다시 여세요.").into_response();
+            };
             if get {
                 return api::papers::read_notes(file).await.map(|notes| ([(CACHE_CONTROL, "no-store")], notes)).into_response();
             }
@@ -322,7 +328,11 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut reque
         response.headers_mut().append(SET_COOKIE, cookie);
     }
     // The name is the pass: it must not go out as the Referer of a link to another site.
-    response.headers_mut().entry(REFERRER_POLICY).or_insert(HeaderValue::from_static("same-origin"));
+    // A tool may ask for less to be told, never for more.
+    let quiet = response.headers().get(REFERRER_POLICY).and_then(|v| v.to_str().ok()).is_some_and(|policy| matches!(policy.trim(), "no-referrer" | "same-origin"));
+    if !quiet {
+        response.headers_mut().insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    }
     let html = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|kind| kind.starts_with("text/html"));
     let length = response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|length| length.parse::<usize>().ok());
     if !(page && html && response.status() == StatusCode::OK) || response.headers().contains_key(CONTENT_ENCODING) || length.is_some_and(|length| length > PAGE_LIMIT) {
@@ -333,6 +343,8 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut reque
         return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.");
     };
     let body = with_ink(&body);
+    // The page is whole now, whatever way it came.
+    head.headers.remove(TRANSFER_ENCODING);
     head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
     head.headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     Response::from_parts(head, Body::from(body))

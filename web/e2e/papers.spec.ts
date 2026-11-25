@@ -157,7 +157,7 @@ test("a finger scrolls and writes only when asked", async ({ lab, signedIn: page
   await written(page, 1);
 });
 
-test("notes changed on another device are loaded instead of written over", async ({ lab, signedIn: page }) => {
+test("notes changed on another device are loaded, and what was written here is put on top", async ({ lab, signedIn: page }) => {
   const pdf = shelve(lab, "paper.pdf");
   await openPaper(page, lab, "paper.pdf");
   const theirs = { tool: "pen", colour: "#1f5fd1", width: 0.0025, points: [0.1, 0.8, 0.9, 0.8, 0.9, 0.9] };
@@ -166,12 +166,13 @@ test("notes changed on another device are loaded instead of written over", async
   await page.getByRole("button", { name: "펜", exact: true }).click();
   await drag(page, [0.2, 0.2], [0.6, 0.3]);
   await expect(page.getByRole("alert")).toContainText("다른 기기에서 필기가 바뀌어");
-  await written(page, 2);
-  expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).rev).toBe(5);
-  // What is written from here on is saved on top of theirs.
-  await drag(page, [0.2, 0.4], [0.6, 0.4]);
+  // Their two strokes and the one written here: nothing is lost on either side.
+  await written(page, 3);
   await expect.poll(() => JSON.parse(readFileSync(notesOf(pdf), "utf8")).rev).toBe(6);
   expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"]).toHaveLength(3);
+  await drag(page, [0.2, 0.4], [0.6, 0.4]);
+  await expect.poll(() => JSON.parse(readFileSync(notesOf(pdf), "utf8")).rev).toBe(7);
+  expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"]).toHaveLength(4);
 });
 
 /** A stand-in for Sunlight: takes a PDF and shows a page for it. */
@@ -232,6 +233,9 @@ test("a Pencil writes without a tool being picked, and how hard it pressed is ke
   await openPaper(page, lab, "paper.pdf");
   // The hand is chosen: a mouse writes nothing, the Pencil writes with the pen.
   await pointer(page, [["pointerdown", 11, "pen", 0.2, 0.2, 0.2], ["pointermove", 11, "pen", 0.3, 0.25, 0.6], ["pointermove", 11, "pen", 0.4, 0.2, 0.9], ["pointerup", 11, "pen", 0.4, 0.2, 0]]);
+  await written(page, 1);
+  // A touch of the Pencil that does not move is a tap on what lies there, not a dot.
+  await pointer(page, [["pointerdown", 11, "pen", 0.7, 0.7, 0.3], ["pointerup", 11, "pen", 0.7, 0.7, 0]]);
   await written(page, 1);
   await expect.poll(() => existsSync(notesOf(pdf))).toBe(true);
   const [stroke] = JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"];

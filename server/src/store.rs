@@ -146,7 +146,10 @@ impl Store {
 
     /// Remembers that the file at `path` is the tool's item `id`.
     pub fn link(&self, tool: &str, id: &str, path: &str) -> Result<()> {
-        self.conn().execute(
+        let conn = self.conn();
+        // An item of the tool belongs to one file: the place it was sent from last.
+        conn.execute("DELETE FROM sent WHERE tool = ?1 AND id = ?2 AND path <> ?3", params![tool, id, path])?;
+        conn.execute(
             "INSERT INTO sent (tool, path, id) VALUES (?1, ?2, ?3) ON CONFLICT(tool, path) DO UPDATE SET id = ?3",
             params![tool, path, id],
         )?;

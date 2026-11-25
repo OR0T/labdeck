@@ -235,7 +235,7 @@ export const strings = {
     saved: "저장됨",
     saving: "저장 중",
     failed: "저장 실패 · 다시 저장",
-    stale: "다른 기기에서 필기가 바뀌어 새로 불러왔습니다. 방금 쓴 획은 저장되지 않았습니다.",
+    stale: "다른 기기에서 필기가 바뀌어 새로 불러왔습니다. 여기서 쓴 획은 그 위에 더했습니다.",
     send: "Sunlight로 열기",
     sendTitle: "Sunlight로 열기",
     sendAsk: "이 논문을 Sunlight에 보냅니다. Sunlight가 Claude 구독으로 번역과 요약을 시작합니다.",

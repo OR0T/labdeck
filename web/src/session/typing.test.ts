@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { wireTyping, type Typing } from "./typing";
 
 let field: HTMLTextAreaElement;
@@ -8,6 +8,7 @@ let ctrl: boolean;
 let typing: Typing;
 
 beforeEach(() => {
+  vi.useFakeTimers();
   field = document.createElement("textarea");
   document.body.append(field);
   sent = [];
@@ -23,6 +24,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.useRealTimers();
   typing.dispose();
   field.remove();
 });
@@ -172,4 +174,58 @@ it("wraps pasted text when the program asked for that", () => {
   field.dispatchEvent(paste);
   expect(sent).toEqual(["two\rlines"]);
   expect(paste.defaultPrevented).toBe(true);
+});
+
+it("keeps a paste to itself, so nothing around the field sends it a second time", () => {
+  let outside = 0;
+  const heard = () => outside++;
+  document.body.addEventListener("paste", heard);
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  Object.assign(paste, { clipboardData: { getData: () => "ls -la" } });
+  field.dispatchEvent(paste);
+  document.body.removeEventListener("paste", heard);
+  expect(sent).toEqual(["ls -la"]);
+  expect(outside).toBe(0);
+});
+
+it("sends one Enter when the browser tells it twice around the end of a syllable", () => {
+  // Chrome on macOS: Enter while composing, the syllable ends, then Enter once more.
+  compose(["ㅎ", "하"]);
+  key("Enter", { isComposing: true, keyCode: 229 });
+  field.dispatchEvent(new CompositionEvent("compositionend"));
+  key("Enter");
+  expect(sent).toEqual(["하", "\r"]);
+  // An Enter pressed later is a new one.
+  vi.advanceTimersByTime(200);
+  key("Enter");
+  expect(sent).toEqual(["하", "\r", "\r"]);
+});
+
+it("leaves copy and paste shortcuts with Shift to the browser", () => {
+  expect(key("c", { ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(key("v", { ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(sent).toEqual([]);
+});
+
+it("sends Ctrl with a letter under a Korean layout by the key's place", () => {
+  key("ㅊ", { ctrlKey: true, code: "KeyC" });
+  expect(sent).toEqual(["\x03"]);
+});
+
+it("sends function keys, Insert, and arrows with their modifiers", () => {
+  key("F1");
+  key("F5");
+  key("F12");
+  key("Insert");
+  key("ArrowRight", { ctrlKey: true });
+  key("ArrowUp", { shiftKey: true });
+  key("Home", { ctrlKey: true, shiftKey: true });
+  expect(sent).toEqual(["\x1bOP", "\x1b[15~", "\x1b[24~", "\x1b[2~", "\x1b[1;5C", "\x1b[1;2A", "\x1b[1;6H"]);
+});
+
+it("sends Alt with a key as Escape and the key", () => {
+  key("b", { altKey: true, code: "KeyB" });
+  key("Backspace", { altKey: true });
+  key("ArrowLeft", { altKey: true });
+  expect(sent).toEqual(["\x1bb", "\x1b\x7f", "\x1bb"]);
 });

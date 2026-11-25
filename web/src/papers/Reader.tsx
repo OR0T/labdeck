@@ -63,7 +63,7 @@ export default function Reader() {
     // What is not saved yet goes out when the screen is left or hidden.
     const seen = () => {
       if (document.visibilityState === "hidden") void book.flush(true);
-      else book.back();
+      else void book.back();
     };
     const left = () => void book.flush(true);
     document.addEventListener("visibilitychange", seen);

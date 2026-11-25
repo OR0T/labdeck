@@ -36,6 +36,7 @@ async fn tool() -> u16 {
     let router = Router::new()
         .route("/seen", any(seen))
         .route("/quiet", get(|| async { [("referrer-policy", "no-referrer")] }))
+        .route("/loud", get(|| async { [("referrer-policy", "unsafe-url")] }))
         .route("/teapot", post(|| async { (axum::http::StatusCode::IM_A_TEAPOT, "short and stout") }))
         .route(
             "/cookies",
@@ -109,7 +110,9 @@ async fn a_tool_is_reached_through_labdecks_own_port_under_its_own_name() {
     let odd = bare().post(app.url("/teapot")).header("host", &host).send().await.unwrap();
     assert_eq!((odd.status().as_u16(), odd.text().await.unwrap().as_str()), (418, "short and stout"));
     let quiet = bare().get(app.url("/quiet")).header("host", &host).send().await.unwrap();
-    assert_eq!(quiet.headers()["referrer-policy"], "no-referrer", "the tool's own choice stands");
+    assert_eq!(quiet.headers()["referrer-policy"], "no-referrer", "the tool's own choice stands when it tells no more");
+    let loud = bare().get(app.url("/loud")).header("host", &host).send().await.unwrap();
+    assert_eq!(loud.headers()["referrer-policy"], "same-origin", "a tool cannot choose to send the name along");
 }
 
 #[tokio::test]
@@ -306,6 +309,13 @@ async fn reader() -> u16 {
     let router = Router::new()
         .route("/", get(|| async { axum::response::Html("<!doctype html><html><head><title>reader</title></head><body><div id=pages></div></body></html>") }))
         .route("/bare", get(|| async { axum::response::Html("<p>no head here</p>") }))
+        .route(
+            "/streamed",
+            get(|| async {
+                let parts = ["<html><head>", "</head><body>streamed</body></html>"].map(Ok::<_, std::io::Error>);
+                ([("content-type", "text/html")], axum::body::Body::from_stream(futures_util::stream::iter(parts)))
+            }),
+        )
         .route("/packed", get(|| async { ([("content-type", "text/html"), ("content-encoding", "gzip")], vec![0x1f_u8, 0x8b, 0x08]) }))
         .route("/data", get(|| async { Json(json!({"html": "</head>"})) }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -328,6 +338,8 @@ async fn a_page_of_a_tool_that_takes_handwriting_gets_the_ink_script() {
     let page = get("/").await.unwrap().text().await.unwrap();
     assert_eq!(page, format!("<!doctype html><html><head><title>reader</title>{INK}</head><body><div id=pages></div></body></html>"));
     assert_eq!(get("/bare").await.unwrap().text().await.unwrap(), format!("<p>no head here</p>{INK}"));
+    // A page sent in pieces is put together first.
+    assert_eq!(get("/streamed").await.unwrap().text().await.unwrap(), format!("<html><head>{INK}</head><body>streamed</body></html>"));
     // What is not a page, or cannot be read, passes as it is.
     assert_eq!(get("/data").await.unwrap().json::<Value>().await.unwrap(), json!({"html": "</head>"}));
     assert_eq!(get("/packed").await.unwrap().bytes().await.unwrap().as_ref(), [0x1f, 0x8b, 0x08]);
@@ -387,6 +399,18 @@ async fn notes_written_in_the_tool_are_kept_beside_the_pdf_it_was_sent_from() {
     assert!(app.state_dir.path().join("notes/sunlight-xyz_9.notes.json").is_file());
     let read: Value = bare().get(notes("xyz_9")).header("host", &host).send().await.unwrap().json().await.unwrap();
     assert_eq!(read["pages"]["t2"][0]["points"][3], 0.2);
+
+    // The PDF is moved away: its notes are not looked for somewhere else, where the ink
+    // written so far would seem gone and new ink would be parted from it.
+    let moved = pdf.with_file_name("b.pdf");
+    std::fs::rename(&pdf, &moved).unwrap();
+    assert_eq!(bare().get(notes("abc123")).header("host", &host).send().await.unwrap().status(), 410);
+    assert_eq!(bare().put(notes("abc123")).header("host", &host).header("origin", &origin).json(&json!({"version": 1, "rev": 1, "pages": {}})).send().await.unwrap().status(), 410);
+    assert!(!app.state_dir.path().join("notes/sunlight-abc123.notes.json").exists());
+    // Sent again from where it is now, the item belongs to that file alone.
+    app.state.store.link("sunlight", "abc123", moved.to_str().unwrap()).unwrap();
+    assert_eq!(app.state.store.linked_path("sunlight", "abc123").unwrap().as_deref(), moved.to_str());
+    assert_eq!(app.state.store.linked("sunlight", pdf.to_str().unwrap()).unwrap(), None);
 
     // An id is a plain word, and the pass is needed as for everything under the name.
     assert_eq!(bare().get(notes("..%2Fx")).header("host", &host).send().await.unwrap().status(), 400);

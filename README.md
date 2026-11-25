@@ -116,8 +116,8 @@ the tool it wrote with last, and its pressure shapes the line (drawn with
 A PDF opened from the "파일" screen is drawn the same way, every page, without handwriting.
 
 The notes of `name.pdf` are saved as `name.notes.json` beside it; the PDF is never changed. If
-two devices write on the same paper, the later one loads the other's notes and loses the strokes
-it had not saved yet. A notes file that cannot be read is renamed to `name.notes.json.bad`
+two devices write on the same paper, the later one loads the other's notes and puts its own
+unsaved strokes on top of them. A notes file that cannot be read is renamed to `name.notes.json.bad`
 before new notes are saved, never written over.
 
 ### Sunlight
@@ -143,7 +143,9 @@ From then on it is part of the "논문" screen:
 - Opened as `labdeck.localhost`, Sunlight's pages take handwriting too, with the same palette.
   It is the same notes file beside the PDF, so what is written in one reader shows in the other.
   Notes on a translated page are kept apart from those on the original (`t3` beside `3`). A paper
-  put into Sunlight directly has its notes in `~/.local/share/labdeck/notes`.
+  put into Sunlight directly has its notes in `~/.local/share/labdeck/notes`. When the PDF a
+  paper was sent from is moved or deleted, its Sunlight pages take no handwriting until it is
+  opened from the "논문" screen again.
 
 How Sunlight is started and where its pages are is in its description (`server/tools/sunlight.toml`,
 `[start]` and `[ink]`); copy it to `~/.config/labdeck/tools/` to change either.

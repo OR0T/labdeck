@@ -24,4 +24,4 @@ number = "page"
 first = 0
 kind = "kind"
 plain = "original"
-paper = "^#/paper/(\\w+)"
+paper = "^#/paper/([\\w-]+)"

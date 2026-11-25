@@ -76,19 +76,85 @@ it("tells its listeners of every change", () => {
   expect(heard).not.toHaveBeenCalled();
 });
 
-it("takes the other device's notes when they changed first, and says so", async () => {
-  stored = { version: 1, rev: 9, pages: { "1": [stroke(0.5), stroke(0.6)] } };
+it("puts what was written here on top of the other device's notes when they changed first", async () => {
+  const mine = stroke(0.1);
+  stored = { version: 1, rev: 9, pages: { "1": [mine, stroke(0.5), stroke(0.6)], "3": [stroke(0.9)] } };
+  // Here, meanwhile: one stroke more on page 1, and the stroke both had is rubbed out.
   book.add("1", stroke(0.2));
+  book.replace("1", [book.page("1")[1]]);
+  book.add("2", stroke(0.3));
   await vi.advanceTimersByTimeAsync(1000);
-  expect(book.page("1")).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(0);
   expect(book.replaced).toBe(true);
-  expect([book.status, book.canUndo]).toEqual(["saved", false]);
-  // What is written from here on is saved on top of theirs.
-  book.add("1", stroke(0.7));
-  expect(book.replaced).toBe(false);
-  await vi.advanceTimersByTimeAsync(1000);
+  expect(book.page("1").map((one) => one.points[0])).toEqual([0.5, 0.6, 0.2]);
+  expect(book.page("2")).toHaveLength(1);
+  expect(book.page("3")).toHaveLength(1);
+  // And it is saved as the revision after theirs, with nothing left to undo into the old pages.
   expect(saves.at(-1)?.rev).toBe(9);
   expect(saves.at(-1)?.pages["1"]).toHaveLength(3);
+  expect([book.status, book.canUndo]).toEqual(["saved", false]);
+});
+
+it("does not wait for a pause in the writing for longer than three seconds", async () => {
+  for (let n = 0; n < 8; n++) {
+    book.add("1", stroke(0.2 + n / 100));
+    await vi.advanceTimersByTimeAsync(500);
+  }
+  expect(saves.length).toBeGreaterThanOrEqual(1);
+  expect(saves[0].pages["1"].length).toBeLessThan(9);
+});
+
+it("saves what was written during a save even when it is closed meanwhile", async () => {
+  let release = () => {};
+  const save = io.save;
+  io.save = async (notes, leaving) => {
+    await new Promise<void>((done) => (release = done));
+    return save(notes, leaving);
+  };
+  book.add("1", stroke(0.2));
+  const first = book.flush();
+  book.add("1", stroke(0.3));
+  void book.flush(true);
+  book.dispose();
+  release();
+  await first;
+  await vi.advanceTimersByTimeAsync(0);
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saves.at(-1)?.pages["1"]).toHaveLength(3);
+});
+
+it("forgets what could be undone when the notes are loaded", async () => {
+  const early = new Notebook(io);
+  early.add("1", stroke(0.2));
+  await early.load();
+  expect(early.canUndo).toBe(false);
+  expect(early.page("1")).toHaveLength(1);
+  early.dispose();
+});
+
+it("takes one drag of the eraser as one step", () => {
+  book.add("1", stroke(0.2));
+  book.add("1", stroke(0.3));
+  const [a, b, c] = book.page("1");
+  book.replace("1", [a, c]);
+  book.replace("1", [c], true);
+  book.replace("1", [], true);
+  book.undo();
+  expect(book.page("1")).toEqual([a, b, c]);
+  book.redo();
+  expect(book.page("1")).toEqual([]);
+});
+
+it("looks for another device's notes when the page is seen again", async () => {
+  stored = { version: 1, rev: 9, pages: { "1": [stroke(0.5), stroke(0.6)] } };
+  await book.back();
+  expect(book.page("1")).toHaveLength(2);
+  // Not while something here is still to be saved: that is settled by the save.
+  book.add("1", stroke(0.7));
+  stored = { version: 1, rev: 12, pages: {} };
+  await book.back();
+  expect(book.page("1")).toHaveLength(3);
 });
 
 it("says when a save failed and saves again when asked", async () => {

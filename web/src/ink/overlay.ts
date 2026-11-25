@@ -64,7 +64,8 @@ function start(settings: Settings) {
 
   // The tool builds its pages when it likes (and again on every zoom): layers follow.
   const scan = () => {
-    if (!open) return;
+    // Layers come once the notes are here, so nothing is written on an empty copy of them.
+    if (!open || open.book.status === "loading") return;
     for (const [element, layer] of open.layers) {
       if (element.isConnected) continue;
       layer.destroy();
@@ -77,10 +78,13 @@ function start(settings: Settings) {
   };
   let asked = false;
   new MutationObserver(() => {
-    if (asked || !open) return;
+    if (asked) return;
     asked = true;
     requestAnimationFrame(() => {
       asked = false;
+      // A tool may change the address without saying so (pushState): it is looked at again
+      // whenever its page changes.
+      route();
       scan();
     });
   }).observe(document.documentElement, { childList: true, subtree: true });
@@ -97,7 +101,7 @@ function start(settings: Settings) {
     document.body.append(float);
     const stop = book.subscribe(() => {
       status.textContent = book.replaced
-        ? "다른 기기의 필기를 불러왔습니다"
+        ? "다른 기기의 필기와 합쳤습니다"
         : { loading: "", saved: "저장됨", saving: "저장 중", failed: "저장 실패" }[book.status];
       status.classList.toggle("bad", book.status === "failed" || book.replaced);
     });
@@ -115,7 +119,6 @@ function start(settings: Settings) {
         book.dispose();
       },
     };
-    // Layers come once the notes are here, so nothing is written on an empty copy of them.
     book.load().then(
       () => open === now && scan(),
       () => {
@@ -126,17 +129,18 @@ function start(settings: Settings) {
     return now;
   };
 
-  const route = () => {
+  function route() {
     const id = which.exec(location.hash)?.[1] ?? null;
     if (id === (open?.id ?? null)) return;
     open?.close();
     open = id ? show(id) : null;
-  };
+  }
   window.addEventListener("hashchange", route);
+  window.addEventListener("popstate", route);
   // What is not saved yet goes out when the page is left or hidden.
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void open?.book.flush(true);
-    else open?.book.back();
+    else void open?.book.back();
   });
   window.addEventListener("pagehide", () => void open?.book.flush(true));
   route();
