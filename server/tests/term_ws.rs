@@ -1,0 +1,405 @@
+mod common;
+use std::time::{Duration, Instant};
+
+use common::tmux::TestTmux;
+use common::{spawn_app_with, TestApp, Ws};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Message;
+
+async fn app_on(tmux: &TestTmux) -> TestApp {
+    let socket = tmux.socket.clone();
+    let app = spawn_app_with(|config| config.tmux_socket = Some(socket)).await;
+    app.login().await;
+    app
+}
+
+fn term_path(pane: &str, mode: &str) -> String {
+    format!("/ws/term?pane={}&mode={mode}", pane.replace('%', "%25"))
+}
+
+async fn open(app: &TestApp, pane: &str, mode: &str) -> Ws {
+    app.ws(&term_path(pane, mode)).await
+}
+
+/// Everything received until the binary data contains `needle`.
+struct Seen {
+    texts: Vec<Value>,
+    bytes: Vec<u8>,
+}
+
+async fn read_until(ws: &mut Ws, needle: &str, wait: Duration) -> Seen {
+    let mut seen = Seen { texts: Vec::new(), bytes: Vec::new() };
+    let deadline = Instant::now() + wait;
+    loop {
+        if String::from_utf8_lossy(&seen.bytes).contains(needle) {
+            return seen;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(left, ws.next()).await {
+            Ok(Some(Ok(Message::Binary(data)))) => seen.bytes.extend_from_slice(&data),
+            Ok(Some(Ok(Message::Text(text)))) => seen.texts.push(serde_json::from_str(&text).unwrap()),
+            Ok(Some(Ok(_))) => {}
+            other => panic!(
+                "no {needle:?} within {wait:?} ({other:?}); texts {:?}, data {:?}",
+                seen.texts,
+                String::from_utf8_lossy(&seen.bytes)
+            ),
+        }
+    }
+}
+
+/// The next text frame of the given type, skipping data.
+async fn next_text(ws: &mut Ws, kind: &str, wait: Duration) -> Value {
+    let deadline = Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(left, ws.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["type"] == kind {
+                    return value;
+                }
+            }
+            Ok(Some(Ok(_))) => {}
+            other => panic!("no {kind} frame within {wait:?}: {other:?}"),
+        }
+    }
+}
+
+async fn eventually(what: &str, wait: Duration, mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never true within {wait:?}: {what}");
+}
+
+fn control_clients(tmux: &TestTmux) -> usize {
+    tmux.try_run(&["list-clients", "-F", "#{client_control_mode}"]).unwrap_or_default().lines().filter(|l| *l == "1").count()
+}
+
+fn window_size(tmux: &TestTmux, target: &str) -> String {
+    tmux.run(&["display-message", "-p", "-t", target, "#{window_width}x#{window_height}"])
+}
+
+fn zoomed(tmux: &TestTmux, target: &str) -> String {
+    tmux.run(&["display-message", "-p", "-t", target, "#{window_zoomed_flag}"])
+}
+
+fn pane_of(tmux: &TestTmux, target: &str) -> String {
+    tmux.run(&["display-message", "-p", "-t", target, "#{pane_id}"])
+}
+
+#[tokio::test]
+async fn first_frames_are_reset_then_current_screen() {
+    let tmux = TestTmux::start();
+    tmux.run(&["send-keys", "-t", "base:", "printf '\\033[31mMARK-1\\033[0m\\n'", "Enter"]);
+    tmux.wait_for("base:", "MARK-1");
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:"), "native").await;
+    let first = ws.next().await.unwrap().unwrap();
+    let Message::Text(text) = first else { panic!("first frame should be text, got {first:?}") };
+    let reset: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(reset, json!({"type": "reset", "cols": 80, "rows": 24, "mode": "native"}));
+    let seen = read_until(&mut ws, "MARK-1", Duration::from_secs(2)).await;
+    let data = String::from_utf8_lossy(&seen.bytes).to_string();
+    assert!(data.contains("\x1b[31mMARK-1"), "colours are kept: {data:?}");
+    assert!(!data.contains("\n") || data.contains("\r\n"), "lines end with CR LF");
+    assert!(data.ends_with('H'), "ends by placing the cursor: {data:?}");
+}
+
+#[tokio::test]
+async fn input_bytes_reach_the_pane_and_echo_back() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    ws.send(Message::Binary("echo hi-한글-$((40+2))\r".as_bytes().to_vec().into())).await.unwrap();
+    read_until(&mut ws, "hi-한글-42", Duration::from_secs(1)).await;
+    tmux.wait_for(&pane, "hi-한글-42");
+}
+
+#[tokio::test]
+async fn large_input_is_delivered_whole() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-session", "-d", "-s", "c", "-n", "c", "-x", "80", "-y", "24", "cat > /dev/null; echo DONE"]);
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "c:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    let mut payload = "x".repeat(3000).into_bytes();
+    payload.extend_from_slice(b"\r\x04");
+    ws.send(Message::Binary(payload.into())).await.unwrap();
+    read_until(&mut ws, "DONE", Duration::from_secs(3)).await;
+}
+
+#[tokio::test]
+async fn fit_mode_resizes_the_window() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:"), "fit").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    ws.send(Message::Text(json!({"type": "resize", "cols": 50, "rows": 20}).to_string().into())).await.unwrap();
+    let reset = next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    assert_eq!(reset, json!({"type": "reset", "cols": 50, "rows": 20, "mode": "fit"}));
+    assert_eq!(window_size(&tmux, "base:"), "50x20");
+}
+
+#[tokio::test]
+async fn fit_mode_takes_the_size_from_the_address() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let path = format!("{}&cols=60&rows=15", term_path(&pane_of(&tmux, "base:"), "fit"));
+    let mut ws = app.ws(&path).await;
+    let reset = next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    assert_eq!(reset["cols"], 60);
+    assert_eq!(reset["rows"], 15);
+    assert_eq!(window_size(&tmux, "base:"), "60x15");
+}
+
+#[tokio::test]
+async fn fit_mode_leaves_other_windows_at_their_size() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-session", "-d", "-s", "big", "-n", "one", "-x", "120", "-y", "40", "/bin/sh"]);
+    tmux.run(&["new-window", "-d", "-t", "big:", "-n", "two", "/bin/sh"]);
+    assert_eq!(window_size(&tmux, "big:two"), "120x40");
+    let app = app_on(&tmux).await;
+    let path = format!("{}&cols=50&rows=20", term_path(&pane_of(&tmux, "big:one"), "fit"));
+    let mut ws = app.ws(&path).await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    assert_eq!(window_size(&tmux, "big:one"), "50x20");
+    assert_eq!(window_size(&tmux, "big:two"), "120x40");
+    drop(ws);
+    eventually("control client leaves", Duration::from_secs(2), || control_clients(&tmux) == 0).await;
+    assert_eq!(window_size(&tmux, "big:two"), "120x40");
+}
+
+#[tokio::test]
+async fn native_mode_never_resizes() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    ws.send(Message::Text(json!({"type": "resize", "cols": 50, "rows": 20}).to_string().into())).await.unwrap();
+    ws.send(Message::Binary(b"echo still-here\r".to_vec().into())).await.unwrap();
+    read_until(&mut ws, "still-here", Duration::from_secs(2)).await;
+    assert_eq!(window_size(&tmux, "base:"), "80x24");
+}
+
+#[tokio::test]
+async fn out_of_range_sizes_are_ignored() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:"), "fit").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    for (cols, rows) in [(5, 20), (5000, 20), (50, 2), (50, 2000)] {
+        ws.send(Message::Text(json!({"type": "resize", "cols": cols, "rows": rows}).to_string().into())).await.unwrap();
+    }
+    ws.send(Message::Text("not json".into())).await.unwrap();
+    ws.send(Message::Binary(b"echo fine\r".to_vec().into())).await.unwrap();
+    read_until(&mut ws, "fine", Duration::from_secs(2)).await;
+    assert_eq!(window_size(&tmux, "base:"), "80x24");
+}
+
+#[tokio::test]
+async fn fit_mode_zooms_a_split_pane_and_unzooms_on_close() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:"), "fit").await;
+    let reset = next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    assert_eq!(zoomed(&tmux, "base:"), "1");
+    assert_eq!(reset["rows"], 24, "the zoomed pane fills the window");
+    drop(ws);
+    eventually("zoom is undone", Duration::from_secs(2), || zoomed(&tmux, "base:") == "0").await;
+}
+
+#[tokio::test]
+async fn moving_to_the_other_pane_of_a_split_moves_the_zoom() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
+    let panes: Vec<String> = tmux.run(&["list-panes", "-t", "base:", "-F", "#{pane_id}"]).lines().map(String::from).collect();
+    let app = app_on(&tmux).await;
+    let mut first = open(&app, &panes[0], "fit").await;
+    next_text(&mut first, "reset", Duration::from_secs(2)).await;
+    // The phone opens the second pane before the first socket is gone.
+    let mut second = open(&app, &panes[1], "fit").await;
+    let reset = next_text(&mut second, "reset", Duration::from_secs(2)).await;
+    assert_eq!(reset["rows"], 24, "the second pane is the zoomed one now");
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(zoomed(&tmux, "base:"), "1", "still zoomed while the second socket is open");
+    drop(second);
+    eventually("zoom is undone", Duration::from_secs(2), || zoomed(&tmux, "base:") == "0").await;
+}
+
+#[tokio::test]
+async fn user_zoom_is_left_alone() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
+    tmux.run(&["resize-pane", "-Z", "-t", "base:"]);
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:"), "fit").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    drop(ws);
+    eventually("control client leaves", Duration::from_secs(2), || control_clients(&tmux) == 0).await;
+    assert_eq!(zoomed(&tmux, "base:"), "1");
+}
+
+#[tokio::test]
+async fn native_mode_does_not_zoom() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:"), "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    assert_eq!(zoomed(&tmux, "base:"), "0");
+}
+
+#[tokio::test]
+async fn two_sockets_on_one_session_share_one_control_process() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-window", "-d", "-t", "base:", "-n", "two", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let mut a = open(&app, &pane_of(&tmux, "base:main"), "native").await;
+    let mut b = open(&app, &pane_of(&tmux, "base:two"), "native").await;
+    next_text(&mut a, "reset", Duration::from_secs(2)).await;
+    next_text(&mut b, "reset", Duration::from_secs(2)).await;
+    assert_eq!(control_clients(&tmux), 1);
+    // Output of one pane does not leak into the other socket.
+    b.send(Message::Binary(b"echo only-in-b\r".to_vec().into())).await.unwrap();
+    read_until(&mut b, "only-in-b", Duration::from_secs(2)).await;
+    a.send(Message::Binary(b"echo only-in-a\r".to_vec().into())).await.unwrap();
+    let seen = read_until(&mut a, "only-in-a", Duration::from_secs(2)).await;
+    assert!(!String::from_utf8_lossy(&seen.bytes).contains("only-in-b"));
+    drop(a);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(control_clients(&tmux), 1, "still needed by the other socket");
+    drop(b);
+    eventually("control client leaves", Duration::from_secs(2), || control_clients(&tmux) == 0).await;
+}
+
+#[tokio::test]
+async fn rapid_open_close_leaves_no_processes() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:");
+    let cookie = app.cookie().await;
+    for n in 0..20 {
+        let (ws, _) = tokio_tungstenite::connect_async(app.ws_request(&term_path(&pane, "fit"), Some(&cookie))).await.unwrap();
+        if n % 2 == 0 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        drop(ws);
+    }
+    eventually("no control clients and no zoom left", Duration::from_secs(3), || {
+        control_clients(&tmux) == 0 && zoomed(&tmux, "base:") == "0"
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(control_clients(&tmux), 0);
+    assert_eq!(zoomed(&tmux, "base:"), "0");
+}
+
+#[tokio::test]
+async fn pane_exit_sends_closed() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-window", "-d", "-t", "base:", "-n", "two", "/bin/sh"]);
+    tmux.run(&["split-window", "-d", "-t", "base:two", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    // A pane in a split, then the last pane of a window.
+    for _ in 0..2 {
+        let mut ws = open(&app, &pane_of(&tmux, "base:two"), "native").await;
+        next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+        ws.send(Message::Binary(b"exit\r".to_vec().into())).await.unwrap();
+        let closed = next_text(&mut ws, "closed", Duration::from_secs(3)).await;
+        assert_eq!(closed["type"], "closed");
+    }
+}
+
+#[tokio::test]
+async fn last_pane_of_the_session_exiting_sends_closed() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-session", "-d", "-s", "solo", "-n", "w", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "solo:"), "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    ws.send(Message::Binary(b"exit\r".to_vec().into())).await.unwrap();
+    next_text(&mut ws, "closed", Duration::from_secs(3)).await;
+}
+
+#[tokio::test]
+async fn unknown_pane_sends_closed() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, "%999", "native").await;
+    next_text(&mut ws, "closed", Duration::from_secs(2)).await;
+}
+
+#[tokio::test]
+async fn a_reader_that_keeps_up_sees_the_end_of_a_burst() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:"), "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    ws.send(Message::Binary(b"seq 1 20000; echo BURST-$((1+1))-END\r".to_vec().into())).await.unwrap();
+    read_until(&mut ws, "BURST-2-END", Duration::from_secs(10)).await;
+}
+
+#[tokio::test]
+async fn unauthenticated_upgrade_is_401() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let result = tokio_tungstenite::connect_async(app.ws_request(&term_path("%0", "native"), None)).await;
+    assert!(format!("{result:?}").contains("401"), "{result:?}");
+}
+
+#[tokio::test]
+async fn foreign_origin_upgrade_is_403() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let cookie = app.cookie().await;
+    let mut request = app.ws_request(&term_path("%0", "native"), Some(&cookie));
+    request.headers_mut().insert("origin", "http://evil.example".parse().unwrap());
+    let result = tokio_tungstenite::connect_async(request).await;
+    assert!(format!("{result:?}").contains("403"), "{result:?}");
+}
+
+#[tokio::test]
+async fn malformed_pane_or_mode_is_400() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let cookie = app.cookie().await;
+    for path in ["/ws/term?pane=0&mode=fit", "/ws/term?pane=%250&mode=huge", "/ws/term?mode=fit", "/ws/term?pane=%250;kill-server&mode=fit"] {
+        let result = tokio_tungstenite::connect_async(app.ws_request(path, Some(&cookie))).await;
+        assert!(format!("{result:?}").contains("400"), "{path}: {result:?}");
+    }
+    assert!(tmux.alive());
+}
+
+#[tokio::test]
+async fn a_pane_nobody_watches_keeps_running() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-window", "-d", "-t", "base:", "-n", "job", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:main"), "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    // More output than a terminal buffer holds, in a pane of the same session that is not open.
+    tmux.run(&["send-keys", "-t", "base:job", "yes | head -c 5000000 > /dev/null; seq 1 200000 | tail -1", "Enter"]);
+    eventually("the job in the other window finishes", Duration::from_secs(20), || {
+        tmux.screen("base:job").lines().any(|l| l == "200000")
+    })
+    .await;
+    tmux.run(&["send-keys", "-t", "base:job", "seq 1 300000", "Enter"]);
+    eventually("output printed to the unwatched pane is consumed", Duration::from_secs(20), || {
+        tmux.screen("base:job").lines().any(|l| l == "300000")
+    })
+    .await;
+}

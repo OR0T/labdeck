@@ -10,7 +10,8 @@ use crate::config::Config;
 use crate::events::Hub;
 use crate::tmux::Tmux;
 use crate::store::Store;
-use crate::{api, assets, events, guard};
+use crate::term::Registry;
+use crate::{api, assets, events, guard, term};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -21,6 +22,7 @@ pub struct AppState {
     pub limiter: Arc<Limiter>,
     pub tmux: Tmux,
     pub hub: Arc<Hub>,
+    pub terminals: Arc<Registry>,
 }
 
 impl AppState {
@@ -28,6 +30,7 @@ impl AppState {
         let store = Store::open(&config.state_dir).map_err(|e| format!("cannot open the database: {e}"))?;
         let tmux = Tmux { bin: config.tmux.clone(), socket: config.tmux_socket.clone() };
         Ok(AppState {
+            terminals: Arc::new(Registry::new(tmux.clone())),
             tmux,
             hub: Arc::new(Hub::default()),
             config: Arc::new(config),
@@ -50,6 +53,7 @@ pub fn build(state: AppState) -> Router {
         .merge(api::auth::routes())
         .merge(api::tmux::routes())
         .route("/ws/events", get(events::socket))
+        .route("/ws/term", get(term::socket))
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(state.clone(), guard::check))
         .with_state(state)

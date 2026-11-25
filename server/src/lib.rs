@@ -7,4 +7,5 @@ pub mod error;
 pub mod events;
 pub mod guard;
 pub mod store;
+pub mod term;
 pub mod tmux;

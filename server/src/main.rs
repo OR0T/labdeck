@@ -122,10 +122,14 @@ fn serve(config: Config) -> Result<(), String> {
         let state = AppState::new(config, instance, Arc::new(labdeck::auth::SystemClock))?;
         app::start_background(&state);
         tracing::info!(port, "listening on 127.0.0.1");
-        axum::serve(listener, app::build(state))
-            .with_graceful_shutdown(shutdown())
-            .await
-            .map_err(|e| e.to_string())
+        let terminals = state.terminals.clone();
+        let served = tokio::select! {
+            result = axum::serve(listener, app::build(state)) => result.map_err(|e| e.to_string()),
+            _ = shutdown() => Ok(()),
+        };
+        // Open terminals may have zoomed a pane; give the windows back as they were.
+        terminals.shutdown().await;
+        served
     })
 }
 
