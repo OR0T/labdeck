@@ -12,11 +12,12 @@ export function reviewUrl(hostname: string, port: number, path: string): string 
 export const RELAY_HOST = "labdeck.localhost";
 
 /**
- * The tool's name under labdeck's own port. Every `*.localhost` name is this machine, so
- * the tool is reached through the one port that is forwarded, with an origin of its own.
+ * The tool's address under labdeck's own port, from the name the server gave this device for
+ * it. Every `*.localhost` name is this machine, so the tool is reached through the one port
+ * that is forwarded, with an origin of its own.
  */
-export function relayBase(port: number, appPort: string): string {
-  return `http://p${port}.${RELAY_HOST}:${appPort}`;
+export function relayBase(name: string, appPort: string): string {
+  return `http://${name}.${RELAY_HOST}:${appPort}`;
 }
 
 /** The last two parts of a folder, enough to tell projects apart on a narrow screen. */

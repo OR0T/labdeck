@@ -10,7 +10,7 @@ it("addresses a review server by the name the app itself was opened with", () =>
 });
 
 it("names a tool under labdeck's own port", () => {
-  expect(relayBase(8785, "8770")).toBe("http://p8785.labdeck.localhost:8770");
+  expect(relayBase("p8785-abc", "8770")).toBe("http://p8785-abc.labdeck.localhost:8770");
 });
 
 it("shortens a folder to its last two parts", () => {

@@ -275,3 +275,23 @@ folder = "where"
         ]}])
     );
 }
+
+#[tokio::test]
+async fn a_server_whose_config_file_is_gone_is_left_out() {
+    // A review server left running after its project's config was removed or moved: the
+    // user's own list of sites leaves these out, and so does this one.
+    let kept = tempfile::NamedTempFile::new().unwrap();
+    let kept_path = kept.path().to_str().unwrap().to_string();
+    let live = serve(Router::new().route("/paper", get(move || async move { Json(json!({"main_file": "live.tex", "config_path": kept_path})) }))).await;
+    let stale = serve(Router::new().route("/paper", get(|| async { Json(json!({"main_file": "stale.tex", "config_path": "/nowhere/.tex-mcp-web.yaml"})) }))).await;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "tex-mcp", me(), &[11]);
+    program(proc_dir, 200, "tex-mcp", me(), &[22]);
+    sockets(proc_dir, &[socket(LOOPBACK, live, "0A", me(), 11), socket(LOOPBACK, stale, "0A", me(), 22)]);
+
+    let found = reviews(&app, &client).await;
+    let names: Vec<_> = found.as_array().unwrap().iter().map(|review| review["items"][0]["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names, ["live.tex"]);
+}

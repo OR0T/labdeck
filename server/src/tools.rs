@@ -43,6 +43,9 @@ pub struct List {
     pub busy: Option<String>,
     /// Read from the whole answer, not from an item.
     pub folder: Option<String>,
+    /// In the whole answer, the path of the tool's own config file. When that file is gone the
+    /// server is one left running by a project that has moved on, and it is not listed.
+    pub config: Option<String>,
     /// Seconds the items are remembered; 0 asks every time.
     #[serde(default)]
     pub keep: i64,

@@ -91,6 +91,11 @@ impl Store {
             .optional()
     }
 
+    /// What only this device's sign-in knows, for making things that end with it.
+    pub fn device_secret(&self, id: i64) -> Result<Option<String>> {
+        self.conn().query_row("SELECT token_hash FROM devices WHERE id = ?1", params![id], |row| row.get(0)).optional()
+    }
+
     pub fn touch_device(&self, id: i64, now: i64) -> Result<()> {
         self.conn().execute("UPDATE devices SET seen = ?2 WHERE id = ?1", params![id, now])?;
         Ok(())

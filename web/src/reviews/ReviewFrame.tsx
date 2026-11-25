@@ -14,7 +14,6 @@ export default function ReviewFrame() {
   const name = params.get("name") || t.port(port);
   const path = params.get("path") ?? "/";
   const direct = reviewUrl(window.location.hostname, port, path);
-  const relay = relayBase(port, window.location.port);
   const [reach, setReach] = useState<"checking" | "yes" | "no" | "unlisted">("checking");
   /** What the frame loads first, and the address for a new tab. */
   const [shown, setShown] = useState({ frame: direct, url: direct });
@@ -38,14 +37,15 @@ export default function ReviewFrame() {
       (listed) => {
         if (!listed.some((review) => review.port === port)) return setReach("unlisted");
         if (window.location.hostname !== RELAY_HOST) return void straight();
-        api.post<{ ticket: string }>("/api/relay/ticket", { port }).then(({ ticket }) => {
-          setShown({ frame: `${relay}/__labdeck/enter?${new URLSearchParams({ ticket, to: path })}`, url: `${relay}${path.startsWith("/") ? path : "/"}` });
+        api.post<{ name: string }>("/api/relay/open", { port }).then(({ name }) => {
+          const url = `${relayBase(name, window.location.port)}${path.startsWith("/") ? path : "/"}`;
+          setShown({ frame: url, url });
           setReach("yes");
         }, straight);
       },
       () => setReach("unlisted"),
     );
-  }, [direct, relay, path, port]);
+  }, [direct, path, port]);
   useEffect(check, [check]);
 
   const valid = reach !== "unlisted";

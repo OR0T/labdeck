@@ -2,22 +2,22 @@
 //!
 //! A tool (a review server, Sunlight) answers only under its own port and uses absolute
 //! addresses, so it cannot live under a path of labdeck. It is given a name of its own
-//! instead: `p<port>.labdeck.localhost:<labdeck's port>`. Every `*.localhost` name is this
-//! machine, so the device needs only labdeck's port forwarded, and each tool keeps an origin
-//! apart from labdeck's and from the other tools'. The app is opened as `labdeck.localhost`
-//! for this: a browser sends a frame its cookie only when frame and page are the same site,
-//! and `labdeck.localhost` with its subdomains is one site while `localhost` and
-//! `p<port>.localhost` are two.
+//! instead: `p<port>-<pass>.labdeck.localhost:<labdeck's port>`. Every `*.localhost` name is
+//! this machine, so the device needs only labdeck's port forwarded, and each tool keeps an
+//! origin apart from labdeck's and from the other tools'.
 //!
-//! The relay has its own cookie, handed out for a one-time ticket that only a signed-in
-//! device can ask for. The tools themselves have no sign-in.
+//! The pass in the name is what lets a request through; there is no cookie. A browser does
+//! not always send a frame its cookies (Safari did not), while the name is part of every
+//! address the tool's page asks for. The pass is made from the device's sign-in and the port,
+//! so it stays the same while the device is signed in (what the tool keeps in the browser
+//! under that origin is kept) and ends with the sign-in. The tools themselves have no sign-in.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::header::{CACHE_CONTROL, COOKIE, HOST, LOCATION, ORIGIN, REFERER, SET_COOKIE, UPGRADE};
+use axum::http::header::{CACHE_CONTROL, COOKIE, HOST, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, UPGRADE};
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -34,9 +34,8 @@ use crate::auth::{self, Authed};
 use crate::error::{ApiError, Body as JsonBody};
 use crate::reviews;
 
-const COOKIE_NAME: &str = "labdeck_relay";
-/// How long a ticket may wait to be used, in seconds.
-const TICKET_KEPT: i64 = 60;
+/// Hex characters of a pass.
+const PASS_LEN: usize = 32;
 /// How long the list of running tools is trusted, in seconds.
 const PORTS_KEPT: i64 = 5;
 /// How long a tool may take to begin its answer.
@@ -44,16 +43,9 @@ const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How often a joined WebSocket asks whether its device is still signed in.
 const SOCKET_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 
-struct Pass {
-    port: u16,
-    device: i64,
-    /// For a ticket, when it stops being valid.
-    until: i64,
-}
-
 pub struct Relay {
-    tickets: Mutex<HashMap<String, Pass>>,
-    sessions: Mutex<HashMap<String, Pass>>,
+    /// Passes seen so far: pass and port to the device they were made for.
+    names: Mutex<HashMap<(String, u16), i64>>,
     /// When the running tools were last looked up, and their ports.
     ports: Mutex<Option<(i64, Vec<u16>)>>,
     client: Client<HttpConnector, Body>,
@@ -62,8 +54,7 @@ pub struct Relay {
 impl Default for Relay {
     fn default() -> Self {
         Relay {
-            tickets: Mutex::default(),
-            sessions: Mutex::default(),
+            names: Mutex::default(),
             ports: Mutex::default(),
             client: Client::builder(TokioExecutor::new()).build_http(),
         }
@@ -71,7 +62,7 @@ impl Default for Relay {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/relay/ticket", post(ticket))
+    Router::new().route("/api/relay/open", post(open))
 }
 
 async fn running(state: &AppState) -> Vec<u16> {
@@ -100,60 +91,55 @@ struct Wanted {
     port: u16,
 }
 
-/// A one-time pass that lets this device open one tool through the relay.
-async fn ticket(State(state): State<AppState>, Authed(device): Authed, JsonBody(wanted): JsonBody<Wanted>) -> Result<Json<Value>, ApiError> {
+/// The pass of a device for one tool.
+fn pass(state: &AppState, device: i64, port: u16) -> Option<String> {
+    let secret = state.store.device_secret(device).ok()??;
+    let mut pass = auth::sha256_hex(&format!("labdeck relay {secret} {port}"));
+    pass.truncate(PASS_LEN);
+    Some(pass)
+}
+
+/// The name under which this device reaches one tool through the relay.
+async fn open(State(state): State<AppState>, Authed(device): Authed, JsonBody(wanted): JsonBody<Wanted>) -> Result<Json<Value>, ApiError> {
     if !running(&state).await.contains(&wanted.port) {
         return Err(ApiError::not_found("이 포트에는 돌고 있는 도구가 없습니다."));
     }
-    let now = state.clock.now();
-    let ticket = auth::new_token();
-    let mut tickets = state.relay.tickets.lock().unwrap();
-    tickets.retain(|_, pass| pass.until > now);
-    tickets.insert(ticket.clone(), Pass { port: wanted.port, device: device.id, until: now + TICKET_KEPT });
-    Ok(Json(json!({"ticket": ticket})))
+    let pass = pass(&state, device.id, wanted.port).ok_or_else(ApiError::unauthorized)?;
+    Ok(Json(json!({"name": format!("p{}-{pass}", wanted.port)})))
 }
 
-/// The tool's port, if the request came under a relay name of this server.
-fn tool_port(host: Option<&str>, own: u16) -> Option<u16> {
-    let digits = host?.strip_suffix(&format!(".labdeck.localhost:{own}"))?.strip_prefix('p')?;
+/// The device a pass belongs to, if it is signed in. Asked without counting as use of any
+/// other device, and worked out again after a restart, so an open tool keeps working.
+fn holder(state: &AppState, pass: &str, port: u16) -> Option<i64> {
+    let now = state.clock.now();
+    let key = (pass.to_string(), port);
+    let known = state.relay.names.lock().unwrap().get(&key).copied();
+    let device = known.or_else(|| {
+        let devices = state.store.devices(now).ok()?;
+        let device = devices.iter().find(|device| self::pass(state, device.id, port).as_deref() == Some(pass))?.id;
+        let mut names = state.relay.names.lock().unwrap();
+        names.retain(|_, known| matches!(state.store.device_seen(*known, now), Ok(Some(_))));
+        names.insert(key, device);
+        Some(device)
+    })?;
+    auth::device_signed_in(state, device).then_some(device)
+}
+
+/// The tool's port and the pass, if the request came under a relay name of this server.
+fn tool_name(host: Option<&str>, own: u16) -> Option<(u16, &str)> {
+    let (digits, pass) = host?.strip_suffix(&format!(".labdeck.localhost:{own}"))?.strip_prefix('p')?.split_once('-')?;
     // No leading zero, so a tool has one name and with it one origin.
-    (!digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok())?
+    let port = (!digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok())??;
+    (pass.len() == PASS_LEN && pass.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some((port, pass))
 }
 
 fn refused(status: StatusCode, text: &'static str) -> Response {
     (status, [(CACHE_CONTROL, "no-store")], text).into_response()
 }
 
-fn query<'a>(uri: &'a Uri, name: &str) -> Option<std::borrow::Cow<'a, str>> {
-    uri.query()?.split('&').find_map(|pair| {
-        let (key, value) = pair.split_once('=')?;
-        (key == name).then(|| percent(value))
-    })
-}
-
-fn percent(text: &str) -> std::borrow::Cow<'_, str> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = (bytes[i] == b'%').then(|| text.get(i + 1..i + 3).and_then(|pair| u8::from_str_radix(pair, 16).ok())).flatten();
-        match hex {
-            Some(byte) => {
-                out.push(byte);
-                i += 3;
-            }
-            None => {
-                out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned().into()
-}
-
 /// Whether the browser says the request was made by a page of another origin. Browsers send
 /// no Origin on a plain GET (an image, a script, a frame), and the other tools are the same
-/// site, so the cookie alone would let one tool's page read another tool.
+/// site: a page that has learned a tool's name must still not be able to use it.
 fn from_elsewhere(request: &Request) -> bool {
     let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
     match header("sec-fetch-site") {
@@ -166,65 +152,26 @@ fn from_elsewhere(request: &Request) -> bool {
 /// Requests under a relay name are answered here; everything else goes on to the app.
 pub async fn route(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let host = request.headers().get(HOST).and_then(|v| v.to_str().ok()).map(str::to_string);
-    match tool_port(host.as_deref(), state.config.port) {
-        Some(port) => serve(state, port, host.unwrap_or_default(), request).await,
+    let named = tool_name(host.as_deref(), state.config.port).map(|(port, pass)| (port, pass.to_string()));
+    match named {
+        Some((port, pass)) => serve(state, port, &pass, host.unwrap_or_default(), request).await,
         None => next.run(request).await,
     }
 }
 
-async fn serve(state: AppState, port: u16, host: String, request: Request) -> Response {
-    let path = request.uri().path();
-    if path == "/__labdeck/ping" {
-        return refused(StatusCode::NO_CONTENT, "");
-    }
-    if path == "/__labdeck/enter" {
-        return enter(&state, port, request.uri());
-    }
-    // A page of another site must not act through the relay, cookie or not.
+async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Request) -> Response {
+    // A page of another site must not act through the relay.
     let origin = request.headers().get(ORIGIN).and_then(|v| v.to_str().ok());
-    if origin.is_some_and(|origin| origin != format!("http://{host}")) {
+    if origin.is_some_and(|origin| origin != format!("http://{host}")) || from_elsewhere(&request) {
         return refused(StatusCode::FORBIDDEN, "forbidden");
     }
-    if from_elsewhere(&request) {
-        return refused(StatusCode::FORBIDDEN, "forbidden");
-    }
-    let device = {
-        let sessions = state.relay.sessions.lock().unwrap();
-        auth::cookies_named(request.headers(), COOKIE_NAME).find_map(|token| sessions.get(token).filter(|pass| pass.port == port).map(|pass| pass.device))
-    };
-    let Some(device) = device.filter(|device| auth::device_signed_in(&state, *device)) else {
+    let Some(device) = holder(&state, pass, port) else {
         return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.");
     };
     if !is_tool(&state, port).await {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
     }
     forward(&state, port, device, &host, request).await
-}
-
-/// Trades a ticket for the relay cookie and goes on to the tool's page.
-fn enter(state: &AppState, port: u16, uri: &Uri) -> Response {
-    let now = state.clock.now();
-    let pass = query(uri, "ticket").and_then(|ticket| {
-        let mut tickets = state.relay.tickets.lock().unwrap();
-        // Looked at before it is taken, so trying it under another name does not use it up.
-        tickets.get(ticket.as_ref()).is_some_and(|pass| pass.port == port && pass.until > now).then(|| tickets.remove(ticket.as_ref())).flatten()
-    });
-    let Some(pass) = pass else { return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.") };
-    // Only an address on this tool: one slash, not a second, and nothing a browser drops or
-    // reads as a slash (a tab, a newline, a backslash), which could make it "//host".
-    let plain = |to: &str| !to.chars().any(|c| c.is_control() || c == '\\');
-    let to = query(uri, "to").filter(|to| to.starts_with('/') && !to[1..].starts_with('/') && plain(to)).map_or("/".to_string(), |to| to.into_owned());
-    let token = auth::new_token();
-    let mut sessions = state.relay.sessions.lock().unwrap();
-    // Asked without counting as use of those devices, and one pass per device and tool.
-    sessions.retain(|_, known| (known.device, known.port) != (pass.device, pass.port) && matches!(state.store.device_seen(known.device, now), Ok(Some(_))));
-    sessions.insert(token.clone(), pass);
-    drop(sessions);
-    let cookie = format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax");
-    match (HeaderValue::from_str(&to), HeaderValue::from_str(&cookie)) {
-        (Ok(to), Ok(cookie)) => (StatusCode::SEE_OTHER, [(LOCATION, to), (SET_COOKIE, cookie), (CACHE_CONTROL, HeaderValue::from_static("no-store"))]).into_response(),
-        _ => refused(StatusCode::BAD_REQUEST, "bad request"),
-    }
 }
 
 /// Passes the request to the tool as if it had come to the tool's own port from the
@@ -300,6 +247,8 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut reque
     for cookie in kept {
         response.headers_mut().append(SET_COOKIE, cookie);
     }
+    // The name is the pass: it must not go out as the Referer of a link to another site.
+    response.headers_mut().entry(REFERRER_POLICY).or_insert(HeaderValue::from_static("same-origin"));
     response.map(Body::new)
 }
 

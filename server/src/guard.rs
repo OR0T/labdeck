@@ -25,7 +25,7 @@ fn forbidden() -> Response {
 pub async fn check(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let port = state.config.port;
     // `labdeck.localhost` is this machine too; under it the tools the relay names
-    // (`p<port>.labdeck.localhost`) are the same site as the app, so they open in a frame.
+    // (`p<port>-<pass>.labdeck.localhost`) are the same site as the app, so they open in a frame.
     let hosts = [format!("localhost:{port}"), format!("127.0.0.1:{port}"), format!("labdeck.localhost:{port}")];
     let host = request.headers().get(HOST).and_then(|v| v.to_str().ok());
     if !host.is_some_and(|h| hosts.iter().any(|allowed| allowed == h)) {

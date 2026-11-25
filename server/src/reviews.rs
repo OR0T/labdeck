@@ -180,8 +180,9 @@ fn entry(list: &List, id: Option<String>, item: &Value) -> Option<Entry> {
 }
 
 /// The folder and the items the tool's list tells.
-async fn entries(list: &List, port: u16) -> Option<(Option<String>, Vec<Entry>)> {
+async fn entries(list: &List, port: u16) -> Option<(Option<String>, Vec<Entry>, bool)> {
     let answer = ask(port, &list.path).await?;
+    let left_over = text(&field(&answer, &list.config)).is_some_and(|config| !std::path::Path::new(&config).exists());
     let folder = text(&field(&answer, &list.folder));
     let entries = match &list.each {
         None => entry(list, None, &answer).into_iter().collect(),
@@ -195,12 +196,12 @@ async fn entries(list: &List, port: u16) -> Option<(Option<String>, Vec<Entry>)>
             _ => return None,
         },
     };
-    Some((folder, entries))
+    Some((folder, entries, left_over))
 }
 
-async fn describe(tool: Tool, port: u16, projects: Arc<Projects>, now: i64) -> Review {
+async fn describe(tool: Tool, port: u16, projects: Arc<Projects>, now: i64) -> Option<Review> {
     let mut review = Review { tool: tool.name.clone(), title: tool.title.clone(), kind: tool.kind.clone(), port, folder: None, items: Vec::new() };
-    let Some(list) = &tool.list else { return review };
+    let Some(list) = &tool.list else { return Some(review) };
     let kept = {
         let kept = projects.0.lock().await;
         kept.get(&port)
@@ -210,7 +211,10 @@ async fn describe(tool: Tool, port: u16, projects: Arc<Projects>, now: i64) -> R
     let (folder, entries) = match kept {
         Some(kept) => kept,
         None => {
-            let Some((folder, entries)) = entries(list, port).await else { return review };
+            let Some((folder, entries, left_over)) = entries(list, port).await else { return Some(review) };
+            if left_over {
+                return None;
+            }
             if list.keep > 0 {
                 projects.0.lock().await.insert(port, Kept { at: now, tool: tool.name.clone(), folder: folder.clone(), entries: entries.clone() });
             }
@@ -227,7 +231,7 @@ async fn describe(tool: Tool, port: u16, projects: Arc<Projects>, now: i64) -> R
         }
         review.items.push(Item { path: fill(&tool.open, id), name: entry.name, id: entry.id, layout: entry.layout, open, busy: entry.busy });
     }
-    review
+    Some(review)
 }
 
 /// The ports of the running tools that take a PDF, with their descriptions.
@@ -244,7 +248,7 @@ pub async fn list(config: Arc<Config>, tools: Arc<Vec<Tool>>, projects: Arc<Proj
     let asked: Vec<_> = found.into_iter().map(|(tool, port)| tokio::spawn(describe(tools[tool].clone(), port, projects.clone(), now))).collect();
     let mut reviews = Vec::new();
     for task in asked {
-        if let Ok(review) = task.await {
+        if let Ok(Some(review)) = task.await {
             reviews.push(review);
         }
     }

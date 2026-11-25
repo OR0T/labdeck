@@ -45,8 +45,11 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     await expect(page.getByRole("heading", { name: "main.tex" })).toBeVisible();
     await expect(page.frameLocator('iframe[title="main.tex"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
     // Through labdeck's own port, under the tool's own name: nothing else has to be forwarded.
-    await expect(page.locator("iframe")).toHaveAttribute("src", new RegExp(`^http://p${port}\\.labdeck\\.localhost:${lab.port}/__labdeck/enter\\?ticket=`));
-    await expect(page.getByRole("link", { name: "새 탭에서 열기" })).toHaveAttribute("href", `http://p${port}.labdeck.localhost:${lab.port}/`);
+    const address = new RegExp(`^http://p${port}-[0-9a-f]{32}\\.labdeck\\.localhost:${lab.port}/$`);
+    await expect(page.locator("iframe")).toHaveAttribute("src", address);
+    await expect(page.getByRole("link", { name: "새 탭에서 열기" })).toHaveAttribute("href", address);
+    // The frame keeps no cookie: the name alone is the pass, which is what a new tab gets too.
+    expect((await page.context().cookies()).filter((cookie) => cookie.domain.startsWith("p"))).toEqual([]);
     // On a wide screen the sidebar has a link of the same name; this is the way back above the frame.
     await page.locator(".review-head").getByRole("link", { name: "검토", exact: true }).click();
     await expect(page).toHaveURL(/\/reviews$/);
