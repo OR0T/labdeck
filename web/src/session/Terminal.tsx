@@ -4,14 +4,15 @@ import { Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/700.css";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { terminalFontSize } from "../prefs";
 import { strings } from "../strings";
 import { terminalColours, THEME_CHANGED } from "../theme";
 import { KeyRow } from "./KeyRow";
-import { arrowSequence, bytes, ctrlByte, held, type Arrow } from "./keys";
+import { arrowSequence, bytes, type Arrow } from "./keys";
 import { SavedCommands } from "./SavedCommands";
 import { termSocket, type TermMode, type TermSocket } from "./termSocket";
+import { wireTyping, type Typing, type TypingHost } from "./typing";
 import "./terminal.css";
 
 const t = strings.terminal;
@@ -28,13 +29,33 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
   const [size, setSize] = useState<{ cols: number; rows: number } | null>(null);
   const [closed, setClosed] = useState(false);
   const [ctrl, setCtrl] = useState(false);
-  const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   // Pagers, editors and menus want one key at a time, which a line sent with Enter cannot give.
   const [direct, setDirect] = useState(false);
-  const composing = useRef(false);
-  // Enter pressed on an unfinished syllable: the line goes out when the syllable is done.
-  const enterWaits = useRef(false);
+  const line = useRef<HTMLInputElement>(null);
+  // The two places that take typing: the line below, and the terminal itself.
+  const typings = useRef<Typing[]>([]);
+  const now = useRef({ ctrl, direct });
+  now.current = { ctrl, direct };
+
+  const send = (text: string) => socket.current?.send(bytes(text));
+  const typingHost = (isDirect: () => boolean): TypingHost => ({
+    direct: isDirect,
+    send,
+    ctrl: () => now.current.ctrl,
+    ctrlUsed: () => setCtrl(false),
+    applicationCursor: () => xterm.current?.modes.applicationCursorKeysMode ?? false,
+    bracketedPaste: () => xterm.current?.modes.bracketedPasteMode ?? false,
+  });
+
+  useEffect(() => {
+    const typing = wireTyping(line.current!, typingHost(() => now.current.direct));
+    typings.current.push(typing);
+    return () => {
+      typing.dispose();
+      typings.current = typings.current.filter((other) => other !== typing);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,9 +92,43 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
     term.unicode.activeVersion = "11";
     term.open(element);
     xterm.current = term;
-    // On a touch screen the input line below does the typing; this keeps a tap on
-    // the screen from raising the keyboard, while a hardware keyboard still works.
-    if (matchMedia("(pointer: coarse)").matches) term.textarea?.setAttribute("inputmode", "none");
+    // Typing on the terminal goes to a field of our own, placed at the cursor so a syllable
+    // being composed shows where it will land. The emulator's hidden field splits Hangul
+    // into jamo on iPad, so it is never given the keyboard.
+    if (term.textarea) term.textarea.disabled = true;
+    const capture = document.createElement("textarea");
+    capture.className = "term-capture";
+    capture.rows = 1;
+    capture.setAttribute("aria-label", t.capture);
+    for (const [name, value] of [["autocapitalize", "off"], ["autocorrect", "off"], ["autocomplete", "off"], ["spellcheck", "false"]]) capture.setAttribute(name, value);
+    term.element!.append(capture);
+    const typing = wireTyping(capture, typingHost(() => true));
+    typings.current.push(typing);
+    const place = () => {
+      const screen = term.element!.querySelector<HTMLElement>(".xterm-screen");
+      if (!screen || !term.cols || !term.rows) return;
+      const cursor = term.buffer.active;
+      capture.style.left = `${screen.offsetLeft + (cursor.cursorX * screen.clientWidth) / term.cols}px`;
+      capture.style.top = `${screen.offsetTop + (cursor.cursorY * screen.clientHeight) / term.rows}px`;
+      capture.style.height = `${screen.clientHeight / term.rows}px`;
+    };
+    const moved = term.onCursorMove(place);
+    const filled = () => capture.classList.toggle("filled", capture.value !== "");
+    const active = (on: boolean) => () => (term.options.cursorInactiveStyle = on ? "block" : "outline");
+    const onFocus = active(true);
+    const onBlur = active(false);
+    // A click, not a drag: selecting text or scrolling does not ask for the keyboard.
+    const toCapture = () => {
+      place();
+      capture.focus({ preventScroll: true });
+    };
+    capture.addEventListener("input", filled);
+    capture.addEventListener("compositionend", filled);
+    capture.addEventListener("focus", onFocus);
+    capture.addEventListener("blur", onBlur);
+    element.addEventListener("click", toCapture);
+    // With a mouse there is a keyboard: typing works without a click first.
+    if (matchMedia("(pointer: fine)").matches && !document.activeElement?.matches("input, textarea")) toCapture();
     setClosed(false);
     setSize(null);
 
@@ -142,6 +197,10 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
       if (frame) cancelAnimationFrame(frame);
       typed.dispose();
       binary.dispose();
+      moved.dispose();
+      element.removeEventListener("click", toCapture);
+      typing.dispose();
+      typings.current = typings.current.filter((other) => other !== typing);
       link.close();
       term.dispose();
       socket.current = null;
@@ -149,56 +208,13 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
     };
   }
 
-  const send = (text: string) => socket.current?.send(bytes(text));
+  /** A key from a button: what a field still holds goes first. */
+  const press = (text: string) => {
+    for (const typing of typings.current) typing.flush();
+    send(text);
+  };
 
-  function onLineChange(value: string) {
-    // With Ctrl armed, the next character goes out as a control code instead of into the line.
-    if (ctrl && value.length === draft.length + 1 && value.startsWith(draft)) {
-      const code = ctrlByte(value.slice(-1));
-      setCtrl(false);
-      if (code !== null) {
-        socket.current?.send(Uint8Array.of(code));
-        return;
-      }
-    }
-    // A Hangul syllable stays in the line until it is finished; everything else leaves at once.
-    if (direct && !composing.current) {
-      const [ready, waits] = held(value);
-      if (ready) send(ready);
-      setDraft(waits);
-      return;
-    }
-    setDraft(value);
-  }
-
-  function onComposed(value: string) {
-    composing.current = false;
-    if (!direct && !enterWaits.current) return;
-    send(enterWaits.current ? `${value}\r` : value);
-    enterWaits.current = false;
-    setDraft("");
-  }
-
-  function onLineKey(event: KeyboardEvent<HTMLInputElement>) {
-    // Enter on an unfinished Hangul syllable finishes it first; the line follows at once.
-    // Only `isComposing` tells: Safari reports the input method's key code for an Enter
-    // that comes after the syllable is already done.
-    if (event.nativeEvent.isComposing) {
-      if (event.key === "Enter") enterWaits.current = true;
-      return;
-    }
-    if (direct && event.key === "Backspace" && draft === "") {
-      event.preventDefault();
-      send("\x7f");
-      return;
-    }
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    send(`${draft}\r`);
-    setDraft("");
-  }
-
-  const onArrow = (arrow: Arrow) => send(arrowSequence(arrow, xterm.current?.modes.applicationCursorKeysMode ?? false));
+  const onArrow = (arrow: Arrow) => press(arrowSequence(arrow, xterm.current?.modes.applicationCursorKeysMode ?? false));
 
   return (
     <div className="term" data-testid="terminal" data-pane={pane} data-mode={mode} data-cols={size?.cols} data-rows={size?.rows}>
@@ -211,11 +227,11 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
         </div>
       )}
       <div className="term-tools">
-        <SavedCommands saving={saving} draft={draft} onSavingDone={() => setSaving(false)} onRun={(text) => send(`${text}\r`)} />
+        <SavedCommands saving={saving} draft={line.current?.value ?? ""} onSavingDone={() => setSaving(false)} onRun={(text) => send(`${text}\r`)} />
         <KeyRow
           ctrl={ctrl}
           onCtrl={() => setCtrl(!ctrl)}
-          onText={send}
+          onText={press}
           onArrow={onArrow}
         />
         <div className="term-line">
@@ -223,14 +239,7 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
             className="num"
             aria-label={t.input}
             placeholder={direct ? t.directHint : t.inputHint}
-            value={draft}
-            onChange={(e) => onLineChange(e.target.value)}
-            onKeyDown={onLineKey}
-            onCompositionStart={() => {
-              composing.current = true;
-              enterWaits.current = false;
-            }}
-            onCompositionEnd={(e) => onComposed(e.currentTarget.value)}
+            ref={line}
             autoCapitalize="off"
             autoCorrect="off"
             autoComplete="off"

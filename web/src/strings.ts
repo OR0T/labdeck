@@ -91,6 +91,7 @@ export const strings = {
   },
   terminal: {
     input: "명령 입력",
+    capture: "터미널에 바로 입력",
     inputHint: "명령을 쓰고 Enter",
     save: "명령 저장",
     command: "명령",

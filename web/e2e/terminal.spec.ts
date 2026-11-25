@@ -242,3 +242,29 @@ test("without a choice the theme follows the device", async ({ lab, signedIn: pa
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(terminal(page)).toHaveCSS("background-color", "rgb(17, 22, 27)");
 });
+
+test("Hangul typed on the terminal itself arrives as whole syllables", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await run(page, "cat");
+  await page.locator(".xterm-screen").click();
+  const capture = page.getByLabel("터미널에 바로 입력");
+  await expect(capture).toBeFocused();
+  // An input method that says it is composing, as a hardware keyboard's does.
+  const step = (value: string) =>
+    capture.evaluate((field: HTMLTextAreaElement, text) => {
+      field.value = text;
+      field.dispatchEvent(new InputEvent("input", { isComposing: true, bubbles: true }));
+    }, value);
+  for (const syllable of [["ㅎ", "하", "한"], ["ㄱ", "그", "글"]]) {
+    await capture.dispatchEvent("compositionstart");
+    for (const text of syllable) await step(text);
+    // The unfinished syllable is shown at the cursor and has not been sent.
+    await expect(capture).toHaveClass(/filled/);
+    await expect(capture).toHaveValue(syllable[2]);
+    await capture.dispatchEvent("compositionend");
+    await expect(capture).toHaveValue("");
+  }
+  await expect(screen(page)).toContainText("한글");
+  await expect(screen(page)).not.toContainText("ㅎ");
+  expect(lab.screen("main:0.0")).not.toContain("ㄱ");
+});

@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { wireTyping, type Typing } from "./typing";
+
+let field: HTMLTextAreaElement;
+let sent: string[];
+let direct: boolean;
+let ctrl: boolean;
+let typing: Typing;
+
+beforeEach(() => {
+  field = document.createElement("textarea");
+  document.body.append(field);
+  sent = [];
+  direct = true;
+  ctrl = false;
+  typing = wireTyping(field, {
+    direct: () => direct,
+    send: (text) => sent.push(text),
+    ctrl: () => ctrl,
+    ctrlUsed: () => (ctrl = false),
+    applicationCursor: () => false,
+    bracketedPaste: () => false,
+  });
+});
+afterEach(() => {
+  typing.dispose();
+  field.remove();
+});
+
+/** What a keyboard does for one plain character: the key, then the text in the field. */
+function type(text: string) {
+  for (const ch of text) {
+    if (!key(ch)) continue;
+    field.value += ch;
+    field.dispatchEvent(new InputEvent("input", { data: ch, inputType: "insertText", bubbles: true }));
+  }
+}
+/** Returns false when the page took the key for itself. */
+function key(name: string, init: KeyboardEventInit = {}) {
+  return field.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }));
+}
+/** One syllable through an input method that says it is composing, as a hardware keyboard does. */
+function compose(steps: string[], before = "") {
+  field.dispatchEvent(new CompositionEvent("compositionstart"));
+  for (const step of steps) {
+    key("Process", { isComposing: true, keyCode: 229 });
+    field.value = before + step;
+    field.dispatchEvent(new InputEvent("input", { data: step, isComposing: true, bubbles: true }));
+  }
+}
+function composed() {
+  field.dispatchEvent(new CompositionEvent("compositionend"));
+  // Safari reports the finished text once more, no longer composing.
+  field.dispatchEvent(new InputEvent("input", { isComposing: false, bubbles: true }));
+}
+
+it("sends plain characters one by one and leaves the field empty", () => {
+  type("ls");
+  expect(sent).toEqual(["l", "s"]);
+  expect(field.value).toBe("");
+});
+
+it("holds a syllable while it is being composed and sends it whole", () => {
+  compose(["ㅎ", "하", "한"]);
+  expect(sent).toEqual([]);
+  expect(field.value).toBe("한");
+  composed();
+  expect(sent).toEqual(["한"]);
+  expect(field.value).toBe("");
+  // The next syllable starts in an empty field and is whole again.
+  compose(["ㄱ", "그", "글"]);
+  composed();
+  expect(sent).toEqual(["한", "글"]);
+});
+
+it("holds the last Hangul character for a keyboard that rewrites it without composing", () => {
+  for (const text of ["ㅎ", "하", "한", "한ㄱ"]) {
+    field.value = text;
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  }
+  expect(sent).toEqual(["한"]);
+  expect(field.value).toBe("ㄱ");
+  // A key that is not text ends the wait: the held character goes first.
+  key("Enter");
+  expect(sent).toEqual(["한", "ㄱ", "\r"]);
+  expect(field.value).toBe("");
+});
+
+it("sends Enter after the syllable it was pressed on", () => {
+  compose(["ㄴ", "네"]);
+  key("Enter", { isComposing: true, keyCode: 229 });
+  expect(sent).toEqual([]);
+  composed();
+  expect(sent).toEqual(["네", "\r"]);
+});
+
+it("takes Enter with the input method's key code as Enter once composing is over", () => {
+  compose(["ㄴ", "네"]);
+  composed();
+  key("Enter", { keyCode: 229 });
+  expect(sent).toEqual(["네", "\r"]);
+});
+
+it("sends the keys a terminal knows", () => {
+  for (const name of ["Escape", "Tab", "Backspace", "ArrowUp", "ArrowLeft", "Home", "End", "PageUp", "PageDown", "Delete"]) expect(key(name)).toBe(false);
+  key("Tab", { shiftKey: true });
+  key("Enter", { shiftKey: true });
+  expect(sent).toEqual(["\x1b", "\t", "\x7f", "\x1b[A", "\x1b[D", "\x1b[H", "\x1b[F", "\x1b[5~", "\x1b[6~", "\x1b[3~", "\x1b[Z", "\x1b\r"]);
+});
+
+it("sends control characters from the keyboard's Ctrl and from the armed button", () => {
+  expect(key("c", { ctrlKey: true })).toBe(false);
+  ctrl = true;
+  expect(key("d")).toBe(false);
+  expect(ctrl).toBe(false);
+  type("x");
+  expect(sent).toEqual(["\x03", "\x04", "x"]);
+});
+
+it("leaves the browser's own shortcuts alone", () => {
+  expect(key("c", { metaKey: true })).toBe(true);
+  expect(key("r", { metaKey: true })).toBe(true);
+  expect(sent).toEqual([]);
+});
+
+it("in line mode keeps the text until Enter", () => {
+  direct = false;
+  type("echo 1");
+  expect(sent).toEqual([]);
+  expect(field.value).toBe("echo 1");
+  expect(key("ArrowLeft")).toBe(true);
+  key("Enter");
+  expect(sent).toEqual(["echo 1\r"]);
+  expect(field.value).toBe("");
+  // With nothing typed, the keys go to the terminal: history, and erasing what is there.
+  key("ArrowUp");
+  key("Backspace");
+  expect(sent).toEqual(["echo 1\r", "\x1b[A", "\x7f"]);
+});
+
+it("in line mode sends the line with Enter once its last syllable is finished", () => {
+  direct = false;
+  type("echo ");
+  compose(["ㄴ", "네"], "echo ");
+  key("Enter", { isComposing: true, keyCode: 229 });
+  expect(sent).toEqual([]);
+  composed();
+  expect(sent).toEqual(["echo 네\r"]);
+  expect(field.value).toBe("");
+});
+
+it("in line mode Tab sends what is typed for the shell to complete", () => {
+  direct = false;
+  type("cd wo");
+  expect(key("Tab")).toBe(false);
+  expect(sent).toEqual(["cd wo\t"]);
+  expect(field.value).toBe("");
+});
+
+it("sends what is held when asked, before a key from a button", () => {
+  field.value = "글";
+  field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  expect(sent).toEqual([]);
+  typing.flush();
+  expect(sent).toEqual(["글"]);
+  expect(field.value).toBe("");
+});
+
+it("wraps pasted text when the program asked for that", () => {
+  const paste = new Event("paste", { bubbles: true, cancelable: true }) as Event & { clipboardData?: unknown };
+  paste.clipboardData = { getData: () => "two\nlines" };
+  field.dispatchEvent(paste);
+  expect(sent).toEqual(["two\rlines"]);
+  expect(paste.defaultPrevented).toBe(true);
+});
