@@ -14,7 +14,8 @@ use crate::app::AppState;
 use crate::error::ApiError;
 
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
-connect-src 'self' ws://localhost:* ws://127.0.0.1:*; img-src 'self' data: blob:; font-src 'self' data:; \
+connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*; \
+frame-src 'self' http://localhost:* http://127.0.0.1:*; img-src 'self' data: blob:; font-src 'self' data:; \
 frame-ancestors 'none'";
 
 fn forbidden() -> Response {

@@ -64,6 +64,7 @@ pub fn build(state: AppState) -> Router {
         .merge(api::commands::routes())
         .merge(api::files::routes())
         .merge(api::machine::routes())
+        .merge(api::reviews::routes())
         .merge(api::tmux::routes())
         .merge(api::panes::routes())
         .route("/ws/events", get(events::socket))
