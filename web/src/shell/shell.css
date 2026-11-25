@@ -99,3 +99,39 @@
   border-radius: var(--radius-pill);
   z-index: 50;
 }
+.side-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.side-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.sidebar a.nav.sub {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  font-size: 14px;
+}
+.sidebar a.nav.sub[aria-current="page"] {
+  font-weight: 800;
+}
+.side-beside {
+  width: var(--tap);
+  height: var(--tap);
+  flex: none;
+  border: 0;
+  background: none;
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 18px;
+}
+.side-beside:hover {
+  background: var(--bg);
+  color: var(--ink);
+}

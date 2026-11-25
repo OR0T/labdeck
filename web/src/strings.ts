@@ -78,6 +78,11 @@ export const strings = {
     remove: "세션 삭제",
     removeAsk: (name: string) => `세션 "${name}"을(를) 지울까요? 안의 window와 돌던 프로그램이 모두 끝납니다.`,
     removeYes: "삭제",
+    openBeside: "옆에 열기",
+    openBesideOf: (name: string) => `${name} 옆에 열기`,
+    closeBeside: "옆 칸 닫기",
+    nativeNote: "원본 크기로 보는 중 · 같은 window를 왼쪽 칸이 맞추고 있습니다",
+    divider: "칸 경계",
   },
   terminal: {
     input: "명령 입력",

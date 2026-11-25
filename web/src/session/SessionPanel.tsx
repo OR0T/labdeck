@@ -1,0 +1,274 @@
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { api, ApiError, idPath, type Pane, type Snapshot, type TmuxWindow } from "../api";
+import { useEvents } from "../events-context";
+import { readPref, removePref, writePref } from "../prefs";
+import { PaneRows } from "./PaneRows";
+import { pick, type Wanted } from "./select";
+import { strings } from "../strings";
+import { ActionSheet, Dialog } from "../ui/Dialog";
+import "./session.css";
+
+// The terminal emulator is the heaviest part of the app; fetch it when a terminal is first shown.
+const Terminal = lazy(() => import("./Terminal"));
+const Conversation = lazy(() => import("./Conversation"));
+
+const t = strings.session;
+
+type Asking =
+  | { kind: "session-menu" }
+  | { kind: "window-menu"; window: TmuxWindow }
+  | { kind: "rename"; window: TmuxWindow }
+  | { kind: "close"; window: TmuxWindow }
+  | { kind: "remove" };
+
+/** What one column shows. Empty parts fall back to what was shown last, then to tmux's own choice. */
+export interface Target {
+  session: string;
+  window?: string | null;
+  pane?: string | null;
+  view?: string | null;
+}
+
+interface Props {
+  target: Target;
+  onChange: (next: Target) => void;
+  /** The second column on a wide screen: closes instead of going back, and leaves the remembered pane alone. */
+  beside?: { onClose: () => void; native: boolean };
+  /** Opens this column's pane in the second column. Absent where there is no second column. */
+  onOpenBeside?: (target: Target) => void;
+}
+
+/** The pane the column would show, by the same rule the column itself uses. */
+export function chosen(snapshot: Snapshot | null, target: Target) {
+  const session = snapshot?.sessions.find((s) => s.name === target.session);
+  const choice = session ? pick(session, target, readPref<Wanted>(`last.${target.session}`, {})) : null;
+  return session && choice ? { session, ...choice, view: choice.pane.agent && target.view !== "term" ? ("chat" as const) : ("term" as const) } : null;
+}
+
+export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) {
+  const name = target.session;
+  const { snapshot } = useEvents();
+  const navigate = useNavigate();
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const [error, setError] = useState("");
+
+  const prefKey = `last.${name}`;
+  const choice = chosen(snapshot, target);
+  const session = choice?.session;
+  const windowId = choice?.window.id;
+  const paneId = choice?.pane.id;
+  const isBeside = Boolean(beside);
+
+  useEffect(() => {
+    if (windowId && paneId && !isBeside) writePref(prefKey, { window: windowId, pane: paneId });
+  }, [prefKey, windowId, paneId, isBeside]);
+
+  if (!snapshot) return null;
+  if (!session || !choice) {
+    return (
+      <div className="gone" data-testid="column">
+        <p>{t.gone}</p>
+        {beside ? (
+          <button className="btn primary" onClick={beside.onClose}>
+            {t.closeBeside}
+          </button>
+        ) : (
+          <Link className="btn primary" to="/sessions">
+            {t.toList}
+          </Link>
+        )}
+      </div>
+    );
+  }
+
+  const { window, pane, view } = choice;
+
+  function show(next: { w?: string; p?: string; view?: string }) {
+    onChange({
+      session: name,
+      window: "w" in next ? next.w : target.window,
+      pane: "p" in next ? next.p : target.pane,
+      view: "view" in next ? next.view : target.view,
+    });
+  }
+
+  const onPick = (w: TmuxWindow, p?: Pane) => show({ w: w.id, p: p?.id, view: undefined });
+  const close = () => {
+    setAsking(null);
+    setError("");
+  };
+
+  async function run(action: () => Promise<void>) {
+    try {
+      await action();
+      close();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+
+  const newWindow = () =>
+    run(async () => {
+      const made = await api.post<{ id: string }>(`/api/tmux/sessions/${idPath(session.id)}/windows`, { from_pane: pane.id });
+      show({ w: made.id, p: undefined, view: undefined });
+    });
+
+  return (
+    <div className="session" data-testid="column">
+      <header className="session-head">
+        {beside ? (
+          <button className="head-btn" aria-label={t.closeBeside} onClick={beside.onClose}>
+            ×
+          </button>
+        ) : (
+          <Link className="head-btn" to="/sessions" aria-label={t.back}>
+            ‹
+          </Link>
+        )}
+        <h1 className="ellipsis">{session.name}</h1>
+        {pane.agent && (
+          <div className="seg" role="group" aria-label={t.view}>
+            <button aria-pressed={view === "chat"} onClick={() => show({ view: undefined })}>
+              {t.chat}
+            </button>
+            <button aria-pressed={view === "term"} onClick={() => show({ view: "term" })}>
+              {t.terminal}
+            </button>
+          </div>
+        )}
+        <button className="head-btn" aria-label={t.menu} onClick={() => setAsking({ kind: "session-menu" })}>
+          ⋯
+        </button>
+      </header>
+      <PaneRows
+        session={session}
+        window={window}
+        pane={pane}
+        onPick={onPick}
+        onNewWindow={newWindow}
+        onWindowMenu={(w) => setAsking({ kind: "window-menu", window: w })}
+      />
+      <div className="session-body">
+        {view === "chat" ? (
+          <Suspense fallback={null}>
+            <Conversation key={pane.id} pane={pane.id} state={pane.agent?.state ?? null} onOpenTerminal={() => show({ view: "term" })} />
+          </Suspense>
+        ) : (
+          <Suspense fallback={null}>
+            {beside?.native && <div className="native-note">{t.nativeNote}</div>}
+            <Terminal key={pane.id} pane={pane.id} mode={beside?.native ? "native" : undefined} />
+          </Suspense>
+        )}
+      </div>
+
+      {asking?.kind === "session-menu" && (
+        <ActionSheet label={t.menu} onClose={close}>
+          <div className="sheet-title">{session.name}</div>
+          <button onClick={newWindow}>{t.newWindow}</button>
+          {onOpenBeside && (
+            <button
+              onClick={() => {
+                onOpenBeside({ session: name, window: window.id, pane: pane.id, view: target.view });
+                close();
+              }}
+            >
+              {t.openBeside}
+            </button>
+          )}
+          <button className="danger" onClick={() => setAsking({ kind: "remove" })}>
+            {t.remove}
+          </button>
+        </ActionSheet>
+      )}
+      {asking?.kind === "window-menu" && (
+        <ActionSheet label={asking.window.name} onClose={close}>
+          <div className="sheet-title">{asking.window.name}</div>
+          <button onClick={() => setAsking({ kind: "rename", window: asking.window })}>{t.rename}</button>
+          <button className="danger" onClick={() => setAsking({ kind: "close", window: asking.window })}>
+            {t.close}
+          </button>
+        </ActionSheet>
+      )}
+      {asking?.kind === "rename" && (
+        <RenameDialog
+          window={asking.window}
+          error={error}
+          onClose={close}
+          onSave={(next) => run(() => api.patch(`/api/tmux/windows/${idPath(asking.window.id)}`, { name: next }))}
+        />
+      )}
+      {asking?.kind === "close" && (
+        <Dialog title={t.close} onClose={close}>
+          <p>{t.closeAsk(asking.window.name)}</p>
+          {error && <Alert text={error} />}
+          <div className="actions">
+            <button className="btn" onClick={close}>
+              {strings.common.cancel}
+            </button>
+            <button className="btn danger" onClick={() => run(() => api.del(`/api/tmux/windows/${idPath(asking.window.id)}`))}>
+              {t.close}
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {asking?.kind === "remove" && (
+        <Dialog title={t.remove} onClose={close}>
+          <p>{t.removeAsk(session.name)}</p>
+          {error && <Alert text={error} />}
+          <div className="actions">
+            <button className="btn" onClick={close}>
+              {strings.common.cancel}
+            </button>
+            <button
+              className="btn danger"
+              onClick={() =>
+                run(async () => {
+                  await api.del(`/api/tmux/sessions/${idPath(session.id)}`);
+                  removePref(prefKey);
+                  if (beside) beside.onClose();
+                  else navigate("/sessions", { replace: true });
+                })
+              }
+            >
+              {t.removeYes}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+function Alert({ text }: { text: string }) {
+  return (
+    <div className="notice bad" role="alert">
+      {text}
+    </div>
+  );
+}
+
+function RenameDialog({ window, error, onClose, onSave }: { window: TmuxWindow; error: string; onClose: () => void; onSave: (name: string) => void }) {
+  const [name, setName] = useState(window.name);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    onSave(name);
+  };
+  return (
+    <Dialog title={t.rename} onClose={onClose}>
+      <form onSubmit={submit}>
+        <label className="field">
+          <span>{t.windowName}</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+        </label>
+        {error && <Alert text={error} />}
+        <div className="actions">
+          <button type="button" className="btn" onClick={onClose}>
+            {strings.common.cancel}
+          </button>
+          <button className="btn primary">{strings.common.save}</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

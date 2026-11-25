@@ -156,3 +156,10 @@
   text-align: center;
   color: var(--muted);
 }
+.native-note {
+  background: #1c242c;
+  color: var(--term-fg);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+}
