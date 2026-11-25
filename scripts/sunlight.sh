@@ -27,14 +27,18 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$SOURCE" ] || usage
-[ -f "$SOURCE/Cargo.toml" ] && [ -d "$SOURCE/static" ] || { echo "$SOURCE is not a Sunlight source folder" >&2; exit 1; }
+[ -f "$SOURCE/Cargo.toml" ] && [ -d "$SOURCE/static" ] && [ -d "$SOURCE/fonts" ] || { echo "$SOURCE is not a Sunlight source folder" >&2; exit 1; }
 case "$PORT" in ''|*[!0-9]*) echo "--port needs a number" >&2; exit 1 ;; esac
 command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
 command -v cargo >/dev/null 2>&1 || { echo "cargo is needed (https://rustup.rs)" >&2; exit 1; }
 
-SOURCE="$(cd "$SOURCE" && pwd)"
+SOURCE="$(cd "$SOURCE" && pwd -P)"
+# The prefix has folders replaced on every run, so it must not be the source or part of it.
+case "$(realpath -m "$PREFIX")/" in
+  "$SOURCE"/*) echo "the prefix is inside the source folder; choose another --prefix" >&2; exit 1 ;;
+esac
 mkdir -p "$PREFIX"
-PREFIX="$(cd "$PREFIX" && pwd)"
+PREFIX="$(cd "$PREFIX" && pwd -P)"
 
 # The build goes under the prefix, so the source folder stays as it was unpacked.
 echo "building Sunlight (a few minutes the first time)"
@@ -54,18 +58,26 @@ if [ "$(cat "$PREFIX/pdfium.version" 2>/dev/null)" != "$WANTED" ] || [ ! -f "$PR
   trap 'rm -rf "$FETCHED"' EXIT
   curl -fsSL -o "$FETCHED/pdfium.tgz" "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$WANTED/pdfium-linux-$ARCH.tgz"
   tar -xzf "$FETCHED/pdfium.tgz" -C "$FETCHED" lib/libpdfium.so LICENSE
-  cp "$FETCHED/lib/libpdfium.so" "$PREFIX/libpdfium.so"
+  cp "$FETCHED/lib/libpdfium.so" "$PREFIX/libpdfium.so.new"
+  mv -f "$PREFIX/libpdfium.so.new" "$PREFIX/libpdfium.so"
   mkdir -p "$PREFIX/licenses"
   cp "$FETCHED/LICENSE" "$PREFIX/licenses/pdfium-LICENSE"
   printf '%s' "$WANTED" > "$PREFIX/pdfium.version"
 fi
 
-# A running Sunlight keeps its old program file open, so the new one is moved into place.
+# Everything is copied beside its place first and moved in at the end, so a copy that
+# fails leaves the installed Sunlight whole. A running Sunlight keeps its old program file
+# open, which is why the new one is moved into place and not written over it.
+rm -rf "$PREFIX/static.new" "$PREFIX/fonts.new"
 cp "$PREFIX/build/release/sunlight" "$PREFIX/sunlight.new"
+cp -R "$SOURCE/static" "$PREFIX/static.new"
+cp -R "$SOURCE/fonts" "$PREFIX/fonts.new"
+find "$PREFIX/static.new" "$PREFIX/fonts.new" -name '._*' -delete
 mv -f "$PREFIX/sunlight.new" "$PREFIX/sunlight"
-rm -rf "$PREFIX/static" "$PREFIX/fonts"
-cp -R "$SOURCE/static" "$SOURCE/fonts" "$PREFIX/"
-find "$PREFIX/static" "$PREFIX/fonts" -name '._*' -delete
+for part in static fonts; do
+  rm -rf "$PREFIX/$part"
+  mv "$PREFIX/$part.new" "$PREFIX/$part"
+done
 sed -n 's/^version = "\(.*\)"/\1/p' "$SOURCE/Cargo.toml" | head -1 > "$PREFIX/VERSION"
 [ -f "$PREFIX/config.ini" ] || printf '; Sunlight\nport=%s\n' "$PORT" > "$PREFIX/config.ini"
 

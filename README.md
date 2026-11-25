@@ -104,7 +104,8 @@ folders deep, newest first. A paper opens in a reader where an Apple Pencil, a m
 
 The notes of `name.pdf` are saved as `name.notes.json` beside it; the PDF is never changed. If
 two devices write on the same paper, the later one loads the other's notes and loses the strokes
-it had not saved yet.
+it had not saved yet. A notes file that cannot be read is renamed to `name.notes.json.bad`
+before new notes are saved, never written over.
 
 ### Sunlight
 

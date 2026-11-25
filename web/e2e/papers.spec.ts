@@ -194,3 +194,57 @@ test("a paper is handed to the running reader after asking", async ({ lab, signe
     server.close();
   }
 });
+
+/** Sends pointer events of a made-up pointer to the first page, in fractions of its size. */
+async function pointer(page: Page, steps: [string, number, string, number, number][]) {
+  await page.getByTestId("page").first().evaluate((element, steps) => {
+    const box = element.getBoundingClientRect();
+    for (const [type, pointerId, pointerType, x, y] of steps) {
+      element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType, button: 0, clientX: box.left + box.width * x, clientY: box.top + box.height * y }));
+    }
+  }, steps);
+}
+
+test("a stroke the system takes away leaves no mark, and a second pointer does not replace the first", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  await pointer(page, [["pointerdown", 11, "pen", 0.2, 0.2], ["pointermove", 11, "pen", 0.3, 0.2], ["pointercancel", 11, "pen", 0.3, 0.2]]);
+  await expect(strokes(page)).toHaveCount(0);
+
+  // The palm lands while the Pencil writes; the Pencil's stroke goes on.
+  await pointer(page, [
+    ["pointerdown", 11, "pen", 0.2, 0.5],
+    ["pointermove", 11, "pen", 0.3, 0.5],
+    ["pointerdown", 12, "mouse", 0.8, 0.9],
+    ["pointermove", 11, "pen", 0.4, 0.5],
+    ["pointerup", 12, "mouse", 0.8, 0.9],
+    ["pointermove", 11, "pen", 0.5, 0.5],
+    ["pointerup", 11, "pen", 0.5, 0.5],
+  ]);
+  await expect(strokes(page)).toHaveCount(1);
+  await expect.poll(() => (existsSync(notesOf(pdf)) ? JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"]?.[0]?.points.length : 0)).toBe(8);
+});
+
+test("a page far from the screen gives its canvas back", async ({ lab, signedIn: page }) => {
+  shelve(lab, "long.pdf", 14);
+  await openPaper(page, lab, "long.pdf");
+  const first = page.locator('[data-testid="page"] canvas').first();
+  expect(await first.evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBeGreaterThan(0);
+  await page.getByTestId("page").last().scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-testid="page"] canvas[data-drawn]').last()).toBeVisible();
+  await expect.poll(() => first.evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBe(0);
+  // Coming back draws it again.
+  await page.getByTestId("page").first().scrollIntoViewIfNeeded();
+  await expect.poll(() => first.evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBeGreaterThan(0);
+});
+
+test("what was just written is saved when the page is left", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  await drag(page, [0.2, 0.2], [0.6, 0.3]);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  // Well before the one-second wait after a stroke.
+  await expect.poll(() => existsSync(notesOf(pdf)), { timeout: 600, intervals: [50] }).toBe(true);
+});

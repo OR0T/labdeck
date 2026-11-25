@@ -143,9 +143,27 @@ async fn notes_that_are_not_notes_are_refused() {
     for body in [json!({"version": 2, "rev": 0, "pages": {}}), json!({"version": 1, "rev": 0, "pages": []}), json!({"version": 1, "pages": {}}), json!([1])] {
         assert_eq!(client.put(notes_url(&app, &paper)).json(&body).send().await.unwrap().status(), 400, "{body}");
     }
-    // A notes file someone damaged reads as empty notes and can be written over.
-    std::fs::write(paper.with_file_name("paper.notes.json"), "not json").unwrap();
-    assert_eq!(client.get(notes_url(&app, &paper)).send().await.unwrap().json::<Value>().await.unwrap(), json!({"version": 1, "rev": 0, "pages": {}}));
+}
+
+#[tokio::test]
+async fn a_notes_file_that_cannot_be_read_is_set_aside_not_written_over() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("paper.pdf");
+    put(&paper, PDF);
+    let file = paper.with_file_name("paper.notes.json");
+    // Half-synced, hand-edited, or written by a newer version: it may still hold notes.
+    for damaged in ["{\"version\": 1, \"rev\": 7, \"pages\": {\"1\": [", "{\"version\": 2, \"rev\": 3, \"pages\": {}, \"layers\": []}"] {
+        std::fs::write(&file, damaged).unwrap();
+        let _ = std::fs::remove_file(paper.with_file_name("paper.notes.json.bad"));
+        // The paper still opens, with no notes shown.
+        assert_eq!(client.get(notes_url(&app, &paper)).send().await.unwrap().json::<Value>().await.unwrap(), json!({"version": 1, "rev": 0, "pages": {}}));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged, "reading changes nothing");
+        let saved = client.put(notes_url(&app, &paper)).json(&json!({"version": 1, "rev": 0, "pages": {"1": []}})).send().await.unwrap();
+        assert_eq!(saved.status(), 200);
+        assert_eq!(std::fs::read_to_string(paper.with_file_name("paper.notes.json.bad")).unwrap(), damaged);
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap()["rev"], 1);
+    }
 }
 
 #[tokio::test]

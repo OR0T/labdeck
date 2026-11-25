@@ -74,8 +74,15 @@ async fn save(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
     let _one = SAVING.lock().await;
     let tag = hex::encode(rand::random::<[u8; 4]>());
     let stored = tokio::task::spawn_blocking(move || {
-        if papers::read_notes(&pdf)["rev"].as_u64() != Some(sent.rev) {
+        let stored = match papers::stored(&pdf) {
+            papers::Stored::Notes(notes) => notes["rev"].as_u64().unwrap_or(0),
+            _ => 0,
+        };
+        if stored != sent.rev {
             return Ok(None);
+        }
+        if matches!(papers::stored(&pdf), papers::Stored::Unreadable) {
+            papers::set_aside(&pdf)?;
         }
         papers::write_notes(&pdf, sent.rev + 1, &Value::Object(sent.pages), &tag).map(|()| Some(sent.rev + 1))
     });
@@ -89,6 +96,8 @@ async fn save(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
     }
 }
 
+static SENDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Hands the PDF to the running reader tool and tells where it opens there.
 async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Query<Target>) -> Result<Json<Value>, ApiError> {
     let pdf = paper(&state, target).await?;
@@ -100,18 +109,19 @@ async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
     if size > SEND_LIMIT {
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "300 MiB보다 큰 논문은 보낼 수 없습니다."));
     }
-    let bytes = tokio::fs::read(&pdf).await.map_err(|_| ApiError::internal("논문을 읽지 못했습니다."))?;
+    // One at a time: a second press while the first is still going would send it twice.
+    let Ok(_one) = SENDING.try_lock() else {
+        return Err(ApiError::conflict("busy", "이미 논문을 보내는 중입니다."));
+    };
     let boundary = format!("labdeck-{}", hex::encode(rand::random::<[u8; 16]>()));
     // The name goes inside quotes on one header line.
     let name: String = pdf.file_name().unwrap_or_default().to_string_lossy().chars().map(|c| if c == '"' { '\'' } else { c }).filter(|c| !c.is_control()).collect();
-    let mut body = format!(
+    let before = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{name}\"\r\nContent-Type: application/pdf\r\n\r\n",
         to.field.replace('"', "")
-    )
-    .into_bytes();
-    body.extend_from_slice(&bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    let answer = reviews::post(port, &to.path, &format!("multipart/form-data; boundary={boundary}"), &body, SEND_WAIT).await;
+    );
+    let after = format!("\r\n--{boundary}--\r\n");
+    let answer = reviews::post_file(port, &to.path, &format!("multipart/form-data; boundary={boundary}"), &before, &pdf, size, &after, SEND_WAIT).await;
     let id = answer.as_ref().map(|answer| at(answer, &to.id)).and_then(|id| id.as_str().map(str::to_string).or_else(|| id.as_u64().map(|id| id.to_string())));
     let Some(id) = id else {
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "reader_failed", "리더가 논문을 받지 않았습니다."));

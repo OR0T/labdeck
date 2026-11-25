@@ -57,3 +57,16 @@ export function writes(pointerType: string, tool: Tool, fingerWrites: boolean): 
   if (tool === "hand") return false;
   return pointerType === "touch" ? fingerWrites : true;
 }
+
+const WIDEST = 4096;
+/** iOS Safari draws nothing on a canvas of more than about 16.7 million pixels. */
+const LARGEST = 12_000_000;
+
+/**
+ * The scale at which a page is drawn into a holder `cssWidth` wide: sharp for the screen
+ * (up to two device pixels per CSS pixel), within what a phone's canvas can hold.
+ */
+export function drawScale(cssWidth: number, pixelRatio: number, pageWidth: number, pageHeight: number): number {
+  const sharp = (cssWidth * Math.min(pixelRatio || 1, 2)) / pageWidth;
+  return Math.min(sharp, WIDEST / pageWidth, Math.sqrt(LARGEST / (pageWidth * pageHeight)));
+}

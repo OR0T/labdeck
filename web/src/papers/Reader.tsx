@@ -8,7 +8,7 @@ import { readPref, writePref } from "../prefs";
 import { openPath } from "../reviews/Reviews";
 import { strings } from "../strings";
 import { Dialog } from "../ui/Dialog";
-import { hit, pathOf, writes, type Notes, type Stroke, type Tool } from "./ink";
+import { drawScale, hit, pathOf, writes, type Notes, type Stroke, type Tool } from "./ink";
 import type { Library } from "./Papers";
 import "./papers.css";
 
@@ -27,6 +27,8 @@ const SAVE_AFTER_MS = 1000;
 const ZOOMS = [1, 1.5, 2, 3];
 /** A4 until the page itself says. */
 const USUAL_ASPECT = 1.414;
+/** A request the browser keeps alive after the page is left may carry at most 64 KB. */
+const KEPT_ALIVE = 60_000;
 
 type Doc = Awaited<ReturnType<typeof pdfjs.getDocument>["promise"]>;
 type Status = "saved" | "saving" | "failed";
@@ -66,22 +68,34 @@ function PageView({ doc, number, strokes, tool, colour, finger, onChange }: Page
   }, []);
 
   // The page is drawn when it comes near the screen, and again when its size changes.
+  // Far from the screen it gives its bitmap back: a long paper would otherwise hold more
+  // canvas memory than a phone or tablet allows.
   useEffect(() => {
-    if (!near || width === 0) return;
+    if (!near) {
+      const target = canvas.current!;
+      target.width = 0;
+      target.height = 0;
+      target.removeAttribute("data-drawn");
+      return;
+    }
+    if (width === 0) return;
     let over = false;
     let task: { cancel: () => void; promise: Promise<unknown> } | null = null;
     doc.getPage(number).then((page) => {
       if (over) return;
       const base = page.getViewport({ scale: 1 });
       setAspect(base.height / base.width);
-      const scale = Math.min((width * Math.min(window.devicePixelRatio || 1, 2)) / base.width, 4096 / base.width);
+      const scale = drawScale(width, window.devicePixelRatio, base.width, base.height);
       const viewport = page.getViewport({ scale });
       const target = canvas.current!;
       target.width = Math.round(viewport.width);
       target.height = Math.round(viewport.height);
       task = page.render({ canvasContext: target.getContext("2d")!, viewport });
       task.promise.then(
-        () => !over && target.setAttribute("data-drawn", "true"),
+        () => {
+          if (!over) target.setAttribute("data-drawn", "true");
+          page.cleanup();
+        },
         () => undefined, // cancelled by a newer drawing
       );
     });
@@ -117,9 +131,14 @@ function PageView({ doc, number, strokes, tool, colour, finger, onChange }: Page
     if (left.length !== latest.current.length) onChange(number, left);
   };
   const down = (event: ReactPointerEvent) => {
-    if (!writes(event.pointerType, tool, finger) || (event.pointerType === "mouse" && event.button !== 0)) return;
+    // A second pointer (a palm, another finger) does not take over the stroke being written.
+    if (drawing.current || !writes(event.pointerType, tool, finger) || (event.pointerType === "mouse" && event.button !== 0)) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // not a pointer that can be captured
+    }
     const [x, y] = where(event);
     drawing.current = { pointer: event.pointerId, points: [x, y] };
     if (tool === "eraser") erase(x, y);
@@ -147,6 +166,13 @@ function PageView({ doc, number, strokes, tool, colour, finger, onChange }: Page
     }
   };
 
+  // What the system takes away mid-stroke (palm rejection, a gesture) leaves no mark.
+  const cancel = (event: ReactPointerEvent) => {
+    if (drawing.current?.pointer !== event.pointerId) return;
+    drawing.current = null;
+    live.current?.setAttribute("d", "");
+  };
+
   const height = UNITS * aspect;
   const kind = tool === "pen" || tool === "marker" ? tool : "pen";
   return (
@@ -159,7 +185,7 @@ function PageView({ doc, number, strokes, tool, colour, finger, onChange }: Page
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
-      onPointerCancel={up}
+      onPointerCancel={cancel}
     >
       <canvas ref={canvas} />
       <svg viewBox={`0 0 ${UNITS} ${height}`} preserveAspectRatio="none" aria-hidden="true">
@@ -197,6 +223,7 @@ export default function Reader() {
   current.current = pages;
   const dirty = useRef(false);
   const saving = useRef(false);
+  const leaving = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const undone = useRef<{ page: number; before: Stroke[] }[]>([]);
 
@@ -226,14 +253,17 @@ export default function Reader() {
     };
   }, [path]);
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (leavingNow = false) => {
     clearTimeout(timer.current);
+    if (leavingNow) leaving.current = true;
     if (saving.current || !dirty.current) return;
     saving.current = true;
     dirty.current = false;
     setStatus("saving");
     try {
-      const stored = await api.put<{ rev: number }>(notesUrl(path), { version: 1, rev: rev.current, pages: current.current });
+      const notes = { version: 1, rev: rev.current, pages: current.current };
+      const kept = leaving.current && JSON.stringify(notes).length < KEPT_ALIVE;
+      const stored = await api.put<{ rev: number }>(notesUrl(path), notes, kept);
       rev.current = stored.rev;
       setStatus(dirty.current ? "saving" : "saved");
     } catch (e) {
@@ -245,9 +275,12 @@ export default function Reader() {
           undone.current = [];
           setCanUndo(false);
           setPages(notes.pages);
+          // What was drawn meanwhile went with the old pages; there is nothing to save again.
+          dirty.current = false;
           setStatus("saved");
           setNotice(t.stale);
         } catch {
+          dirty.current = true;
           setStatus("failed");
         }
       } else {
@@ -258,16 +291,27 @@ export default function Reader() {
       }
     }
     saving.current = false;
-    if (dirty.current) timer.current = setTimeout(save, SAVE_AFTER_MS);
+    // Strokes that came while this save was out: at once when leaving, since a hidden
+    // page's timers may never run.
+    if (dirty.current) {
+      if (leaving.current) void save();
+      else timer.current = setTimeout(() => void save(), SAVE_AFTER_MS);
+    }
   }, [path]);
 
   // What is not saved yet goes out when the screen is left or hidden.
   useEffect(() => {
-    const hidden = () => document.visibilityState === "hidden" && void save();
-    document.addEventListener("visibilitychange", hidden);
+    const seen = () => {
+      if (document.visibilityState === "hidden") void save(true);
+      else leaving.current = false;
+    };
+    const left = () => void save(true);
+    document.addEventListener("visibilitychange", seen);
+    window.addEventListener("pagehide", left);
     return () => {
-      document.removeEventListener("visibilitychange", hidden);
-      void save();
+      document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("pagehide", left);
+      void save(true);
     };
   }, [save]);
 
@@ -278,8 +322,9 @@ export default function Reader() {
     // Not on disk until the save a moment later has answered.
     setStatus("saving");
     setNotice("");
+    leaving.current = false;
     clearTimeout(timer.current);
-    timer.current = setTimeout(save, SAVE_AFTER_MS);
+    timer.current = setTimeout(() => void save(), SAVE_AFTER_MS);
   };
   const withPage = (page: number, strokes: Stroke[]) => {
     const next = { ...current.current };

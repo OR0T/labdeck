@@ -118,11 +118,17 @@ pub fn find(config: &Config, tools: &[Tool]) -> Vec<(usize, u16)> {
 }
 
 /// Sends one request and returns the status and the JSON answered, if any came in time.
-async fn exchange(port: u16, head: String, body: &[u8], wait: Duration) -> Option<(u16, Value)> {
+/// The body is `before`, then the file if one is given, then `after`.
+async fn exchange(port: u16, head: String, before: &[u8], file: Option<&Path>, after: &[u8], wait: Duration) -> Option<(u16, Value)> {
     let exchange = async {
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
         stream.write_all(head.as_bytes()).await.ok()?;
-        stream.write_all(body).await.ok()?;
+        stream.write_all(before).await.ok()?;
+        if let Some(file) = file {
+            // Copied through, so a large file is never held in memory.
+            tokio::io::copy(&mut tokio::fs::File::open(file).await.ok()?, &mut stream).await.ok()?;
+        }
+        stream.write_all(after).await.ok()?;
         let mut answer = Vec::new();
         stream.take(ANSWER_LIMIT).read_to_end(&mut answer).await.ok()?;
         Some(answer)
@@ -136,16 +142,18 @@ async fn exchange(port: u16, head: String, body: &[u8], wait: Duration) -> Optio
 /// The JSON a tool answers on `path`, or nothing if it does not answer in time.
 async fn ask(port: u16, path: &str) -> Option<Value> {
     let head = format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
-    exchange(port, head, &[], ASK_WAIT).await.filter(|(status, answer)| *status == 200 && !answer.is_null()).map(|(_, answer)| answer)
+    exchange(port, head, &[], None, &[], ASK_WAIT).await.filter(|(status, answer)| *status == 200 && !answer.is_null()).map(|(_, answer)| answer)
 }
 
-/// Posts a body to a tool and returns what it answered with a 2xx status.
-pub async fn post(port: u16, path: &str, content_type: &str, body: &[u8], wait: Duration) -> Option<Value> {
+/// Posts a file of `size` bytes, wrapped in `before` and `after`, to a tool and returns
+/// what it answered with a 2xx status.
+#[allow(clippy::too_many_arguments)]
+pub async fn post_file(port: u16, path: &str, content_type: &str, before: &str, file: &Path, size: u64, after: &str, wait: Duration) -> Option<Value> {
     let head = format!(
         "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+        before.len() as u64 + size + after.len() as u64
     );
-    exchange(port, head, body, wait).await.filter(|(status, _)| (200..300).contains(status)).map(|(_, answer)| answer)
+    exchange(port, head, before.as_bytes(), Some(file), after.as_bytes(), wait).await.filter(|(status, _)| (200..300).contains(status)).map(|(_, answer)| answer)
 }
 
 /// A string, or a number written out; anything else is absent.

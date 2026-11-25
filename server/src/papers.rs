@@ -76,13 +76,38 @@ pub fn empty() -> Value {
     json!({"version": 1, "rev": 0, "pages": {}})
 }
 
-/// The notes of a PDF; none, or a file that is not notes, reads as empty.
+/// What is in the notes file of a PDF.
+pub enum Stored {
+    None,
+    Notes(Value),
+    /// A file that is there but is not notes this version understands: cut short, edited
+    /// by hand, or written by a newer version. It may still hold someone's notes.
+    Unreadable,
+}
+
+pub fn stored(pdf: &Path) -> Stored {
+    match std::fs::read(notes_file(pdf)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::None,
+        Err(_) => Stored::Unreadable,
+        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
+            Ok(notes) if notes["version"] == 1 && notes["rev"].is_u64() && notes["pages"].is_object() => Stored::Notes(notes),
+            _ => Stored::Unreadable,
+        },
+    }
+}
+
+/// The notes to show: empty when there are none or the file cannot be read.
 pub fn read_notes(pdf: &Path) -> Value {
-    std::fs::read(notes_file(pdf))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .filter(|notes| notes["rev"].is_u64() && notes["pages"].is_object())
-        .unwrap_or_else(empty)
+    match stored(pdf) {
+        Stored::Notes(notes) => notes,
+        _ => empty(),
+    }
+}
+
+/// Moves a notes file that cannot be read out of the way, so saving does not destroy it.
+pub fn set_aside(pdf: &Path) -> std::io::Result<()> {
+    let file = notes_file(pdf);
+    std::fs::rename(&file, file.with_extension("json.bad"))
 }
 
 /// Stores the pages as the next revision, through a temporary file so a reader never

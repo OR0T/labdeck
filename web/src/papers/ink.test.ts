@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { hit, pathOf, writes, type Stroke } from "./ink";
+import { drawScale, hit, pathOf, writes, type Stroke } from "./ink";
 
 const line: Stroke = { tool: "pen", colour: "#111", width: 0.003, points: [0.1, 0.1, 0.5, 0.1] };
 
@@ -25,4 +25,15 @@ it("a pen and a mouse write with a writing tool; a finger only when asked", () =
   expect(writes("touch", "pen", false)).toBe(false);
   expect(writes("touch", "eraser", true)).toBe(true);
   expect(writes("pen", "hand", true)).toBe(false);
+});
+
+it("a page is drawn sharp for the screen but never larger than a phone can hold", () => {
+  // 400 CSS px wide on a 2x screen, an A4 page of 595 by 842 points.
+  expect(drawScale(400, 2, 595, 842)).toBeCloseTo(800 / 595);
+  expect(drawScale(400, 3, 595, 842)).toBeCloseTo(800 / 595);
+  // Zoomed far in, the width is held to 4096 px and the whole canvas to 12 million pixels.
+  const scale = drawScale(3540, 2, 595, 842);
+  expect(595 * scale).toBeLessThanOrEqual(4096);
+  expect(595 * scale * 842 * scale).toBeLessThanOrEqual(12_000_000 + 1);
+  expect(scale).toBeGreaterThan(4);
 });
