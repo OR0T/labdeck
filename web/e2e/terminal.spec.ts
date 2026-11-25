@@ -37,13 +37,39 @@ test("typing in the input line runs a command", async ({ lab, signedIn: page }) 
   expect(lab.screen("main:0.0")).toContain("ok-한글-2");
 });
 
-test("enter during Hangul composition does not send", async ({ lab, signedIn: page }) => {
+test("Enter during Hangul composition sends once the syllable is finished", async ({ lab, signedIn: page }) => {
   await open(lab, page);
-  await line(page).fill("echo 조합중");
+  await line(page).dispatchEvent("compositionstart");
+  await line(page).fill("echo 조합-$((2+3))중");
   await line(page).dispatchEvent("keydown", { key: "Enter", isComposing: true, keyCode: 229 });
   await page.waitForTimeout(300);
-  await expect(line(page)).toHaveValue("echo 조합중");
-  expect(lab.screen("main:0.0")).not.toContain("조합중");
+  await expect(line(page)).toHaveValue("echo 조합-$((2+3))중");
+  expect(lab.screen("main:0.0")).not.toContain("조합-5중");
+  await line(page).dispatchEvent("compositionend");
+  await expect(screen(page)).toContainText("조합-5중");
+  await expect(line(page)).toHaveValue("");
+});
+
+test("Enter that a browser reports as an input-method key still sends", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await line(page).fill("echo 끝-$((4+4))");
+  // Safari finishes the syllable first and then reports Enter with the input method's key code.
+  await line(page).dispatchEvent("keydown", { key: "Enter", isComposing: false, keyCode: 229 });
+  await expect(screen(page)).toContainText("끝-8");
+});
+
+test("one-key mode keeps an unfinished Hangul syllable where the keyboard reports no composition", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await run(page, "cat");
+  await page.getByRole("button", { name: "바로 보내기" }).click();
+  // The iOS Korean keyboard rewrites the text in place and never says it is composing.
+  for (const text of ["ㅎ", "하", "한", "한ㄱ"]) await line(page).fill(text);
+  await expect(line(page)).toHaveValue("ㄱ");
+  await expect(screen(page)).toContainText("한");
+  await expect(screen(page)).not.toContainText("ㅎ");
+  for (const text of ["그", "글", "글 "]) await line(page).fill(text);
+  await expect(line(page)).toHaveValue("");
+  await expect(screen(page)).toContainText("한글");
 });
 
 test("the Ctrl toggle sends a control character", async ({ lab, signedIn: page }) => {

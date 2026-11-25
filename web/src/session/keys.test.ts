@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrowSequence, bytes, ctrlByte } from "./keys";
+import { arrowSequence, bytes, ctrlByte, held } from "./keys";
 
 describe("ctrlByte", () => {
   it("maps letters in either case", () => {
@@ -36,5 +36,16 @@ describe("arrowSequence", () => {
 describe("bytes", () => {
   it("encodes Hangul as UTF-8", () => {
     expect(Array.from(bytes("가"))).toEqual([0xea, 0xb0, 0x80]);
+  });
+});
+
+describe("held", () => {
+  it("keeps a last Hangul character back and lets the rest go", () => {
+    expect(held("ㅎ")).toEqual(["", "ㅎ"]);
+    expect(held("한ㄱ")).toEqual(["한", "ㄱ"]);
+    expect(held("하나")).toEqual(["하", "나"]);
+    expect(held("글 ")).toEqual(["글 ", ""]);
+    expect(held("ls")).toEqual(["ls", ""]);
+    expect(held("")).toEqual(["", ""]);
   });
 });

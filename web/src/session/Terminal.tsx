@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { terminalFontSize } from "../prefs";
 import { strings } from "../strings";
 import { KeyRow } from "./KeyRow";
-import { arrowSequence, bytes, ctrlByte, type Arrow } from "./keys";
+import { arrowSequence, bytes, ctrlByte, held, type Arrow } from "./keys";
 import { SavedCommands } from "./SavedCommands";
 import { termSocket, type TermMode, type TermSocket } from "./termSocket";
 import "./terminal.css";
@@ -32,6 +32,8 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
   // Pagers, editors and menus want one key at a time, which a line sent with Enter cannot give.
   const [direct, setDirect] = useState(false);
   const composing = useRef(false);
+  // Enter pressed on an unfinished syllable: the line goes out when the syllable is done.
+  const enterWaits = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -156,8 +158,9 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
     }
     // A Hangul syllable stays in the line until it is finished; everything else leaves at once.
     if (direct && !composing.current) {
-      send(value);
-      setDraft("");
+      const [ready, waits] = held(value);
+      if (ready) send(ready);
+      setDraft(waits);
       return;
     }
     setDraft(value);
@@ -165,14 +168,20 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
 
   function onComposed(value: string) {
     composing.current = false;
-    if (!direct) return;
-    send(value);
+    if (!direct && !enterWaits.current) return;
+    send(enterWaits.current ? `${value}\r` : value);
+    enterWaits.current = false;
     setDraft("");
   }
 
   function onLineKey(event: KeyboardEvent<HTMLInputElement>) {
-    // While a Hangul syllable is still being composed, Enter only finishes it.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    // Enter on an unfinished Hangul syllable finishes it first; the line follows at once.
+    // Only `isComposing` tells: Safari reports the input method's key code for an Enter
+    // that comes after the syllable is already done.
+    if (event.nativeEvent.isComposing) {
+      if (event.key === "Enter") enterWaits.current = true;
+      return;
+    }
     if (direct && event.key === "Backspace" && draft === "") {
       event.preventDefault();
       send("\x7f");
@@ -212,7 +221,10 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
             value={draft}
             onChange={(e) => onLineChange(e.target.value)}
             onKeyDown={onLineKey}
-            onCompositionStart={() => (composing.current = true)}
+            onCompositionStart={() => {
+              composing.current = true;
+              enterWaits.current = false;
+            }}
             onCompositionEnd={(e) => onComposed(e.currentTarget.value)}
             autoCapitalize="off"
             autoCorrect="off"
