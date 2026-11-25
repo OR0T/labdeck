@@ -9,7 +9,11 @@ pub struct Config {
     pub claude_dir: PathBuf,
     /// Where process information is read from; `/proc` except in tests.
     pub proc_dir: PathBuf,
+    /// How often an open WebSocket is pinged.
+    pub ping: std::time::Duration,
 }
+
+pub const PING: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())

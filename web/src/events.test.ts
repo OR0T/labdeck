@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UNAUTHORIZED } from "./api";
 import { EventsClient } from "./events";
 
 class FakeSocket {
@@ -15,9 +16,9 @@ class FakeSocket {
   send(data: string) {
     this.sent.push(data);
   }
-  close() {
+  close(code?: number) {
     this.readyState = 3;
-    this.onclose?.({} as CloseEvent);
+    this.onclose?.({ code } as CloseEvent);
   }
   accept() {
     this.readyState = 1;
@@ -34,7 +35,10 @@ beforeEach(() => {
   FakeSocket.made = [];
   vi.useFakeTimers();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("EventsClient", () => {
   it("reconnects_with_backoff_and_resends_watch", () => {
@@ -127,5 +131,59 @@ describe("EventsClient", () => {
     client.stop();
     vi.advanceTimersByTime(60_000);
     expect(FakeSocket.made.length).toBe(2);
+  });
+
+  it("replaces a socket that has gone silent, and keeps one that is pinged", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().accept();
+    for (let n = 0; n < 6; n++) {
+      vi.advanceTimersByTime(15_000);
+      latest().receive({ type: "ping" });
+    }
+    expect(FakeSocket.made.length).toBe(1);
+    vi.advanceTimersByTime(50_000);
+    expect(FakeSocket.made.length).toBe(2);
+    expect(FakeSocket.made[0].readyState).toBe(3);
+    expect(client.getState().connected).toBe(false);
+    client.stop();
+  });
+
+  it("wake replaces a socket that went silent while the page was asleep", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().accept();
+    client.wake();
+    expect(FakeSocket.made.length).toBe(1);
+    vi.setSystemTime(Date.now() + 60_000); // timers did not run while asleep
+    client.wake();
+    expect(FakeSocket.made.length).toBe(2);
+    client.stop();
+  });
+
+  it("announces a sign-out the server closed the socket for, and stops", () => {
+    const seen = vi.fn();
+    window.addEventListener(UNAUTHORIZED, seen, { once: true });
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().accept();
+    latest().close(4401);
+    expect(seen).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.made.length).toBe(1);
+  });
+
+  it("asks whether the session is over when a connection is lost", async () => {
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ configured: true, authed: false })));
+    vi.stubGlobal("fetch", fetched);
+    const seen = vi.fn();
+    window.addEventListener(UNAUTHORIZED, seen, { once: true });
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetched).toHaveBeenCalledWith("/api/auth/state", expect.anything());
+    expect(seen).toHaveBeenCalledTimes(1);
+    client.stop();
   });
 });

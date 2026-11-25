@@ -92,6 +92,8 @@ export const strings = {
     saveHelp: "저장한 명령은 누르면 바로 실행되고, 길게 누르면 지울 수 있습니다.",
     remove: "지우기",
     native: "원본 크기",
+    direct: "바로 보내기",
+    directHint: "누르는 대로 보냅니다",
     up: "위",
     down: "아래",
     left: "왼쪽",

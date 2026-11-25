@@ -118,6 +118,10 @@
   color: var(--term-fg);
   font-size: 20px;
 }
+.term-line button.word {
+  font-size: 13px;
+  font-weight: 600;
+}
 .term .xterm {
   height: 100%;
 }

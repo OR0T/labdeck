@@ -263,6 +263,31 @@ async fn message_is_409_in_question_or_permission_state() {
 }
 
 #[tokio::test]
+async fn message_and_mode_key_are_refused_the_moment_a_menu_is_on_screen() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    // The tool call was written just now, so the transcript alone still says "working".
+    append_line(&transcript, &tool_use("a1", "toolu_1", "Bash", json!({"command": "rm -rf build"})));
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "Do you want to proceed?"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "Enter"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "❯ 1. Yes"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "Enter"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "  2. No, and tell Claude what to do differently"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "Enter"]);
+    w.tmux.wait_for(&pane, "2. No");
+    let response = w.send(&pane, "메뉴에 들어가면 안 되는 글").await;
+    assert_eq!(response.status(), 409);
+    assert_eq!(response.json::<Value>().await.unwrap()["error"], "needs_terminal");
+    let mode = w.client.post(w.pane_url(&pane, "keys")).json(&json!({"key": "shift-tab"})).send().await.unwrap();
+    assert_eq!(mode.status(), 409);
+    let escape = w.client.post(w.pane_url(&pane, "keys")).json(&json!({"key": "escape"})).send().await.unwrap();
+    assert_eq!(escape.status(), 204, "escape only cancels, so it stays allowed");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!w.tmux.screen(&pane).contains("메뉴에"));
+}
+
+#[tokio::test]
 async fn message_is_409_when_claude_is_gone() {
     let w = world().await;
     let (pane, _) = w.pane("s", "cat");

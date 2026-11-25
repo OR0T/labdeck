@@ -104,7 +104,7 @@ enum Pending {
     Reply(oneshot::Sender<Reply>),
     Info { pane: PaneId, viewer: u64 },
     Capture { pane: PaneId, viewer: u64 },
-    /// The list of panes that still exist, asked for after a layout change.
+    /// The panes that still exist and their sizes, asked for after a layout change.
     Panes,
 }
 
@@ -222,19 +222,21 @@ impl Session {
             });
             id
         };
-        self.send(
-            format!("display-message -p -t {pane} '#{{cursor_x}} #{{cursor_y}} #{{pane_width}} #{{pane_height}}'"),
-            Pending::Info { pane: pane.clone(), viewer: id },
-        );
-        self.send(
-            format!("capture-pane -p -e -J -S -{HISTORY} -t {pane}"),
-            Pending::Capture { pane: pane.clone(), viewer: id },
-        );
+        self.snapshot(pane, id);
         if !self.alive() {
             flags.closed.store(true, Ordering::SeqCst);
             self.remove_viewer(pane, id);
         }
         Subscription { id, events, flags }
+    }
+
+    /// Asks for the pane's screen. The viewer gets it as its next `Event::Screen`.
+    fn snapshot(&self, pane: &PaneId, viewer: u64) {
+        self.send(
+            format!("display-message -p -t {pane} '#{{cursor_x}} #{{cursor_y}} #{{pane_width}} #{{pane_height}}'"),
+            Pending::Info { pane: pane.clone(), viewer },
+        );
+        self.send(format!("capture-pane -p -e -J -S -{HISTORY} -t {pane}"), Pending::Capture { pane: pane.clone(), viewer });
     }
 
     pub fn unsubscribe(&self, pane: &PaneId, viewer: u64) {
@@ -342,9 +344,10 @@ impl Session {
                 || line.starts_with(b"%window-close")
                 || line.starts_with(b"%unlinked-window-close")
             {
-                // A pane may have gone; find out which of the watched ones are left.
+                // A pane may have gone or changed size; find out about the watched ones.
                 if !self.shared().viewers.is_empty() {
-                    self.send(format!("list-panes -s -t {} -F '#{{pane_id}}'", self.id), Pending::Panes);
+                    let format = "#{pane_id} #{pane_width} #{pane_height}";
+                    self.send(format!("list-panes -s -t {} -F '{format}'", self.id), Pending::Panes);
                 }
             }
         }
@@ -425,13 +428,30 @@ impl Session {
                     return;
                 }
                 let text = String::from_utf8_lossy(&data);
-                let present: HashSet<&str> = text.lines().map(str::trim).collect();
+                let present: HashMap<&str, (u32, u32)> = text
+                    .lines()
+                    .filter_map(|line| {
+                        let mut parts = line.split_whitespace();
+                        Some((parts.next()?, (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?)))
+                    })
+                    .collect();
                 let gone: Vec<PaneId> =
-                    shared.viewers.keys().filter(|p| !present.contains(p.as_str())).cloned().collect();
+                    shared.viewers.keys().filter(|p| !present.contains_key(p.as_str())).cloned().collect();
                 for pane in gone {
                     if let Some(list) = shared.viewers.remove(&pane) {
                         for v in list {
                             v.flags.closed.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+                // What a viewer has drawn was laid out for the old size, so it draws again.
+                for (pane, list) in shared.viewers.iter_mut() {
+                    let size = present[pane.as_str()];
+                    for v in list.iter_mut().filter(|v| v.live) {
+                        if v.info.is_some_and(|info| (info.cols, info.rows) != size) {
+                            v.live = false;
+                            v.info = None;
+                            self.snapshot(pane, v.id);
                         }
                     }
                 }

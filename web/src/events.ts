@@ -1,6 +1,7 @@
 // The live connection that carries tmux changes and new conversation items.
 
 import type { Item, ItemPatch, Snapshot } from "./api";
+import { announceSignedOut, askIfSignedOut, SIGNED_OUT, silenceWatch, type SilenceWatch } from "./live";
 
 export type ConversationListener = (items: (Item | ItemPatch)[]) => void;
 
@@ -21,6 +22,7 @@ export interface EventsState {
 
 export class EventsClient {
   private socket: SocketLike | null = null;
+  private silence: SilenceWatch | null = null;
   private retry = FIRST_RETRY_MS;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = true;
@@ -48,14 +50,24 @@ export class EventsClient {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.socket?.close();
+    this.drop();
+  }
+
+  /** Lets go of the socket without waiting for it to report that it closed. */
+  private drop() {
+    this.silence?.stop();
+    this.silence = null;
+    const socket = this.socket;
     this.socket = null;
+    socket?.close();
     this.set({ connected: false });
   }
 
   /** Reconnects now instead of at the end of the current wait. */
   wake() {
-    if (this.stopped || this.state.connected || this.socket) return;
+    if (this.stopped) return;
+    if (this.socket && this.silence?.silent()) this.drop();
+    if (this.state.connected || this.socket) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.connect();
@@ -94,12 +106,20 @@ export class EventsClient {
   private connect() {
     const socket = this.open();
     this.socket = socket;
+    // A phone that changed networks leaves a socket that never reports closing.
+    const silence = silenceWatch(() => {
+      if (this.socket !== socket) return;
+      this.drop();
+      this.connect();
+    });
+    this.silence = silence;
     socket.onopen = () => {
       this.retry = FIRST_RETRY_MS;
       this.set({ connected: true });
       if (this.watched.size > 0) this.sendWatch();
     };
     socket.onmessage = (event) => {
+      silence.heard();
       let frame: { type?: string; snapshot?: Snapshot; pane?: string; items?: (Item | ItemPatch)[] };
       try {
         frame = JSON.parse(String(event.data));
@@ -113,11 +133,16 @@ export class EventsClient {
       }
     };
     socket.onerror = () => socket.close();
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (this.socket !== socket) return;
-      this.socket = null;
-      this.set({ connected: false });
+      this.drop();
       if (this.stopped) return;
+      if (event.code === SIGNED_OUT) {
+        this.stopped = true;
+        announceSignedOut();
+        return;
+      }
+      void askIfSignedOut();
       this.timer = setTimeout(() => {
         this.timer = null;
         this.connect();

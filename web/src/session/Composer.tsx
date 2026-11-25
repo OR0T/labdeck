@@ -3,6 +3,7 @@ import { api, ApiError, idPath, type AgentState } from "../api";
 import { readPref, removePref, writePref } from "../prefs";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
+import { currentHeights, enterSends } from "./enter";
 
 const t = strings.chat;
 const MAX_LINES = 8;
@@ -63,8 +64,8 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
   }
 
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    // On a phone Enter is a new line and the button sends. With a keyboard, Enter sends.
-    if (event.key !== "Enter" || !wide || event.shiftKey) return;
+    // On a phone, and on a tablet typing on its screen, Enter is a new line and the button sends.
+    if (event.key !== "Enter" || event.shiftKey || !enterSends(wide, currentHeights())) return;
     // While a Hangul syllable is being composed, Enter only finishes it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -99,7 +100,6 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
           value={text}
           onChange={(e) => change(e.target.value)}
           onKeyDown={onKey}
-          enterKeyHint={wide ? "send" : "enter"}
         />
         <button className="btn primary send" disabled={busy || !text.trim()} onClick={send}>
           {t.send}

@@ -29,6 +29,9 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
   const [ctrl, setCtrl] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  // Pagers, editors and menus want one key at a time, which a line sent with Enter cannot give.
+  const [direct, setDirect] = useState(false);
+  const composing = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -151,13 +154,31 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
         return;
       }
     }
+    // A Hangul syllable stays in the line until it is finished; everything else leaves at once.
+    if (direct && !composing.current) {
+      send(value);
+      setDraft("");
+      return;
+    }
     setDraft(value);
   }
 
+  function onComposed(value: string) {
+    composing.current = false;
+    if (!direct) return;
+    send(value);
+    setDraft("");
+  }
+
   function onLineKey(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter") return;
     // While a Hangul syllable is still being composed, Enter only finishes it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (direct && event.key === "Backspace" && draft === "") {
+      event.preventDefault();
+      send("\x7f");
+      return;
+    }
+    if (event.key !== "Enter") return;
     event.preventDefault();
     send(`${draft}\r`);
     setDraft("");
@@ -187,16 +208,21 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
           <input
             className="num"
             aria-label={t.input}
-            placeholder={t.inputHint}
+            placeholder={direct ? t.directHint : t.inputHint}
             value={draft}
             onChange={(e) => onLineChange(e.target.value)}
             onKeyDown={onLineKey}
+            onCompositionStart={() => (composing.current = true)}
+            onCompositionEnd={(e) => onComposed(e.currentTarget.value)}
             autoCapitalize="off"
             autoCorrect="off"
             autoComplete="off"
             spellCheck={false}
             enterKeyHint="send"
           />
+          <button className="word" aria-label={t.direct} title={t.direct} aria-pressed={direct} onClick={() => setDirect(!direct)}>
+            1키
+          </button>
           {!pinned && (
             <button aria-label={t.native} title={t.native} aria-pressed={mode === "native"} onClick={() => setChosen(mode === "fit" ? "native" : "fit")}>
               ↔

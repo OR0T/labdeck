@@ -309,3 +309,21 @@ fn lines_written_with_spaces_after_colons_are_read_too() {
     append_line(&path, r#"{ "uuid": "a1", "message": {"content": [{"type": "text", "text": "답"}]}, "type" : "assistant" }"#);
     assert_eq!(texts(&read_tail(&path, None, 10).unwrap().items), ["띄어 쓴 JSON", "답"]);
 }
+
+#[test]
+fn new_lines_after_an_oversized_line_still_arrive() {
+    let (_dir, path) = file();
+    append_line(&path, &assistant("a1", "앞"));
+    let end = read_tail(&path, None, 10).unwrap().end;
+    append_line(&path, &assistant("a2", &"x".repeat(5 * 1024 * 1024)));
+    append_line(&path, &assistant("a3", "뒤"));
+    let mut offset = end;
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let (items, next) = read_new(&path, offset).unwrap();
+        seen.extend(texts(&items));
+        offset = next;
+    }
+    assert_eq!(seen, ["뒤"]);
+    assert_eq!(offset, std::fs::metadata(&path).unwrap().len());
+}

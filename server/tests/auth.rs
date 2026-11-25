@@ -118,6 +118,20 @@ async fn ninth_failed_login_in_a_minute_is_429() {
 }
 
 #[tokio::test]
+async fn parallel_wrong_logins_cannot_outrun_the_limit() {
+    let app = spawn_app().await;
+    app.login().await;
+    let attempts = (0..20).map(|n| {
+        let request = app.client.post(app.url("/api/auth/login")).json(&json!({"password": format!("wrong-guess-{n}")}));
+        async move { request.send().await.unwrap().status().as_u16() }
+    });
+    let answers = futures_util::future::join_all(attempts).await;
+    let checked = answers.iter().filter(|s| **s == 401).count();
+    assert_eq!(checked, 8, "{answers:?}");
+    assert_eq!(answers.iter().filter(|s| **s == 429).count(), 12, "{answers:?}");
+}
+
+#[tokio::test]
 async fn changing_password_logs_out_other_devices() {
     let app = spawn_app().await;
     let first = app.login().await;

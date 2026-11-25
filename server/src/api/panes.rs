@@ -58,6 +58,17 @@ async fn agent(state: &AppState, pane: &PaneId) -> Result<Info, ApiError> {
         .ok_or_else(|| ApiError::conflict("agent_gone", "이 pane에서 Claude Code가 끝났습니다. 터미널로 확인해 주세요."))
 }
 
+/// Refuses when Claude Code is waiting for a choice. The transcript shows a permission
+/// prompt only after it has been quiet for a while, so the screen is read every time.
+async fn typeable(state: &AppState, pane: &PaneId) -> Result<(), ApiError> {
+    let info = agent(state, pane).await?;
+    let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
+    if info.state.needs_terminal() || claude::status::has_menu(&screen) {
+        return Err(ApiError::conflict("needs_terminal", "Claude가 선택을 기다리고 있습니다. 터미널에서 답해 주세요."));
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct Message {
     text: String,
@@ -77,10 +88,7 @@ async fn message(
     }
     // Checked again right here: what the app last saw may be seconds old, and text pasted
     // into a menu or a bare shell would be taken as an answer or a command.
-    let info = agent(&state, &pane).await?;
-    if info.state.needs_terminal() {
-        return Err(ApiError::conflict("needs_terminal", "Claude가 선택을 기다리고 있습니다. 터미널에서 답해 주세요."));
-    }
+    typeable(&state, &pane).await?;
     ops::paste(&state.tmux, &pane, &body.text).await.map_err(tmux_error)?;
     // Claude Code takes a moment to absorb a paste; an Enter sent with it can be swallowed.
     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -104,7 +112,12 @@ async fn keys(
         "shift-tab" => "BTab",
         _ => return Err(ApiError::bad_request("bad_key", "보낼 수 없는 키입니다.")),
     };
-    agent(&state, &pane).await?;
+    // Escape only cancels. Shift-Tab inside a permission menu picks "allow for the session".
+    if key == "Escape" {
+        agent(&state, &pane).await?;
+    } else {
+        typeable(&state, &pane).await?;
+    }
     ops::send_key(&state.tmux, &pane, key).await.map_err(tmux_error)?;
     Ok(StatusCode::NO_CONTENT)
 }

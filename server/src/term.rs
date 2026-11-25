@@ -14,6 +14,7 @@ use serde_json::json;
 use crate::app::AppState;
 use crate::auth::Authed;
 use crate::error::ApiError;
+use crate::live::Liveness;
 use crate::tmux::control::{Event, Session, Subscription};
 use crate::tmux::ids::{PaneId, SessionId, WindowId};
 use crate::tmux::Tmux;
@@ -56,8 +57,6 @@ pub struct Registry {
 struct Place {
     session: SessionId,
     window: WindowId,
-    panes: u32,
-    zoomed: bool,
 }
 
 impl Registry {
@@ -66,15 +65,10 @@ impl Registry {
     }
 
     async fn locate(&self, pane: &PaneId) -> Option<Place> {
-        let format = "#{session_id} #{window_id} #{window_panes} #{window_zoomed_flag}";
+        let format = "#{session_id} #{window_id}";
         let out = self.tmux.run(&["display-message", "-p", "-t", pane.as_str(), format]).await.ok()?;
         let mut parts = out.split_whitespace();
-        Some(Place {
-            session: parts.next()?.parse().ok()?,
-            window: parts.next()?.parse().ok()?,
-            panes: parts.next()?.parse().ok()?,
-            zoomed: parts.next()? == "1",
-        })
+        Some(Place { session: parts.next()?.parse().ok()?, window: parts.next()?.parse().ok()? })
     }
 
     /// Subscribes under the lock that `release` takes, so a session is never stopped
@@ -123,9 +117,15 @@ impl Registry {
         let mut fits = self.fits.lock().await;
         let fit = fits.entry(place.window.clone()).or_insert(Fit { viewers: 0, zoomed: None });
         fit.viewers += 1;
-        if place.panes < 2 {
+        // Read under the lock: a viewer that is leaving undoes its zoom under the same lock,
+        // and a flag read before that would look like a zoom the user made.
+        let format = "#{window_panes} #{window_zoomed_flag}";
+        let Ok(out) = self.tmux.run(&["display-message", "-p", "-t", place.window.as_str(), format]).await else { return };
+        let Some((panes, zoomed)) = out.trim().split_once(' ') else { return };
+        if panes.parse::<u32>().map_or(true, |count| count < 2) {
             return;
         }
+        let zoomed = zoomed == "1";
         match &fit.zoomed {
             Some(current) if current == pane => {}
             Some(_) => {
@@ -136,7 +136,7 @@ impl Registry {
                 }
                 fit.zoomed = Some(pane.clone());
             }
-            None if !place.zoomed => {
+            None if !zoomed => {
                 self.toggle_zoom(pane).await;
                 fit.zoomed = Some(pane.clone());
             }
@@ -187,12 +187,12 @@ pub struct Params {
 
 pub async fn socket(
     State(state): State<AppState>,
-    Authed(_): Authed,
+    Authed(device): Authed,
     params: Result<Query<Params>, axum::extract::rejection::QueryRejection>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let Query(params) = params.map_err(|_| ApiError::bad_request("bad_request", "pane 또는 mode가 올바르지 않습니다."))?;
-    Ok(upgrade.on_upgrade(move |socket| serve(state, socket, params)))
+    Ok(upgrade.on_upgrade(move |socket| serve(state, socket, params, device.id)))
 }
 
 async fn send_closed(socket: &mut WebSocket, reason: &str) {
@@ -209,7 +209,8 @@ enum Incoming {
     Resize { cols: u32, rows: u32 },
 }
 
-async fn serve(state: AppState, mut socket: WebSocket, params: Params) {
+async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i64) {
+    let mut liveness = Liveness::new(&state, device);
     let registry = state.terminals.clone();
     let pane = params.pane;
     let Some(place) = registry.locate(&pane).await else {
@@ -268,7 +269,13 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params) {
                     None => break Some("gone"),
                 }
             }
+            due = liveness.due() => {
+                if !liveness.keep(due, &state, &mut socket).await {
+                    break None;
+                }
+            }
             incoming = socket.recv() => {
+                liveness.heard();
                 match incoming {
                     Some(Ok(Message::Binary(bytes))) => control.input(&pane, &bytes),
                     Some(Ok(Message::Text(text))) => {

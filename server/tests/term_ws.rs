@@ -193,6 +193,18 @@ async fn native_mode_never_resizes() {
 }
 
 #[tokio::test]
+async fn a_window_resized_by_someone_else_is_drawn_again() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let mut ws = open(&app, &pane_of(&tmux, "base:"), "native").await;
+    let first = next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    assert_eq!((first["cols"].as_u64(), first["rows"].as_u64()), (Some(80), Some(24)));
+    tmux.run(&["resize-window", "-t", "base:", "-x", "120", "-y", "40"]);
+    let second = next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    assert_eq!((second["cols"].as_u64(), second["rows"].as_u64()), (Some(120), Some(40)));
+}
+
+#[tokio::test]
 async fn out_of_range_sizes_are_ignored() {
     let tmux = TestTmux::start();
     let app = app_on(&tmux).await;
@@ -237,6 +249,33 @@ async fn moving_to_the_other_pane_of_a_split_moves_the_zoom() {
     assert_eq!(zoomed(&tmux, "base:"), "1", "still zoomed while the second socket is open");
     drop(second);
     eventually("zoom is undone", Duration::from_secs(2), || zoomed(&tmux, "base:") == "0").await;
+}
+
+#[tokio::test]
+async fn closing_one_pane_while_opening_the_other_still_zooms_the_new_one() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
+    let panes: Vec<String> = tmux.run(&["list-panes", "-t", "base:", "-F", "#{pane_id}"]).lines().map(String::from).collect();
+    let app = app_on(&tmux).await;
+    for round in 0..30 {
+        let (from, to) = (&panes[round % 2], &panes[(round + 1) % 2]);
+        let mut first = open(&app, from, "fit").await;
+        next_text(&mut first, "reset", Duration::from_secs(2)).await;
+        // The app swaps panes: the old socket closes in the same instant the new one opens.
+        // The app swaps panes: the old socket closes while the new one is opening. The
+        // delay walks the close across the moment the new socket looks the pane up.
+        let close = async move {
+            tokio::time::sleep(Duration::from_millis(round as u64)).await;
+            drop(first)
+        };
+        let (_, mut second) = tokio::join!(close, open(&app, to, "fit"));
+        let reset = next_text(&mut second, "reset", Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(zoomed(&tmux, "base:"), "1", "round {round}");
+        assert_eq!(reset["rows"], 24, "round {round}: the new pane fills the window");
+        drop(second);
+        eventually("zoom is undone", Duration::from_secs(2), || zoomed(&tmux, "base:") == "0").await;
+    }
 }
 
 #[tokio::test]

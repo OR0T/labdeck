@@ -84,6 +84,13 @@ impl Store {
             .optional()
     }
 
+    /// When the device was last seen, if its session has not run out.
+    pub fn device_seen(&self, id: i64, now: i64) -> Result<Option<i64>> {
+        self.conn()
+            .query_row("SELECT seen FROM devices WHERE id = ?1 AND seen + ttl > ?2", params![id, now], |row| row.get(0))
+            .optional()
+    }
+
     pub fn touch_device(&self, id: i64, now: i64) -> Result<()> {
         self.conn().execute("UPDATE devices SET seen = ?2 WHERE id = ?1", params![id, now])?;
         Ok(())

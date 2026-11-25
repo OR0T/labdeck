@@ -85,7 +85,10 @@ pub fn has_menu(screen: &str) -> bool {
         let digits = text.chars().take_while(|c| c.is_ascii_digit()).count();
         digits > 0 && digits <= 2 && text[digits..].starts_with(". ")
     };
-    tail.iter().filter(|line| numbered(line)).count() >= 2 && tail.iter().any(|l| l.trim_start().starts_with('❯'))
+    // The pointer has to sit on one of the choices: Claude Code's own input prompt is the
+    // same glyph, and it is on screen under every numbered list in an answer.
+    tail.iter().filter(|line| numbered(line)).count() >= 2
+        && tail.iter().any(|l| l.trim_start().starts_with('❯') && numbered(l))
 }
 
 /// `quiet` is how many seconds ago the transcript was last written to.
@@ -123,6 +126,7 @@ mod tests {
         assert!(!has_menu("❯ 1. Yes\n"));
         assert!(!has_menu("❯ ls\n1.5 MB\n2.5 MB\n"));
         assert!(!has_menu(""));
+        assert!(!has_menu("1. first step\n2. second step\n\n❯ \n"), "a list above the input prompt is not a menu");
     }
 
     #[test]

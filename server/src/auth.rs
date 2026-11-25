@@ -91,16 +91,26 @@ pub fn new_token() -> String {
 pub struct Limiter(Mutex<VecDeque<i64>>);
 
 impl Limiter {
-    pub fn blocked(&self, now: i64) -> bool {
-        let mut failures = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        while failures.front().is_some_and(|t| *t <= now - 60) {
-            failures.pop_front();
+    /// Counts an attempt before it is checked, so requests sent side by side cannot all
+    /// get through. Returns false when the minute's allowance is already spent.
+    pub fn attempt(&self, now: i64) -> bool {
+        let mut attempts = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        while attempts.front().is_some_and(|t| *t <= now - 60) {
+            attempts.pop_front();
         }
-        failures.len() >= FAILURES_PER_MINUTE
+        if attempts.len() >= FAILURES_PER_MINUTE {
+            return false;
+        }
+        attempts.push_back(now);
+        true
     }
 
-    pub fn failed(&self, now: i64) {
-        self.0.lock().unwrap_or_else(|p| p.into_inner()).push_back(now);
+    /// Takes back the attempt counted at `now`: it turned out to be right.
+    pub fn succeeded(&self, now: i64) {
+        let mut attempts = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(at) = attempts.iter().rposition(|t| *t == now) {
+            attempts.remove(at);
+        }
     }
 }
 
@@ -145,6 +155,20 @@ pub fn device_from_headers(state: &AppState, headers: &HeaderMap) -> Option<Devi
         let _ = state.store.touch_device(row.id, now);
     }
     Some(Device { id: row.id, label: row.label })
+}
+
+/// Whether the device's session is still good. Asked by open sockets, so it counts as use.
+pub fn device_signed_in(state: &AppState, id: i64) -> bool {
+    let now = state.clock.now();
+    match state.store.device_seen(id, now) {
+        Ok(Some(seen)) => {
+            if now - seen >= 60 {
+                let _ = state.store.touch_device(id, now);
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Handlers that take this run only for a signed-in device.

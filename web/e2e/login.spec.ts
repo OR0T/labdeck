@@ -145,3 +145,12 @@ test("a lost connection shows a notice and recovers by itself", async ({ lab, si
   await lab.start();
   await expect(page.getByText("다시 연결하는 중")).toBeHidden({ timeout: 8_000 });
 });
+
+test("being signed out from elsewhere returns an open terminal to the sign-in screen", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
+  // A plain fetch, so only the closing sockets can tell the page.
+  expect(await page.evaluate(async () => (await fetch("/api/auth/devices/all", { method: "DELETE" })).status)).toBe(204);
+  await expect(page).toHaveURL(/\/login$/, { timeout: 3000 });
+  await expect(page.getByLabel("비밀번호", { exact: true })).toBeVisible();
+});

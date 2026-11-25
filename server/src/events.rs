@@ -13,6 +13,7 @@ use tokio::sync::{broadcast, Notify};
 use crate::app::AppState;
 use crate::auth::Authed;
 use crate::claude::transcript;
+use crate::live::Liveness;
 use crate::tmux::ids::PaneId;
 use crate::tmux::list;
 
@@ -91,8 +92,8 @@ pub async fn poll(state: AppState) {
     }
 }
 
-pub async fn socket(State(state): State<AppState>, Authed(_): Authed, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| serve(state, socket))
+pub async fn socket(State(state): State<AppState>, Authed(device): Authed, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(move |socket| serve(state, socket, device.id))
 }
 
 #[derive(serde::Deserialize)]
@@ -129,7 +130,8 @@ fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
     Some(json!({"type": "conversation", "pane": watched.pane, "items": items}).to_string())
 }
 
-async fn serve(state: AppState, mut socket: WebSocket) {
+async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
+    let mut liveness = Liveness::new(&state, device);
     let mut events = state.hub.subscribe();
     let mut watching: Vec<Follow> = Vec::new();
     let mut tick = tokio::time::interval(FOLLOW);
@@ -156,7 +158,13 @@ async fn serve(state: AppState, mut socket: WebSocket) {
                     return;
                 }
             }
+            due = liveness.due() => {
+                if !liveness.keep(due, &state, &mut socket).await {
+                    return;
+                }
+            }
             incoming = socket.recv() => {
+                liveness.heard();
                 match incoming {
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                     Some(Ok(Message::Text(text))) => {

@@ -61,6 +61,9 @@ async fn hash(password: String) -> Result<String, ApiError> {
 }
 
 async fn verify(password: String, stored: String) -> bool {
+    // Argon2 takes about 19 MB per check, so checks run one at a time.
+    static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _turn = ONE_AT_A_TIME.acquire().await;
     tokio::task::spawn_blocking(move || auth::verify_password(&password, &stored)).await.unwrap_or(false)
 }
 
@@ -84,13 +87,13 @@ struct Setup {
 
 async fn setup(State(state): State<AppState>, headers: HeaderMap, Body(body): Body<Setup>) -> Result<Response, ApiError> {
     let now = state.clock.now();
-    if state.limiter.blocked(now) {
+    if !state.limiter.attempt(now) {
         return Err(too_many());
     }
     if !auth::setup_code_matches(&state.store, &body.code, now).map_err(db)? {
-        state.limiter.failed(now);
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "bad_code", "설정 코드가 틀렸거나 시간이 지났습니다."));
     }
+    state.limiter.succeeded(now);
     if body.password.chars().count() < auth::MIN_PASSWORD_CHARS {
         return Err(weak_password());
     }
@@ -100,6 +103,7 @@ async fn setup(State(state): State<AppState>, headers: HeaderMap, Body(body): Bo
     state.store.delete_meta("setup_code_expires").map_err(db)?;
     // A reset means the old password may be lost or leaked, so every device signs in again.
     state.store.delete_devices_except(None).map_err(db)?;
+    state.sign_outs.send_modify(|n| *n += 1);
     tracing::info!("password set with a setup code");
     sign_in(&state, &headers, body.remember)
 }
@@ -113,7 +117,7 @@ struct Login {
 
 async fn login(State(state): State<AppState>, headers: HeaderMap, Body(body): Body<Login>) -> Result<Response, ApiError> {
     let now = state.clock.now();
-    if state.limiter.blocked(now) {
+    if !state.limiter.attempt(now) {
         return Err(too_many());
     }
     let stored = state.store.meta("password_hash").map_err(db)?;
@@ -122,16 +126,17 @@ async fn login(State(state): State<AppState>, headers: HeaderMap, Body(body): Bo
         None => false,
     };
     if !ok {
-        state.limiter.failed(now);
         tracing::warn!("failed sign-in attempt");
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "bad_password", "비밀번호가 틀렸습니다."));
     }
+    state.limiter.succeeded(now);
     sign_in(&state, &headers, body.remember)
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     if let Some(device) = auth::device_from_headers(&state, &headers) {
         state.store.delete_device(device.id).map_err(db)?;
+        state.sign_outs.send_modify(|n| *n += 1);
     }
     let cleared = format!("{}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0", auth::COOKIE_NAME);
     Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cleared)]).into_response())
@@ -149,19 +154,20 @@ async fn change_password(
     Body(body): Body<ChangePassword>,
 ) -> Result<StatusCode, ApiError> {
     let now = state.clock.now();
-    if state.limiter.blocked(now) {
+    if !state.limiter.attempt(now) {
         return Err(too_many());
     }
     let stored = state.store.meta("password_hash").map_err(db)?.unwrap_or_default();
     if !verify(body.current, stored).await {
-        state.limiter.failed(now);
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "bad_password", "지금 비밀번호가 틀렸습니다."));
     }
+    state.limiter.succeeded(now);
     if body.new.chars().count() < auth::MIN_PASSWORD_CHARS {
         return Err(weak_password());
     }
     state.store.set_meta("password_hash", &hash(body.new).await?).map_err(db)?;
     state.store.delete_devices_except(Some(device.id)).map_err(db)?;
+    state.sign_outs.send_modify(|n| *n += 1);
     tracing::info!("password changed");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -178,11 +184,13 @@ async fn devices(State(state): State<AppState>, Authed(device): Authed) -> Resul
 async fn revoke(State(state): State<AppState>, Authed(_): Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
     if id == "all" {
         state.store.delete_devices_except(None).map_err(db)?;
+        state.sign_outs.send_modify(|n| *n += 1);
         return Ok(StatusCode::NO_CONTENT);
     }
     let id: i64 = id.parse().map_err(|_| ApiError::bad_request("bad_id", "기기 번호가 올바르지 않습니다."))?;
     if !state.store.delete_device(id).map_err(db)? {
         return Err(ApiError::not_found("그 기기는 이미 로그아웃되어 있습니다."));
     }
+    state.sign_outs.send_modify(|n| *n += 1);
     Ok(StatusCode::NO_CONTENT)
 }

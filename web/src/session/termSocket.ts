@@ -1,5 +1,7 @@
 // The connection that carries one pane's screen and keystrokes.
 
+import { announceSignedOut, askIfSignedOut, SIGNED_OUT, silenceWatch, type SilenceWatch } from "../live";
+
 export type TermMode = "fit" | "native";
 
 export interface TermHandlers {
@@ -26,6 +28,17 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
   let retry = FIRST_RETRY_MS;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let finished = false;
+  let silence: SilenceWatch | null = null;
+
+  /** Lets go of the socket without waiting for it to report that it closed. */
+  function drop() {
+    silence?.stop();
+    silence = null;
+    const ws = socket;
+    socket = null;
+    ws?.close();
+    handlers.onConnection(false);
+  }
 
   function connect() {
     timer = null;
@@ -39,11 +52,19 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
     const ws = new WebSocket(`${scheme}://${location.host}/ws/term?${query}`);
     ws.binaryType = "arraybuffer";
     socket = ws;
+    // A phone that changed networks leaves a socket that never reports closing.
+    const quiet = silenceWatch(() => {
+      if (socket !== ws) return;
+      drop();
+      connect();
+    });
+    silence = quiet;
     ws.onopen = () => {
       retry = FIRST_RETRY_MS;
       handlers.onConnection(true);
     };
     ws.onmessage = (event) => {
+      quiet.heard();
       if (typeof event.data !== "string") {
         handlers.onData(new Uint8Array(event.data as ArrayBuffer));
         return;
@@ -55,11 +76,16 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
         handlers.onClosed();
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (socket !== ws) return;
-      socket = null;
-      handlers.onConnection(false);
+      drop();
       if (finished) return;
+      if (event.code === SIGNED_OUT) {
+        finished = true;
+        announceSignedOut();
+        return;
+      }
+      void askIfSignedOut();
       timer = setTimeout(connect, retry);
       retry = Math.min(retry * 2, LONGEST_RETRY_MS);
     };
@@ -67,7 +93,9 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
 
   // A phone drops the socket while the tab is in the background; come back at once.
   const wake = () => {
-    if (document.visibilityState !== "visible" || finished || socket) return;
+    if (document.visibilityState !== "visible" || finished) return;
+    if (socket && silence?.silent()) drop();
+    if (socket) return;
     if (timer) clearTimeout(timer);
     retry = FIRST_RETRY_MS;
     connect();
@@ -88,6 +116,8 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
       if (timer) clearTimeout(timer);
+      silence?.stop();
+      silence = null;
       const ws = socket;
       socket = null;
       ws?.close();

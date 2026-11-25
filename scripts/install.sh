@@ -62,9 +62,11 @@ if [ "$START" = 1 ]; then
 fi
 
 if [ "$CRON" = 1 ]; then
-  # Keep every other line; replace only an earlier labdeck line.
-  { crontab -l 2>/dev/null | grep -v 'labdeck supervise' || true; echo "$CRON_LINE"; } | crontab -
-  echo "added to crontab: $CRON_LINE"
+  echo "adding to crontab: $CRON_LINE"
+  # shellcheck source=scripts/cron.sh
+  source scripts/cron.sh
+  add_cron_line "$CRON_LINE"
+  echo "added; check with 'crontab -l'"
 else
   echo "to start after a reboot, run this script with --cron, or add this line with 'crontab -e':"
   echo "  $CRON_LINE"

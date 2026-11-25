@@ -164,3 +164,24 @@ test("keys typed on a hardware keyboard go straight to the terminal", async ({ l
   await page.keyboard.press("Enter");
   await expect(screen(page)).toContainText("direct-8");
 });
+
+test("direct mode sends each key as it is typed, without Enter", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  // A program that waits for one key, like a pager or a menu.
+  await run(page, "bash -c 'read -n1 k; echo; echo got-$k-$((3+4))'");
+  const direct = page.getByRole("button", { name: "바로 보내기" });
+  await direct.click();
+  await expect(direct).toHaveAttribute("aria-pressed", "true");
+  await line(page).pressSequentially("q");
+  await expect(screen(page)).toContainText("got-q-7");
+  await expect(line(page)).toHaveValue("");
+  // Enter and Backspace go through as keys too.
+  await line(page).pressSequentially("echo dirx");
+  await line(page).press("Backspace");
+  await line(page).pressSequentially("-$((2+3))");
+  await line(page).press("Enter");
+  await expect(screen(page)).toContainText("dir-5");
+  await direct.click();
+  await run(page, "echo line-$((1+5))");
+  await expect(screen(page)).toContainText("line-6");
+});

@@ -441,7 +441,23 @@ pub fn read_new(path: &Path, offset: u64) -> io::Result<(Vec<Value>, u64)> {
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(&mut data)?;
     let Some(last_newline) = data.iter().rposition(|b| *b == b'\n') else {
-        return Ok((Vec::new(), offset));
+        if take < NEW_LIMIT {
+            return Ok((Vec::new(), offset));
+        }
+        // One line fills the whole window. It is too long to show, so pass over it once
+        // it has ended; waiting here would hold back everything written after it.
+        let mut at = offset + take;
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            let got = file.read(&mut chunk)?;
+            if got == 0 {
+                return Ok((Vec::new(), offset));
+            }
+            if let Some(found) = memchr::memchr(b'\n', &chunk[..got]) {
+                return Ok((Vec::new(), at + found as u64 + 1));
+            }
+            at += got as u64;
+        }
     };
     let mut items = Vec::new();
     for line in data[..last_newline].split(|b| *b == b'\n') {
