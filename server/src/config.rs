@@ -11,10 +11,13 @@ pub struct Config {
     pub proc_dir: PathBuf,
     /// Where the file browser starts.
     pub home: PathBuf,
+    /// The largest file that may be uploaded into a folder, in bytes.
+    pub upload_limit: u64,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
 }
 
+pub const UPLOAD_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 pub const PING: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub fn home() -> PathBuf {

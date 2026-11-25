@@ -8,18 +8,19 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::header::{
     ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY, CONTENT_TYPE, RANGE,
     X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use futures_util::StreamExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use crate::app::AppState;
 use crate::auth::Authed;
@@ -31,8 +32,15 @@ const MAX_READ: usize = 100_000;
 const CHUNK: usize = 64 * 1024;
 const SNIFF: usize = 8 * 1024;
 
+const ATTACH_LIMIT: u64 = 100 * 1024 * 1024;
+const ATTACH_DAYS: u64 = 30;
+
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/files/list", get(list)).route("/api/files/content", get(content))
+    Router::new()
+        .route("/api/files/list", get(list))
+        // Uploads are counted as they arrive, against a limit far above axum's default.
+        .route("/api/files/content", get(content).put(upload).layer(DefaultBodyLimit::disable()))
+        .route("/api/files/attach", post(attach).layer(DefaultBodyLimit::disable()))
 }
 
 #[derive(Deserialize)]
@@ -253,4 +261,144 @@ async fn content(Authed(_): Authed, Query(target): Query<Target>, headers: Heade
         }
     });
     Ok((status, response_headers, Body::from_stream(stream)).into_response())
+}
+
+/// A file being received. Unless it is kept, it is removed when this goes away, which
+/// also happens when the connection breaks and the request is dropped half way.
+struct Partial {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Writes the request body to a new file at `partial`, refusing more than `limit` bytes.
+async fn receive(body: Body, partial: &Partial, limit: u64) -> Result<u64, ApiError> {
+    let too_large = || ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "파일이 너무 큽니다.");
+    let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&partial.path).await.map_err(io_error)?;
+    let mut stream = body.into_data_stream();
+    let mut size = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| ApiError::bad_request("broken_upload", "올리는 중에 연결이 끊겼습니다."))?;
+        size += chunk.len() as u64;
+        if size > limit {
+            return Err(too_large());
+        }
+        file.write_all(&chunk).await.map_err(io_error)?;
+    }
+    file.flush().await.map_err(io_error)?;
+    Ok(size)
+}
+
+fn random_tag() -> String {
+    hex::encode(rand::random::<[u8; 4]>())
+}
+
+#[derive(Deserialize)]
+struct Upload {
+    path: PathBuf,
+    overwrite: Option<String>,
+}
+
+async fn upload(
+    State(state): State<AppState>,
+    Authed(_): Authed,
+    Query(target): Query<Upload>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let bad_name = || ApiError::bad_request("bad_name", "올릴 파일의 이름이 올바르지 않습니다.");
+    // `file_name` is None for "/" and for paths ending in "..".
+    let name = target.path.file_name().ok_or_else(bad_name)?.to_owned();
+    if name.len() > 255 {
+        return Err(bad_name());
+    }
+    let folder = resolve(target.path.parent().ok_or_else(bad_name)?).await?;
+    let dest = folder.join(&name);
+    let exists = || ApiError::conflict("exists", "같은 이름의 파일이 이미 있습니다.");
+    let overwrite = target.overwrite.is_some();
+    match tokio::fs::metadata(&dest).await {
+        Ok(meta) if meta.is_dir() || !overwrite => return Err(exists()),
+        _ => {}
+    }
+    let announced = headers.get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if announced.is_some_and(|size| size > state.config.upload_limit) {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "파일이 너무 큽니다."));
+    }
+
+    // Received next to its destination, so the last step is a rename on one file system
+    // and nobody ever sees half a file under the real name.
+    let mut partial = Partial { path: folder.join(format!(".labdeck-upload-{}.part", random_tag())), keep: false };
+    let size = receive(body, &partial, state.config.upload_limit).await?;
+    if overwrite {
+        tokio::fs::rename(&partial.path, &dest).await.map_err(io_error)?;
+        partial.keep = true;
+    } else {
+        // A hard link fails if the name was taken in the meantime; a rename would replace it.
+        match tokio::fs::hard_link(&partial.path, &dest).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Err(exists()),
+            // File systems without hard links.
+            Err(_) => {
+                tokio::fs::rename(&partial.path, &dest).await.map_err(io_error)?;
+                partial.keep = true;
+            }
+        }
+    }
+    Ok((StatusCode::CREATED, Json(json!({"path": dest, "size": size}))).into_response())
+}
+
+#[derive(Deserialize)]
+struct Attach {
+    name: String,
+}
+
+/// Keeps letters (Hangul included), digits, dots, dashes and underscores.
+fn clean_name(name: &str) -> String {
+    let base = name.rsplit('/').next().unwrap_or("");
+    let cleaned: String =
+        base.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).take(100).collect();
+    let cleaned = cleaned.trim_start_matches('.');
+    if cleaned.is_empty() { "file".to_string() } else { cleaned.to_string() }
+}
+
+fn attachments_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("attachments")
+}
+
+/// Files picked in the message box are stored where Claude Code, running as the same
+/// user, can read them, and the app puts the path into the message.
+async fn attach(
+    State(state): State<AppState>,
+    Authed(_): Authed,
+    Query(target): Query<Attach>,
+    body: Body,
+) -> Result<Response, ApiError> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = attachments_dir(&state.config.state_dir);
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(io_error)?;
+    let folder = tokio::fs::canonicalize(&folder).await.map_err(io_error)?;
+    let name = format!("{}-{}-{}", state.clock.now(), random_tag(), clean_name(&target.name));
+    let mut partial = Partial { path: folder.join(name), keep: false };
+    receive(body, &partial, ATTACH_LIMIT).await?;
+    partial.keep = true;
+    Ok((StatusCode::CREATED, Json(json!({"path": partial.path}))).into_response())
+}
+
+/// Attachments are copies made for one message; old ones are cleared when the server starts.
+pub fn remove_old_attachments(state_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(attachments_dir(state_dir)) else { return };
+    let limit = std::time::Duration::from_secs(ATTACH_DAYS * 24 * 3600);
+    for entry in entries.flatten() {
+        let age = entry.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|age| age > limit) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }

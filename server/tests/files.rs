@@ -224,3 +224,141 @@ async fn files_need_login() {
     }
     let _ = json!({});
 }
+
+fn put_url(app: &TestApp, path: &Path) -> String {
+    content_url(app, path)
+}
+
+fn leftovers(dir: &Path) -> Vec<String> {
+    let mut found: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn put_writes_a_new_file() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("그림 1.png");
+    let data: Vec<u8> = (0..300_000u32).map(|n| (n % 253) as u8).collect();
+    let response = client.put(put_url(&app, &file)).body(data.clone()).send().await.unwrap();
+    assert_eq!(response.status(), 201);
+    let saved: Value = response.json().await.unwrap();
+    assert_eq!(saved["path"], std::fs::canonicalize(&file).unwrap().to_str().unwrap());
+    assert_eq!(saved["size"], 300_000);
+    assert!(std::fs::read(&file).unwrap() == data);
+    assert_eq!(leftovers(dir.path()), ["그림 1.png"]);
+}
+
+#[tokio::test]
+async fn put_refuses_to_overwrite_without_the_flag() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "old").unwrap();
+    let refused = client.put(put_url(&app, &file)).body("new").send().await.unwrap();
+    assert_eq!(refused.status(), 409);
+    assert_eq!(refused.json::<Value>().await.unwrap()["error"], "exists");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+    let replaced = client.put(format!("{}&overwrite=1", put_url(&app, &file))).body("new").send().await.unwrap();
+    assert_eq!(replaced.status(), 201);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    // A folder is never replaced by a file, flag or not.
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    let onto_folder = client.put(format!("{}&overwrite=1", put_url(&app, &dir.path().join("sub")))).body("x").send().await.unwrap();
+    assert_eq!(onto_folder.status(), 409);
+    assert_eq!(leftovers(dir.path()), ["notes.txt", "sub"]);
+}
+
+#[tokio::test]
+async fn put_needs_an_existing_folder_and_a_plain_name() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let missing = client.put(put_url(&app, &dir.path().join("no/such/a.txt"))).body("x").send().await.unwrap();
+    assert_eq!(missing.status(), 404);
+    for bad in [dir.path().join(".."), dir.path().join("a").join(".."), std::path::PathBuf::from("/"), std::path::PathBuf::from("relative.txt")] {
+        let response = client.put(put_url(&app, &bad)).body("x").send().await.unwrap();
+        assert_eq!(response.status(), 400, "{bad:?}");
+    }
+    let long = dir.path().join("n".repeat(300));
+    assert_eq!(client.put(put_url(&app, &long)).body("x").send().await.unwrap().status(), 400);
+    assert!(leftovers(dir.path()).is_empty());
+    assert_eq!(app.client.put(put_url(&app, &dir.path().join("a.txt"))).body("x").send().await.unwrap().status(), 401);
+}
+
+#[tokio::test]
+async fn put_leaves_nothing_behind_when_the_upload_breaks() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("half.bin");
+    let parts = futures_util::stream::iter(vec![
+        Ok::<_, std::io::Error>(vec![1u8; 100_000]),
+        Err(std::io::Error::other("the phone went into a tunnel")),
+    ]);
+    let result = client.put(put_url(&app, &file)).body(reqwest::Body::wrap_stream(parts)).send().await;
+    assert!(result.is_err() || !result.unwrap().status().is_success());
+    for _ in 0..50 {
+        if leftovers(dir.path()).is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(leftovers(dir.path()).is_empty(), "{:?}", leftovers(dir.path()));
+}
+
+#[tokio::test]
+async fn put_over_the_limit_is_413() {
+    let app = spawn_app_with(|config| config.upload_limit = 1000).await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let fits = client.put(put_url(&app, &dir.path().join("fits"))).body(vec![0u8; 1000]).send().await.unwrap();
+    assert_eq!(fits.status(), 201);
+    let over = client.put(put_url(&app, &dir.path().join("over"))).body(vec![0u8; 1001]).send().await.unwrap();
+    assert_eq!(over.status(), 413);
+    assert_eq!(over.json::<Value>().await.unwrap()["error"], "too_large");
+    // Also when the size is not announced up front.
+    let parts = futures_util::stream::iter((0..3).map(|_| Ok::<_, std::io::Error>(vec![0u8; 600])));
+    let streamed = client.put(put_url(&app, &dir.path().join("streamed"))).body(reqwest::Body::wrap_stream(parts)).send().await.unwrap();
+    assert_eq!(streamed.status(), 413);
+    assert_eq!(leftovers(dir.path()), ["fits"]);
+}
+
+#[tokio::test]
+async fn attach_stores_under_the_state_folder_with_a_clean_name() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let name = "../../스크린샷 2026 (1).png";
+    let encoded: String = name.bytes().map(|b| format!("%{b:02X}")).collect();
+    let response = client.post(app.url(&format!("/api/files/attach?name={encoded}"))).body("PNG").send().await.unwrap();
+    assert_eq!(response.status(), 201);
+    let path = response.json::<Value>().await.unwrap()["path"].as_str().unwrap().to_string();
+    let folder = app.state_dir.path().join("attachments");
+    assert_eq!(Path::new(&path).parent().unwrap(), std::fs::canonicalize(&folder).unwrap());
+    assert!(path.ends_with("-스크린샷_2026__1_.png"), "{path}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "PNG");
+    // The same name twice gives two files.
+    let again = client.post(app.url(&format!("/api/files/attach?name={encoded}"))).body("2").send().await.unwrap();
+    assert_ne!(again.json::<Value>().await.unwrap()["path"], path);
+    let nameless = client.post(app.url("/api/files/attach?name=...")).body("x").send().await.unwrap();
+    assert!(nameless.json::<Value>().await.unwrap()["path"].as_str().unwrap().ends_with("-file"));
+    assert_eq!(app.client.post(app.url("/api/files/attach?name=a")).body("x").send().await.unwrap().status(), 401);
+}
+
+#[tokio::test]
+async fn attachments_older_than_thirty_days_are_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("attachments");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("old.png"), "x").unwrap();
+    std::fs::write(folder.join("new.png"), "x").unwrap();
+    common::claude::age(&folder.join("old.png"), 31 * 24 * 3600);
+    common::claude::age(&folder.join("new.png"), 29 * 24 * 3600);
+    labdeck::api::files::remove_old_attachments(dir.path());
+    assert_eq!(leftovers(&folder), ["new.png"]);
+    // No folder yet is not an error.
+    labdeck::api::files::remove_old_attachments(&dir.path().join("nowhere"));
+}

@@ -51,6 +51,8 @@ impl AppState {
 /// Starts the tasks that run for the life of the server. Call once, inside the runtime.
 pub fn start_background(state: &AppState) {
     tokio::spawn(events::poll(state.clone()));
+    let state_dir = state.config.state_dir.clone();
+    tokio::task::spawn_blocking(move || api::files::remove_old_attachments(&state_dir));
 }
 
 pub fn build(state: AppState) -> Router {

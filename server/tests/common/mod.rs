@@ -67,6 +67,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         claude_dir: claude_dir.path().to_path_buf(),
         proc_dir: proc_dir.path().to_path_buf(),
         home: state_dir.path().to_path_buf(),
+        upload_limit: labdeck::config::UPLOAD_LIMIT,
         ping: labdeck::config::PING,
     };
     adjust(&mut config);

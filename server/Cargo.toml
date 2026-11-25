@@ -31,7 +31,7 @@ futures-util = "0.3"
 libc = "0.2"
 
 [dev-dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "cookies"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "stream"] }
 tempfile = "3"
 tokio-tungstenite = "0.29"
 futures-util = "0.3"
