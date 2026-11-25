@@ -91,6 +91,8 @@ impl ServeArgs {
             gpu_wait: config::GPU_WAIT,
             disks: config::default_disks(),
             sample_gap: config::SAMPLE_GAP,
+            tools_dir: config::default_tools_dir(),
+            papers_dir: config::default_papers_dir(),
             ping: config::PING,
         }
     }

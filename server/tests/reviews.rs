@@ -116,12 +116,12 @@ async fn lists_papers_and_pages_with_their_open_comments() {
     assert_eq!(
         found,
         json!([
-            {"kind": "pages", "port": pages, "folder": "/work/talks", "items": [
-                {"name": "report.html", "artifact": "report", "layout": "report", "open": 0, "busy": false},
-                {"name": "slides.html", "artifact": "my slides", "layout": "slides", "open": 2, "busy": false},
+            {"tool": "html-mcp", "title": "html-mcp", "kind": "pages", "port": pages, "folder": "/work/talks", "items": [
+                {"name": "report.html", "id": "report", "layout": "report", "open": 0, "busy": false, "path": "/?artifact=report"},
+                {"name": "slides.html", "id": "my slides", "layout": "slides", "open": 2, "busy": false, "path": "/?artifact=my%20slides"},
             ]},
-            {"kind": "paper", "port": paper, "folder": "/work/논문/fusion cell", "items": [
-                {"name": "main.tex", "artifact": null, "layout": null, "open": 3, "busy": true},
+            {"tool": "tex-mcp", "title": "tex-mcp", "kind": "paper", "port": paper, "folder": "/work/논문/fusion cell", "items": [
+                {"name": "main.tex", "id": null, "layout": null, "open": 3, "busy": true, "path": "/"},
             ]},
         ])
     );
@@ -217,4 +217,61 @@ async fn ignores_other_users_other_programs_and_sockets_that_do_not_listen() {
     let ports: Vec<u64> = found.as_array().unwrap().iter().map(|entry| entry["port"].as_u64().unwrap()).collect();
     assert_eq!(ports, [low as u64, high as u64], "in port order: {found}");
     assert_eq!(found[0]["kind"], "pages");
+}
+
+#[tokio::test]
+async fn a_tool_without_a_list_is_one_row_with_its_title() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    let port = dead_port().await;
+    program(proc_dir, 100, "sunlight", me(), &[11]);
+    sockets(proc_dir, &[socket(LOOPBACK, port, "0A", me(), 11)]);
+    assert_eq!(
+        reviews(&app, &client).await,
+        json!([{"tool": "sunlight", "title": "Sunlight", "kind": "reader", "port": port, "folder": null, "items": []}])
+    );
+}
+
+#[tokio::test]
+async fn a_tool_described_in_the_users_folder_is_listed_from_an_array() {
+    let reader = serve(Router::new().route(
+        "/things",
+        get(|| async { Json(json!({"where": "/data", "rows": [{"key": 7, "label": "둘째", "left": {"open": 4}}, {"label": "no key"}, {"key": "a/b", "wrong": true}]})) }),
+    ))
+    .await;
+    let tools = tempfile::tempdir().unwrap();
+    put(
+        tools.path(),
+        "shelf.toml",
+        r#"
+name = "shelf"
+kind = "shelf"
+commands = ["shelfd"]
+open = "/item/{id}"
+[list]
+path = "/things"
+each = "rows"
+id = "key"
+name = "label"
+open_count = "left.open"
+busy = "label"
+folder = "where"
+"#,
+    );
+    let dir = tools.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.tools_dir = dir).await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "shelfd", me(), &[11]);
+    sockets(proc_dir, &[socket(LOOPBACK, reader, "0A", me(), 11)]);
+    // A row without an id is left out; a missing name falls back to the id; a field of the
+    // wrong type counts as absent.
+    assert_eq!(
+        reviews(&app, &client).await,
+        json!([{"tool": "shelf", "title": "shelf", "kind": "shelf", "port": reader, "folder": "/data", "items": [
+            {"name": "둘째", "id": "7", "layout": null, "open": 4, "busy": false, "path": "/item/7"},
+            {"name": "a/b", "id": "a/b", "layout": null, "open": 0, "busy": false, "path": "/item/a%2Fb"},
+        ]}])
+    );
 }

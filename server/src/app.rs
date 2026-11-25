@@ -27,6 +27,7 @@ pub struct AppState {
     pub claude: Arc<Claude>,
     pub machine: Arc<crate::machine::Sampler>,
     pub reviews: Arc<crate::reviews::Projects>,
+    pub tools: Arc<Vec<crate::tools::Tool>>,
     /// Bumped whenever a device is signed out, so its open sockets find out at once.
     pub sign_outs: tokio::sync::watch::Sender<u64>,
 }
@@ -39,6 +40,7 @@ impl AppState {
             claude: Arc::new(Claude::default()),
             machine: Arc::default(),
             reviews: Arc::default(),
+            tools: Arc::new(crate::tools::load(&config.tools_dir)),
             sign_outs: tokio::sync::watch::Sender::new(0),
             terminals: Arc::new(Registry::new(tmux.clone())),
             tmux,

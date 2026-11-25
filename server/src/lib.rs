@@ -13,4 +13,5 @@ pub mod reviews;
 pub mod store;
 pub mod supervise;
 pub mod term;
+pub mod tools;
 pub mod tmux;

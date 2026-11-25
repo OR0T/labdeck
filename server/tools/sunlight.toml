@@ -1,0 +1,12 @@
+# Sunlight: a paper reader with translation, summary and questions.
+name = "sunlight"
+title = "Sunlight"
+kind = "reader"
+commands = ["sunlight"]
+open = "/"
+
+[send]
+path = "/api/papers"
+field = "file"
+id = "id"
+open = "/#/paper/{id}"

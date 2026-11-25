@@ -21,6 +21,10 @@ pub struct Config {
     pub disks: Vec<PathBuf>,
     /// The pause between two readings when there is no earlier one to compare with.
     pub sample_gap: std::time::Duration,
+    /// The user's tool descriptions, over the built-in ones.
+    pub tools_dir: PathBuf,
+    /// The folder of the paper library.
+    pub papers_dir: PathBuf,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
 }
@@ -49,6 +53,16 @@ pub fn home() -> PathBuf {
 
 pub fn default_state_dir() -> PathBuf {
     home().join(".local/share/labdeck")
+}
+
+/// `~/.config/labdeck/tools`
+pub fn default_tools_dir() -> PathBuf {
+    home().join(".config/labdeck/tools")
+}
+
+/// `LABDECK_PAPERS` if set, else `~/papers`.
+pub fn default_papers_dir() -> PathBuf {
+    std::env::var_os("LABDECK_PAPERS").filter(|given| !given.is_empty()).map_or_else(|| home().join("papers"), PathBuf::from)
 }
 
 pub fn default_claude_dir() -> PathBuf {

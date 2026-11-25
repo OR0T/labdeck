@@ -1,0 +1,18 @@
+# html-mcp-web: the slides and reports of one project.
+name = "html-mcp"
+kind = "pages"
+commands = ["html-mcp", "html-mcp-web"]
+open = "/?artifact={id}"
+
+# Reading /state makes the server catch up and check layouts, so it is remembered a while.
+[list]
+path = "/state"
+each = "artifacts"
+name = "main_file"
+layout = "layout"
+folder = "project_dir"
+keep = 300
+
+[count]
+path = "/artifacts/{id}/comments?status=open"
+array = "comments"

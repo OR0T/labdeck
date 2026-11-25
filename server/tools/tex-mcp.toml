@@ -1,0 +1,12 @@
+# tex-mcp-web: one paper under review.
+name = "tex-mcp"
+kind = "paper"
+commands = ["tex-mcp", "tex-mcp-web", "tex-web"]
+open = "/"
+
+[list]
+path = "/paper"
+name = "main_file"
+open_count = "comments.open"
+busy = "compiling"
+folder = "watch_dir"
