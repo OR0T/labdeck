@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
+import { api } from "../api";
 import { reviewUrl } from "./address";
 import "./reviews.css";
 
@@ -12,20 +13,28 @@ export default function ReviewFrame() {
   const port = Number(params.get("port"));
   const name = params.get("name") || t.port(port);
   const url = reviewUrl(window.location.hostname, port, params.get("artifact"));
-  const [reach, setReach] = useState<"checking" | "yes" | "no">("checking");
+  const [reach, setReach] = useState<"checking" | "yes" | "no" | "unlisted">("checking");
 
-  // The server is reached straight from this device, which works only when the device
-  // forwards that port too. An answer of any kind means it does.
+  // Only a port on the server's list is opened: a link can name any port, and whatever
+  // else listens there must not end up in the frame. The review server itself is reached
+  // straight from this device, which works only when the device forwards that port too;
+  // an answer of any kind means it does.
   const check = useCallback(() => {
     setReach("checking");
-    fetch(url, { mode: "no-cors", cache: "no-store" }).then(
-      () => setReach("yes"),
-      () => setReach("no"),
+    api.get<{ port: number }[]>("/api/reviews").then(
+      (listed) => {
+        if (!listed.some((review) => review.port === port)) return setReach("unlisted");
+        fetch(url, { mode: "no-cors", cache: "no-store" }).then(
+          () => setReach("yes"),
+          () => setReach("no"),
+        );
+      },
+      () => setReach("unlisted"),
     );
-  }, [url]);
+  }, [url, port]);
   useEffect(check, [check]);
 
-  const valid = Number.isInteger(port) && port > 0 && port < 65536;
+  const valid = reach !== "unlisted";
   return (
     <div className="review-frame">
       <header className="review-head">
@@ -39,8 +48,13 @@ export default function ReviewFrame() {
           </a>
         )}
       </header>
-      {valid && reach === "yes" && <iframe title={name} src={url} allow="clipboard-read; clipboard-write; fullscreen" />}
-      {valid && reach === "no" && (
+      {reach === "yes" && <iframe title={name} src={url} allow="clipboard-read; clipboard-write; fullscreen" />}
+      {reach === "unlisted" && (
+        <div className="review-hint" role="alert">
+          <p>{t.unlisted}</p>
+        </div>
+      )}
+      {reach === "no" && (
         <div className="review-hint" role="alert">
           <p>{t.forward(port)}</p>
           <code>

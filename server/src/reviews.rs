@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -19,6 +20,27 @@ const ANSWER_LIMIT: u64 = 4 * 1024 * 1024;
 /// 127.0.0.1 as `/proc/net/tcp` writes it.
 const LOOPBACK: &str = "0100007F";
 const LISTENING: &str = "0A";
+/// How long the pages of an html-mcp-web project are remembered, in seconds.
+const PAGES_KEPT: i64 = 300;
+
+/// One page of an html-mcp-web project, as its `/state` named it.
+#[derive(Clone)]
+struct Page {
+    alias: String,
+    name: String,
+    layout: Option<String>,
+}
+
+struct Project {
+    at: i64,
+    folder: Option<String>,
+    pages: Vec<Page>,
+}
+
+/// The pages of each html-mcp-web project, by port. Reading `/state` makes that server
+/// catch up and check layouts, so it is read once in a while and not on every listing.
+#[derive(Default)]
+pub struct Projects(tokio::sync::Mutex<HashMap<u16, Project>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,8 +72,8 @@ pub struct Item {
 
 fn kind_of(comm: &str) -> Option<Kind> {
     match comm {
-        "tex-mcp" => Some(Kind::Paper),
-        "html-mcp" => Some(Kind::Pages),
+        "tex-mcp" | "tex-mcp-web" | "tex-web" => Some(Kind::Paper),
+        "html-mcp" | "html-mcp-web" => Some(Kind::Pages),
         _ => None,
     }
 }
@@ -125,7 +147,32 @@ fn text(value: &Value) -> Option<String> {
     value.as_str().map(str::to_string)
 }
 
-async fn describe(kind: Kind, port: u16) -> Review {
+/// A path segment with everything but plain letters and digits escaped.
+fn segment(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+async fn project(port: u16) -> Option<(Option<String>, Vec<Page>)> {
+    let state = ask(port, "/state").await?;
+    let artifacts = state["artifacts"].as_object()?;
+    let mut pages: Vec<Page> = artifacts
+        .iter()
+        .map(|(alias, artifact)| Page {
+            alias: alias.clone(),
+            name: text(&artifact["main_file"]).unwrap_or_else(|| alias.clone()),
+            layout: text(&artifact["layout"]),
+        })
+        .collect();
+    pages.sort_by(|a, b| a.name.cmp(&b.name));
+    Some((text(&state["project_dir"]), pages))
+}
+
+async fn describe(kind: Kind, port: u16, projects: Arc<Projects>, now: i64) -> Review {
     let mut review = Review { kind, port, folder: None, items: Vec::new() };
     match kind {
         Kind::Paper => {
@@ -141,27 +188,33 @@ async fn describe(kind: Kind, port: u16) -> Review {
             });
         }
         Kind::Pages => {
-            let Some(state) = ask(port, "/state").await else { return review };
-            let Some(artifacts) = state["artifacts"].as_object() else { return review };
-            review.folder = text(&state["project_dir"]);
-            for (alias, artifact) in artifacts {
-                review.items.push(Item {
-                    name: text(&artifact["main_file"]).unwrap_or_else(|| alias.clone()),
-                    artifact: Some(alias.clone()),
-                    layout: text(&artifact["layout"]),
-                    open: artifact["comment_counts"]["open"].as_u64().unwrap_or(0),
-                    busy: false,
-                });
+            let kept = {
+                let kept = projects.0.lock().await;
+                kept.get(&port).filter(|project| now - project.at < PAGES_KEPT).map(|project| (project.folder.clone(), project.pages.clone()))
+            };
+            let (folder, pages) = match kept {
+                Some(kept) => kept,
+                None => {
+                    let Some((folder, pages)) = project(port).await else { return review };
+                    projects.0.lock().await.insert(port, Project { at: now, folder: folder.clone(), pages: pages.clone() });
+                    (folder, pages)
+                }
+            };
+            review.folder = folder;
+            for page in pages {
+                let comments = ask(port, &format!("/artifacts/{}/comments?status=open", segment(&page.alias))).await;
+                let open = comments.and_then(|comments| comments["comments"].as_array().map(Vec::len)).unwrap_or(0) as u64;
+                review.items.push(Item { name: page.name, artifact: Some(page.alias), layout: page.layout, open, busy: false });
             }
-            review.items.sort_by(|a, b| a.name.cmp(&b.name));
         }
     }
     review
 }
 
-pub async fn list(config: std::sync::Arc<Config>) -> Vec<Review> {
+pub async fn list(config: Arc<Config>, projects: Arc<Projects>, now: i64) -> Vec<Review> {
     let found = tokio::task::spawn_blocking(move || find(&config)).await.unwrap_or_default();
-    let asked: Vec<_> = found.into_iter().map(|(kind, port)| tokio::spawn(describe(kind, port))).collect();
+    projects.0.lock().await.retain(|port, _| found.iter().any(|(kind, found)| *kind == Kind::Pages && found == port));
+    let asked: Vec<_> = found.into_iter().map(|(kind, port)| tokio::spawn(describe(kind, port, projects.clone(), now))).collect();
     let mut reviews = Vec::new();
     for task in asked {
         if let Ok(review) = task.await {

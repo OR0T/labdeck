@@ -72,3 +72,18 @@ test("says so when no review server is running", async ({ lab, signedIn: page })
   await page.goto(`${lab.url}/reviews`);
   await expect(page.getByText("돌고 있는 검토 서버가 없습니다")).toBeVisible();
 });
+
+test("opens only review servers that are on the list", async ({ lab, signedIn: page }) => {
+  const server = await fakePaper();
+  try {
+    // Something else of mine listens there; a link naming its port must not put it in the frame.
+    const port = (server.address() as AddressInfo).port;
+    await page.goto(`${lab.url}/reviews/open?port=${port}&name=main.tex`);
+    await expect(page.getByRole("alert")).toContainText("검토 서버가 없습니다");
+    await expect(page.locator("iframe")).toHaveCount(0);
+    await page.goto(`${lab.url}/reviews/open?port=abc`);
+    await expect(page.getByRole("alert")).toContainText("검토 서버가 없습니다");
+  } finally {
+    server.close();
+  }
+});

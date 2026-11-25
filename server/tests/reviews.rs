@@ -1,6 +1,10 @@
 mod common;
-use std::path::Path;
+use std::path::Path as FsPath;
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use axum::extract::{Path, Query};
 use axum::routing::get;
 use axum::{Json, Router};
 use common::{spawn_app, TestApp};
@@ -10,14 +14,14 @@ fn me() -> u32 {
     unsafe { libc::getuid() }
 }
 
-fn put(dir: &Path, name: &str, text: &str) {
+fn put(dir: &FsPath, name: &str, text: &str) {
     let path = dir.join(name);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
 /// A program in the made-up /proc holding the sockets with these inodes.
-fn program(proc_dir: &Path, pid: u32, comm: &str, uid: u32, inodes: &[u64]) {
+fn program(proc_dir: &FsPath, pid: u32, comm: &str, uid: u32, inodes: &[u64]) {
     put(proc_dir, &format!("{pid}/stat"), &format!("{pid} ({comm}) S 1 {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n"));
     put(proc_dir, &format!("{pid}/status"), &format!("Name:\t{comm}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"));
     std::fs::create_dir_all(proc_dir.join(format!("{pid}/fd"))).unwrap();
@@ -32,12 +36,17 @@ fn socket(address: &str, port: u16, state: &str, uid: u32, inode: u64) -> String
     format!("   0: {address}:{port:04X} 00000000:0000 {state} 00000000:00000000 00:00000000 00000000  {uid}        0 {inode} 1 0000000000000000 100 0 0 10 0\n")
 }
 
-fn sockets(proc_dir: &Path, lines: &[String]) {
+fn sockets(proc_dir: &FsPath, lines: &[String]) {
     let head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
     put(proc_dir, "net/tcp", &format!("{head}{}", lines.concat()));
 }
 
 const LOOPBACK: &str = "0100007F";
+
+/// A port on which nothing listens.
+async fn dead_port() -> u16 {
+    tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port()
+}
 
 /// A stand-in for a review server; returns its port.
 async fn serve(router: Router) -> u16 {
@@ -69,15 +78,30 @@ async fn lists_papers_and_pages_with_their_open_comments() {
         }),
     ))
     .await;
-    let pages = serve(Router::new().route(
-        "/state",
-        get(|| async {
-            Json(json!({"project_dir": "/work/talks", "port": 1, "artifacts": {
-                "slides": {"layout": "slides", "main_file": "slides.html", "comment_counts": {"open": 2, "resolved": 1, "reference": 0}, "build_error": null},
-                "report": {"layout": "report", "main_file": "report.html", "comment_counts": {"open": 0, "resolved": 0, "reference": 0}, "build_error": null},
-            }}))
-        }),
-    ))
+    // Reading /state makes html-mcp-web check layouts, so it is read rarely; the counts
+    // come from the comment lists, which only read.
+    static STATE_READS: AtomicUsize = AtomicUsize::new(0);
+    let pages = serve(
+        Router::new()
+            .route(
+                "/state",
+                get(|| async {
+                    STATE_READS.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"project_dir": "/work/talks", "port": 1, "artifacts": {
+                        "my slides": {"layout": "slides", "main_file": "slides.html", "comment_counts": {"open": 99, "resolved": 1, "reference": 0}, "build_error": null},
+                        "report": {"layout": "report", "main_file": "report.html", "comment_counts": {"open": 99, "resolved": 0, "reference": 0}, "build_error": null},
+                    }}))
+                }),
+            )
+            .route(
+                "/artifacts/{alias}/comments",
+                get(|Path(alias): Path<String>, Query(query): Query<HashMap<String, String>>| async move {
+                    assert_eq!(query.get("status").map(String::as_str), Some("open"));
+                    let open = if alias == "my slides" { json!([{"id": "a"}, {"id": "b"}]) } else { json!([]) };
+                    Json(json!({"comments": open}))
+                }),
+            ),
+    )
     .await;
     let app = spawn_app().await;
     let client = app.login().await;
@@ -94,13 +118,42 @@ async fn lists_papers_and_pages_with_their_open_comments() {
         json!([
             {"kind": "pages", "port": pages, "folder": "/work/talks", "items": [
                 {"name": "report.html", "artifact": "report", "layout": "report", "open": 0, "busy": false},
-                {"name": "slides.html", "artifact": "slides", "layout": "slides", "open": 2, "busy": false},
+                {"name": "slides.html", "artifact": "my slides", "layout": "slides", "open": 2, "busy": false},
             ]},
             {"kind": "paper", "port": paper, "folder": "/work/논문/fusion cell", "items": [
                 {"name": "main.tex", "artifact": null, "layout": null, "open": 3, "busy": true},
             ]},
         ])
     );
+
+    reviews(&app, &client).await;
+    reviews(&app, &client).await;
+    assert_eq!(STATE_READS.load(Ordering::SeqCst), 1, "the pages of a project are remembered for a while");
+    app.clock.advance(301);
+    reviews(&app, &client).await;
+    assert_eq!(STATE_READS.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn finds_the_tools_under_each_of_their_command_names() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    let names = [("tex-mcp", "paper"), ("tex-mcp-web", "paper"), ("tex-web", "paper"), ("html-mcp", "pages"), ("html-mcp-web", "pages")];
+    let mut lines = Vec::new();
+    let mut ports = Vec::new();
+    for (n, (name, _)) in names.iter().enumerate() {
+        let port = dead_port().await;
+        program(proc_dir, 100 + n as u32, name, me(), &[10 + n as u64]);
+        lines.push(socket(LOOPBACK, port, "0A", me(), 10 + n as u64));
+        ports.push(port);
+    }
+    sockets(proc_dir, &lines);
+    let found = reviews(&app, &client).await;
+    for (n, (name, kind)) in names.iter().enumerate() {
+        let entry = found.as_array().unwrap().iter().find(|entry| entry["port"] == ports[n]).unwrap_or_else(|| panic!("{name} is not listed"));
+        assert_eq!(entry["kind"], *kind, "{name}");
+    }
 }
 
 #[tokio::test]
@@ -144,6 +197,10 @@ async fn ignores_other_users_other_programs_and_sockets_that_do_not_listen() {
     program(proc_dir, 300, "tex-mcp", me(), &[33, 44]);
     // A review server with two listening ports is listed once for each.
     program(proc_dir, 400, "html-mcp", me(), &[55, 66]);
+    let (low, high) = {
+        let (a, b) = (dead_port().await, dead_port().await);
+        (a.min(b), a.max(b))
+    };
     sockets(
         proc_dir,
         &[
@@ -151,13 +208,13 @@ async fn ignores_other_users_other_programs_and_sockets_that_do_not_listen() {
             socket(LOOPBACK, 9002, "0A", me(), 22),
             socket(LOOPBACK, 9003, "01", me(), 33),
             socket("00000000", 9004, "0A", me(), 44),
-            socket(LOOPBACK, 9, "0A", me(), 55),
-            socket(LOOPBACK, 7, "0A", me(), 66),
+            socket(LOOPBACK, high, "0A", me(), 55),
+            socket(LOOPBACK, low, "0A", me(), 66),
             "garbage\n".to_string(),
         ],
     );
     let found = reviews(&app, &client).await;
     let ports: Vec<u64> = found.as_array().unwrap().iter().map(|entry| entry["port"].as_u64().unwrap()).collect();
-    assert_eq!(ports, [7, 9], "in port order: {found}");
+    assert_eq!(ports, [low as u64, high as u64], "in port order: {found}");
     assert_eq!(found[0]["kind"], "pages");
 }

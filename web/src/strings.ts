@@ -148,6 +148,7 @@ export const strings = {
     newTab: "새 탭에서 열기",
     forward: (port: number) => `이 기기에서 포트 ${port}에 닿지 않습니다. 이 포트도 전달해야 열 수 있습니다.`,
     again: "다시 확인",
+    unlisted: "이 포트에는 돌고 있는 검토 서버가 없습니다.",
     unreachable: "검토 서버 목록을 받지 못했습니다. 연결을 확인해 주세요.",
   },
   machine: {

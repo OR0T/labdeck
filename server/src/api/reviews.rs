@@ -13,5 +13,5 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn list(State(state): State<AppState>, Authed(_): Authed) -> Json<Vec<Review>> {
-    Json(reviews::list(state.config.clone()).await)
+    Json(reviews::list(state.config.clone(), state.reviews.clone(), state.clock.now()).await)
 }
