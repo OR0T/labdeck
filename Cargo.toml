@@ -6,3 +6,9 @@ resolver = "2"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# Password hashing is far too slow unoptimised, and it runs in every login test.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

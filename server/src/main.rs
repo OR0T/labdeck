@@ -32,6 +32,11 @@ struct ServeArgs {
 enum Command {
     /// Run the server in the foreground
     Serve(ServeArgs),
+    /// Print a one-time code for setting or resetting the password
+    SetupCode {
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
 }
 
 impl ServeArgs {
@@ -50,6 +55,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Serve(args) => serve(args.config()),
+        Command::SetupCode { state_dir } => setup_code(state_dir.unwrap_or_else(config::default_state_dir)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -85,6 +91,16 @@ fn check_tmux(config: &Config) -> Result<(), String> {
     Ok(())
 }
 
+fn setup_code(state_dir: PathBuf) -> Result<(), String> {
+    use labdeck::auth::Clock;
+    config::prepare_state_dir(&state_dir).map_err(|e| format!("cannot prepare {}: {e}", state_dir.display()))?;
+    let store = labdeck::store::Store::open(&state_dir).map_err(|e| format!("cannot open the database: {e}"))?;
+    let code = labdeck::auth::create_setup_code(&store, labdeck::auth::SystemClock.now()).map_err(|e| e.to_string())?;
+    println!("Setup code: {}-{}-{}", &code[0..4], &code[4..8], &code[8..12]);
+    println!("Valid for 10 minutes, for one use. Enter it on the labdeck sign-in page.");
+    Ok(())
+}
+
 fn serve(config: Config) -> Result<(), String> {
     check_tmux(&config)?;
     let instance = config::prepare_state_dir(&config.state_dir)
@@ -103,7 +119,7 @@ fn serve(config: Config) -> Result<(), String> {
                 format!("cannot listen on 127.0.0.1:{port}: {e}")
             }
         })?;
-        let state = AppState { config: Arc::new(config), instance };
+        let state = AppState::new(config, instance, Arc::new(labdeck::auth::SystemClock))?;
         tracing::info!(port, "listening on 127.0.0.1");
         axum::serve(listener, app::build(state))
             .with_graceful_shutdown(shutdown())

@@ -1,0 +1,106 @@
+//! The small SQLite file that holds the password, signed-in devices and saved commands.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+pub struct DeviceRow {
+    pub id: i64,
+    pub label: String,
+    pub created: i64,
+    pub seen: i64,
+}
+
+pub type Result<T> = rusqlite::Result<T>;
+
+impl Store {
+    pub fn open(dir: &Path) -> Result<Store> {
+        let conn = Connection::open(dir.join("labdeck.db"))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS devices (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 token_hash TEXT NOT NULL UNIQUE,
+                 label TEXT NOT NULL,
+                 created INTEGER NOT NULL,
+                 seen INTEGER NOT NULL,
+                 ttl INTEGER NOT NULL
+             );",
+        )?;
+        Ok(Store { conn: Mutex::new(conn) })
+    }
+
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        self.conn().query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| row.get(0)).optional()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_meta(&self, key: &str) -> Result<()> {
+        self.conn().execute("DELETE FROM meta WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    pub fn add_device(&self, token_hash: &str, label: &str, now: i64, ttl: i64) -> Result<i64> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM devices WHERE seen + ttl <= ?1", [now])?;
+        conn.execute(
+            "INSERT INTO devices (token_hash, label, created, seen, ttl) VALUES (?1, ?2, ?3, ?3, ?4)",
+            params![token_hash, label, now, ttl],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// The device that holds this token, if its session has not run out.
+    pub fn device_by_token(&self, token_hash: &str, now: i64) -> Result<Option<DeviceRow>> {
+        self.conn()
+            .query_row(
+                "SELECT id, label, created, seen FROM devices WHERE token_hash = ?1 AND seen + ttl > ?2",
+                params![token_hash, now],
+                |row| Ok(DeviceRow { id: row.get(0)?, label: row.get(1)?, created: row.get(2)?, seen: row.get(3)? }),
+            )
+            .optional()
+    }
+
+    pub fn touch_device(&self, id: i64, now: i64) -> Result<()> {
+        self.conn().execute("UPDATE devices SET seen = ?2 WHERE id = ?1", params![id, now])?;
+        Ok(())
+    }
+
+    pub fn devices(&self, now: i64) -> Result<Vec<DeviceRow>> {
+        let conn = self.conn();
+        let mut statement =
+            conn.prepare("SELECT id, label, created, seen FROM devices WHERE seen + ttl > ?1 ORDER BY seen DESC, id DESC")?;
+        let rows = statement.query_map([now], |row| {
+            Ok(DeviceRow { id: row.get(0)?, label: row.get(1)?, created: row.get(2)?, seen: row.get(3)? })
+        })?;
+        rows.collect()
+    }
+
+    pub fn delete_device(&self, id: i64) -> Result<bool> {
+        Ok(self.conn().execute("DELETE FROM devices WHERE id = ?1", [id])? > 0)
+    }
+
+    pub fn delete_devices_except(&self, keep: Option<i64>) -> Result<()> {
+        self.conn().execute("DELETE FROM devices WHERE id IS NOT ?1", [keep])?;
+        Ok(())
+    }
+}
