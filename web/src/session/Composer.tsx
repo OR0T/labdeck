@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { api, ApiError, idPath, type AgentState } from "../api";
 import { readPref, removePref, writePref } from "../prefs";
 import { useWide } from "../shell/useWide";
@@ -59,12 +60,13 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
   function pick(name: string) {
     if (!offer) return;
     const next = complete(text, offer.token, name);
-    change(next.text);
-    setOffer(null);
-    requestAnimationFrame(() => {
-      box.current?.focus();
-      box.current?.setSelectionRange(next.caret, next.caret);
+    // Drawn at once, so the caret is in place before the next key arrives.
+    flushSync(() => {
+      change(next.text);
+      setOffer(null);
     });
+    box.current?.focus();
+    box.current?.setSelectionRange(next.caret, next.caret);
   }
 
   function change(value: string) {
