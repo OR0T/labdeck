@@ -157,7 +157,7 @@
   color: var(--muted);
 }
 .native-note {
-  background: #1c242c;
+  background: var(--term-bar);
   color: var(--term-fg);
   font-size: 12px;
   font-weight: 600;

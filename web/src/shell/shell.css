@@ -21,7 +21,7 @@
   right: max(16px, env(safe-area-inset-right, 0px));
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   display: flex;
-  background: var(--ink);
+  background: var(--raised);
   border-radius: var(--radius-pill);
   padding: 6px;
   box-shadow: 0 8px 24px rgba(24, 32, 38, 0.18);
@@ -31,7 +31,7 @@
   flex: 1;
   min-height: 48px;
   border-radius: var(--radius-pill);
-  color: #c3ccd3;
+  color: var(--on-raised-muted);
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
@@ -91,8 +91,8 @@
   top: calc(8px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
-  background: var(--ink);
-  color: #fff;
+  background: var(--raised);
+  color: var(--on-raised);
   font-size: 13px;
   font-weight: 600;
   padding: 8px 16px;

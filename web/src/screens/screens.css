@@ -63,7 +63,7 @@
   font-size: 12px;
   font-weight: 700;
   color: var(--accent);
-  background: #e3f2ef;
+  background: var(--good-bg);
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   margin-left: 8px;

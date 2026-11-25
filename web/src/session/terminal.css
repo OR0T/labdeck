@@ -28,14 +28,14 @@
 }
 .term-note {
   color: var(--term-fg);
-  background: #1c242c;
+  background: var(--term-bar);
   text-align: center;
   padding: 8px 12px;
   font-size: 13px;
   font-weight: 600;
 }
 .term-tools {
-  background: #1c242c;
+  background: var(--term-bar);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .chips,
@@ -58,7 +58,7 @@
   padding: 0 12px;
   border: 0;
   border-radius: 10px;
-  background: #2a343e;
+  background: var(--term-key);
   color: var(--term-fg);
   font-size: 14px;
   font-weight: 600;
@@ -99,7 +99,7 @@
   font-size: 16px; /* below 16px iOS zooms the page when the field is focused */
 }
 .term-line input::placeholder {
-  color: #7d8894;
+  color: var(--term-muted);
 }
 .term-line input:focus {
   outline: 2px solid var(--accent);
@@ -114,7 +114,7 @@
   flex: none;
   border: 0;
   border-radius: 10px;
-  background: #2a343e;
+  background: var(--term-key);
   color: var(--term-fg);
   font-size: 20px;
 }

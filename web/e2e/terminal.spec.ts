@@ -211,3 +211,34 @@ test("direct mode sends each key as it is typed, without Enter", async ({ lab, s
   await run(page, "echo line-$((1+5))");
   await expect(screen(page)).toContainText("line-6");
 });
+
+test("the theme settings change the app and the terminal", async ({ lab, signedIn: page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await open(lab, page);
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await expect(root).toHaveAttribute("data-term", "light");
+  await expect(terminal(page)).toHaveCSS("background-color", "rgb(255, 255, 255)");
+
+  await page.goto(`${lab.url}/settings`);
+  await page.getByLabel("화면 테마").selectOption({ label: "어둡게" });
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(15, 20, 24)");
+  await page.getByLabel("터미널 테마").selectOption({ label: "밝게" });
+  await expect(root).toHaveAttribute("data-term", "light");
+
+  await open(lab, page);
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await expect(terminal(page)).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.goto(`${lab.url}/settings`);
+  await page.getByLabel("터미널 테마").selectOption({ label: "화면과 같게" });
+  await open(lab, page);
+  await expect(terminal(page)).toHaveCSS("background-color", "rgb(17, 22, 27)");
+});
+
+test("without a choice the theme follows the device", async ({ lab, signedIn: page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await open(lab, page);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(terminal(page)).toHaveCSS("background-color", "rgb(17, 22, 27)");
+});

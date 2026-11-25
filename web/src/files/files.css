@@ -131,7 +131,7 @@
   overflow: auto;
   display: grid;
   place-items: center;
-  background: #f1f3f4;
+  background: var(--well);
 }
 .fileview-image img {
   max-width: 100%;

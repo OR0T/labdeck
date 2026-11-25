@@ -35,7 +35,7 @@
   color: var(--muted);
 }
 .review-tag.open {
-  background: #fdf1e3;
+  background: var(--warn-bg);
   color: var(--waiting);
 }
 

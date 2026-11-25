@@ -44,8 +44,8 @@
   padding: 0 18px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--ink);
-  color: #fff;
+  background: var(--raised);
+  color: var(--on-raised);
   font-weight: 700;
   font-size: 14px;
   box-shadow: 0 6px 18px rgba(24, 32, 38, 0.2);
@@ -285,12 +285,12 @@
   min-width: max-content;
 }
 .diff-line.del {
-  background: #fdecea;
-  color: #8a1c13;
+  background: var(--bad-bg);
+  color: var(--bad-ink);
 }
 .diff-line.add {
-  background: #e3f2ef;
-  color: #0b5148;
+  background: var(--good-bg);
+  color: var(--good-ink);
 }
 
 .item-question {

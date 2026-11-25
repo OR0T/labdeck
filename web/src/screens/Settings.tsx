@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
+import { chooseTheme, terminalTheme, theme, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
 import "./screens.css";
 
@@ -10,6 +11,8 @@ const t = strings.settings;
 export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [fontSize, setFontSize] = useState(terminalFontSize);
+  const [look, setLook] = useState<Theme>(theme);
+  const [terminalLook, setTerminalLook] = useState<TerminalTheme>(terminalTheme);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [error, setError] = useState("");
@@ -118,8 +121,44 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
         <button className="btn primary">{t.changePassword}</button>
       </form>
 
+      <p className="group-label">{t.look}</p>
+      <div className="group">
+        <label className="row">
+          <span style={{ fontWeight: 700 }}>{t.theme}</span>
+          <select
+            value={look}
+            onChange={(e) => {
+              setLook(e.target.value as Theme);
+              chooseTheme("theme", e.target.value);
+            }}
+          >
+            {(["system", "light", "dark"] as const).map((value) => (
+              <option key={value} value={value}>
+                {t.themes[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       <p className="group-label">{t.terminal}</p>
       <div className="group">
+        <label className="row">
+          <span style={{ fontWeight: 700 }}>{t.terminalTheme}</span>
+          <select
+            value={terminalLook}
+            onChange={(e) => {
+              setTerminalLook(e.target.value as TerminalTheme);
+              chooseTheme("terminal-theme", e.target.value);
+            }}
+          >
+            {(["app", "light", "dark"] as const).map((value) => (
+              <option key={value} value={value}>
+                {t.themes[value]}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="row">
           <span style={{ fontWeight: 700 }}>{t.fontSize}</span>
           <div className="stepper">

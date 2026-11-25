@@ -7,6 +7,7 @@ import "@fontsource/jetbrains-mono/700.css";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { terminalFontSize } from "../prefs";
 import { strings } from "../strings";
+import { terminalColours, THEME_CHANGED } from "../theme";
 import { KeyRow } from "./KeyRow";
 import { arrowSequence, bytes, ctrlByte, held, type Arrow } from "./keys";
 import { SavedCommands } from "./SavedCommands";
@@ -62,7 +63,7 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
       allowProposedApi: true,
       // Also the width of the scrollbar, which the fit calculation leaves free.
       overviewRuler: { width: 6 },
-      theme: { background: style.getPropertyValue("--term-bg").trim(), foreground: style.getPropertyValue("--term-fg").trim() },
+      theme: terminalColours(),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -113,6 +114,9 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
     });
     socket.current = link;
 
+    const recolour = () => (term.options.theme = terminalColours());
+    window.addEventListener(THEME_CHANGED, recolour);
+
     const typed = term.onData((text) => link.send(bytes(text)));
     const binary = term.onBinary((text) => link.send(Uint8Array.from(text, (ch) => ch.charCodeAt(0))));
 
@@ -133,6 +137,7 @@ export default function Terminal({ pane, mode: pinned }: { pane: string; mode?: 
 
     return () => {
       observer.disconnect();
+      window.removeEventListener(THEME_CHANGED, recolour);
       if (timer) clearTimeout(timer);
       if (frame) cancelAnimationFrame(frame);
       typed.dispose();

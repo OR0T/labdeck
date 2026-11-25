@@ -16,8 +16,8 @@
   align-items: stretch;
   width: min(480px, 100%);
   border-radius: 16px;
-  background: var(--ink);
-  color: var(--surface);
+  background: var(--raised);
+  color: var(--on-raised);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
 }
 .notice-toast a {
