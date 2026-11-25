@@ -63,7 +63,8 @@ export class InkLayer {
     // leaves the pointer events that write. A finger keeps scrolling unless it writes too.
     const touch = (event: TouchEvent) => {
       const stylus = Array.from(event.touches).some((one) => (one as Touch & { touchType?: string }).touchType === "stylus");
-      if (stylus || (tools.finger && tools.tool !== "hand")) event.preventDefault();
+      // While a stroke is being written, the hand resting on the screen must not scroll it away.
+      if (stylus || this.writing || (tools.finger && tools.tool !== "hand")) event.preventDefault();
     };
     on("touchstart", touch, { passive: false });
     on("touchmove", touch, { passive: false });

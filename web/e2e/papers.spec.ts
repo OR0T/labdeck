@@ -462,3 +462,22 @@ test("the papers screen starts Sunlight when none runs", async ({ lab, signedIn:
   await expect(page.getByRole("link", { name: "Sunlight 열기" })).toBeVisible();
   await expect(page.getByRole("status")).toHaveCount(0);
 });
+
+test("a palm that lands while the Pencil writes does not scroll the page", async ({ lab, signedIn: page }) => {
+  shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  /** Whether a finger moving on the first page is kept from scrolling it. */
+  const held = () =>
+    page.getByTestId("page").first().evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const touch = new Touch({ identifier: 7, target: element, clientX: box.left + 40, clientY: box.top + 300 });
+      const event = new TouchEvent("touchmove", { touches: [touch], changedTouches: [touch], cancelable: true, bubbles: true });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  expect(await held()).toBe(false);
+  await pointer(page, [["pointerdown", 11, "pen", 0.2, 0.2, 0.5], ["pointermove", 11, "pen", 0.3, 0.2, 0.5]]);
+  expect(await held()).toBe(true);
+  await pointer(page, [["pointerup", 11, "pen", 0.3, 0.2, 0]]);
+  expect(await held()).toBe(false);
+});
