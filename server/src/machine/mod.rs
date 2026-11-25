@@ -18,6 +18,8 @@ use processes::Process;
 const FRESH: i64 = 2;
 /// Counters older than this are too old to compare against, in seconds.
 const STALE: i64 = 30;
+/// After `nvidia-smi` failed, it is not asked again for this long, in seconds.
+const GPU_REST: i64 = 60;
 const USERS_SHOWN: usize = 8;
 const COMMAND_LIMIT: usize = 200;
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh"];
@@ -72,7 +74,7 @@ pub struct User {
 /// One process group of the signed-in user.
 #[derive(Debug, Clone, Serialize)]
 pub struct Job {
-    /// Names the job across samples: the leader's pid and start time.
+    /// Names the job across samples: its process group and terminal session.
     pub id: String,
     pub pid: u32,
     pub started: i64,
@@ -111,6 +113,8 @@ struct Kept {
     at: i64,
     counters: Option<Counters>,
     sample: Option<Arc<Sample>>,
+    /// `nvidia-smi` is left alone until then.
+    gpu_rests_until: i64,
 }
 
 #[derive(Default)]
@@ -137,12 +141,16 @@ impl Sampler {
         }
         let panes = panes(state).await;
         let before = kept.counters.take();
-        let taken = tokio::task::spawn_blocking(move || take(&config, now, before.as_ref(), &panes)).await;
-        let (sample, after) = match taken {
-            Ok((sample, after)) => (Arc::new(sample), Some(after)),
-            Err(_) => (Arc::new(Sample { at: now, ..Sample::default() }), None),
+        let ask_gpus = now >= kept.gpu_rests_until;
+        let taken = tokio::task::spawn_blocking(move || take(&config, now, before.as_ref(), &panes, ask_gpus)).await;
+        let (sample, after, gpus_failed) = match taken {
+            Ok((sample, after, gpus_failed)) => (Arc::new(sample), Some(after), gpus_failed),
+            Err(_) => (Arc::new(Sample { at: now, ..Sample::default() }), None, false),
         };
-        *kept = Kept { at: now, counters: after, sample: Some(sample.clone()) };
+        // Dated when it was finished, so a request that waited for it is given this one.
+        let done = state.clock.now();
+        let gpu_rests_until = if gpus_failed { done + GPU_REST } else { kept.gpu_rests_until };
+        *kept = Kept { at: done, counters: after, sample: Some(sample.clone()), gpu_rests_until };
         sample
     }
 }
@@ -170,10 +178,13 @@ fn ticks_per_second() -> i64 {
     (unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).max(1)
 }
 
-fn take(config: &Config, now: i64, before: Option<&Counters>, panes: &[PaneRef]) -> (Sample, Counters) {
+/// The sample, the counters to compare the next one with, and whether `nvidia-smi` failed.
+fn take(config: &Config, now: i64, before: Option<&Counters>, panes: &[PaneRef], ask_gpus: bool) -> (Sample, Counters, bool) {
     let cpu = system::cpu_ticks(&config.proc_dir);
     let all = processes::read(&config.proc_dir);
-    let (gpus, apps) = gpu::read(config.nvidia_smi.as_deref(), config.gpu_wait);
+    let asked = config.nvidia_smi.as_deref().filter(|_| ask_gpus).map(|program| gpu::read(program, config.gpu_wait));
+    let gpus_failed = matches!(asked, Some(None));
+    let (gpus, apps) = asked.flatten().unwrap_or_default();
     let me = unsafe { libc::getuid() };
 
     // Machine time that passed since the last reading; a process's share of it, times
@@ -233,7 +244,7 @@ fn take(config: &Config, now: i64, before: Option<&Counters>, panes: &[PaneRef])
         users,
         jobs,
     };
-    (sample, counters(cpu, &all))
+    (sample, counters(cpu, &all), gpus_failed)
 }
 
 fn jobs(
@@ -269,9 +280,9 @@ fn jobs(
         let pane = pane_of.get(&leader.session).copied();
         let foreground = match pane {
             Some((_, shell)) => {
-                // The pane's own group is the shell waiting at its prompt, unless the pane
-                // was started with a command instead of a shell.
-                if group == shell.group && SHELLS.contains(&shell.comm.trim_start_matches('-')) {
+                // A shell alone in the pane's own group is waiting at its prompt. With company
+                // it is running a script as the pane's command, and that is a job.
+                if group == shell.group && members.len() == 1 && SHELLS.contains(&shell.comm.trim_start_matches('-')) {
                     continue;
                 }
                 shell.foreground == group as i64
@@ -286,7 +297,7 @@ fn jobs(
             }
         };
         found.push(Job {
-            id: format!("{}:{}", leader.pid, leader.start),
+            id: format!("{}:{}", group, leader.session),
             pid: leader.pid,
             started: boot + leader.start as i64 / ticks_per_second(),
             command: processes::command_line(&config.proc_dir, leader.pid, COMMAND_LIMIT).unwrap_or_else(|| leader.comm.clone()),
@@ -302,9 +313,15 @@ fn jobs(
     found
 }
 
-/// Whether the job with this id (`pid:start`) is still running.
-pub fn alive(config: &Config, id: &str) -> bool {
-    let Some((pid, start)) = id.split_once(':') else { return false };
-    let (Ok(pid), Ok(start)) = (pid.parse::<u32>(), start.parse::<u64>()) else { return false };
-    processes::start_of(&config.proc_dir, pid) == Some(start)
+/// Whether each job (by id, `group:session`) still has a running process. The process
+/// that started a job may be gone while the rest of its group works on.
+pub fn alive(config: &Config, ids: &[String]) -> Vec<bool> {
+    let all = processes::read(&config.proc_dir);
+    ids.iter()
+        .map(|id| {
+            let Some((group, session)) = id.split_once(':') else { return false };
+            let (Ok(group), Ok(session)) = (group.parse::<u32>(), session.parse::<u32>()) else { return false };
+            all.iter().any(|p| p.group == group && p.session == session)
+        })
+        .collect()
 }

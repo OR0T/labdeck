@@ -32,7 +32,7 @@ async fn alive(State(state): State<AppState>, Authed(_): Authed, Json(asked): Js
         return Err(ApiError::bad_request("too_many", "한 번에 50개까지 물을 수 있습니다."));
     }
     let config = state.config.clone();
-    let alive = tokio::task::spawn_blocking(move || asked.jobs.iter().map(|id| machine::alive(&config, id)).collect::<Vec<bool>>())
+    let alive = tokio::task::spawn_blocking(move || machine::alive(&config, &asked.jobs))
         .await
         .map_err(|_| ApiError::internal("작업 상태를 읽지 못했습니다."))?;
     Ok(Json(json!({"alive": alive})))

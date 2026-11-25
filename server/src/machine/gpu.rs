@@ -27,8 +27,8 @@ pub struct App {
     pub memory: u64,
 }
 
-/// What the program printed, or nothing if it failed or took longer than `wait`.
-fn run(program: &Path, query: &str, wait: Duration) -> Option<String> {
+/// What the program printed, or nothing if it failed or was not done by `until`.
+fn run(program: &Path, query: &str, until: Instant) -> Option<String> {
     let mut child = Command::new(program)
         .args([query, "--format=csv,noheader,nounits"])
         .stdin(Stdio::null())
@@ -36,15 +36,20 @@ fn run(program: &Path, query: &str, wait: Duration) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let started = Instant::now();
     // The answer is a few lines, well within what the pipe holds, so waiting first is safe.
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < wait => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
-                let _ = child.wait();
+                // Collected if it goes at once; one that cannot be killed is not waited for.
+                for _ in 0..10 {
+                    if !matches!(child.try_wait(), Ok(None)) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
                 return None;
             }
         }
@@ -86,10 +91,11 @@ pub fn parse_apps(text: &str) -> Vec<App> {
         .collect()
 }
 
-pub fn read(program: Option<&Path>, wait: Duration) -> (Vec<Gpu>, Vec<App>) {
-    let Some(program) = program else { return (Vec::new(), Vec::new()) };
-    let query = "--query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu";
-    let Some(gpus) = run(program, query, wait) else { return (Vec::new(), Vec::new()) };
-    let apps = run(program, "--query-compute-apps=gpu_uuid,pid,used_memory", wait).unwrap_or_default();
-    (parse_gpus(&gpus), parse_apps(&apps))
+/// The GPUs and what runs on them, or `None` when `nvidia-smi` failed or took longer
+/// than `wait` for both of its answers together.
+pub fn read(program: &Path, wait: Duration) -> Option<(Vec<Gpu>, Vec<App>)> {
+    let until = Instant::now() + wait;
+    let gpus = run(program, "--query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu", until)?;
+    let apps = run(program, "--query-compute-apps=gpu_uuid,pid,used_memory", until)?;
+    Some((parse_gpus(&gpus), parse_apps(&apps)))
 }

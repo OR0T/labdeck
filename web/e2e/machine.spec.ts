@@ -129,3 +129,40 @@ test("a watched job that ends raises a notice that opens its pane", async ({ lab
   await page.waitForTimeout(11000);
   await expect(page.getByTestId("notice")).toHaveCount(0);
 });
+
+test("does not ask again while an answer is still on its way", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용량").getByTestId("meter-memory")).toContainText("75%");
+  let asked = 0;
+  await page.route("**/api/machine", async (route) => {
+    asked++;
+    await new Promise((done) => setTimeout(done, 12000));
+    await route.continue().catch(() => {});
+  });
+  await page.waitForTimeout(11500);
+  expect(asked).toBe(1);
+});
+
+test("jobs that end together are each told, and stay until dismissed", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  job(lab);
+  lab.process({ pid: 700, comm: "big", pages: 400000, command: ["big", "--run"] });
+  await page.goto(`${lab.url}/machine`);
+  const rows = section(page, "내 작업").getByTestId("job");
+  await rows.filter({ hasText: "python train.py" }).getByRole("button", { name: /끝나면 알림/ }).click();
+  await rows.filter({ hasText: "big --run" }).getByRole("button", { name: /끝나면 알림/ }).click();
+  lab.endProcess(500);
+  lab.endProcess(501);
+  lab.endProcess(700);
+  const notices = page.getByTestId("notice");
+  await expect(notices).toHaveCount(2, { timeout: 15000 });
+  await expect(notices.filter({ hasText: "python train.py" })).toContainText("끝남");
+  await expect(notices.filter({ hasText: "big --run" })).toContainText("끝남");
+  // Unlike a waiting pane, nothing else on screen says a job ended, so these do not go away by themselves.
+  await page.waitForTimeout(6500);
+  await page.goto(`${lab.url}/settings`);
+  await expect(notices).toHaveCount(2);
+  await notices.filter({ hasText: "big --run" }).getByRole("button", { name: "닫기" }).click();
+  await expect(notices).toHaveCount(1);
+});

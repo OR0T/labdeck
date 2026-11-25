@@ -63,17 +63,27 @@ function useSample() {
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined;
     let over = false;
-    const ask = () =>
-      api.get<Sample>("/api/machine").then(
-        (found) => {
-          if (over) return;
-          setSample(found);
-          setError("");
-        },
-        (e) => {
-          if (!over) setError(e instanceof ApiError ? e.message : t.unreachable);
-        },
-      );
+    // A slow answer is waited for; asking again would only queue up behind it.
+    let asking = false;
+    const ask = () => {
+      if (asking) return;
+      asking = true;
+      api
+        .get<Sample>("/api/machine")
+        .then(
+          (found) => {
+            if (over) return;
+            setSample(found);
+            setError("");
+          },
+          (e) => {
+            if (!over) setError(e instanceof ApiError ? e.message : t.unreachable);
+          },
+        )
+        .finally(() => {
+          asking = false;
+        });
+    };
     const pace = () => {
       clearInterval(timer);
       timer = undefined;

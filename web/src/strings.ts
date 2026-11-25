@@ -134,6 +134,7 @@ export const strings = {
     working: "작업 중",
     done: "끝남",
   },
+  notices: { close: "닫기" },
   machine: {
     title: "서버",
     use: "사용량",

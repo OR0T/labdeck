@@ -26,7 +26,8 @@ fn read_one(dir: &Path, pid: u32) -> Option<Process> {
     let open = stat.find('(')?;
     let close = stat.rfind(')')?;
     let f: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
-    if f.len() < 22 {
+    // One that has ended and only waits to be collected by its parent is not running.
+    if f.len() < 22 || f[0] == "Z" {
         return None;
     }
     let status = std::fs::read_to_string(dir.join("status")).ok()?;
@@ -53,12 +54,6 @@ pub fn read(proc_dir: &Path) -> Vec<Process> {
             read_one(&entry.path(), pid)
         })
         .collect()
-}
-
-/// The start time of the process with this pid, if there is one.
-pub fn start_of(proc_dir: &Path, pid: u32) -> Option<u64> {
-    let stat = std::fs::read_to_string(proc_dir.join(pid.to_string()).join("stat")).ok()?;
-    stat.get(stat.rfind(')')? + 1..)?.split_whitespace().nth(19)?.parse().ok()
 }
 
 /// The command line as typed, cut to `limit` characters.

@@ -1,25 +1,44 @@
-.notice-toast {
+.notice-stack {
   position: fixed;
   top: calc(10px + env(safe-area-inset-top, 0px));
   left: max(12px, env(safe-area-inset-left, 0px));
   right: max(12px, env(safe-area-inset-right, 0px));
   z-index: 40;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   pointer-events: none;
 }
-.notice-toast a {
+.notice-toast {
   pointer-events: auto;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: stretch;
   width: min(480px, 100%);
-  padding: 10px 16px;
   border-radius: 16px;
   background: var(--ink);
   color: var(--surface);
-  text-decoration: none;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
+}
+.notice-toast a {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 16px;
+  color: inherit;
+  text-decoration: none;
+}
+.notice-toast button {
+  flex: none;
+  width: var(--tap);
+  border: 0;
+  border-left: 1px solid rgb(255 255 255 / 0.16);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 20px;
 }
 .notice-toast .who {
   font-size: 12px;

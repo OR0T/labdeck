@@ -270,7 +270,7 @@ async fn commands_in_panes_and_heavy_ones_outside_are_jobs() {
     let in_pane = json!({"session": "base", "window": window, "pane": pane});
     assert_eq!(
         jobs[0],
-        json!({"id": "500:200", "pid": 500, "started": 1_700_000_002, "command": "python train.py --lr 0.1", "cpu": 1.0, "memory": 150 * page,
+        json!({"id": format!("500:{shell}"), "pid": 500, "started": 1_700_000_002, "command": "python train.py --lr 0.1", "cpu": 1.0, "memory": 150 * page,
                "gpu_memory": 1024 * MIB, "processes": 2, "foreground": true, "pane": in_pane})
     );
     assert_eq!(jobs[1]["pane"], Value::Null);
@@ -279,9 +279,24 @@ async fn commands_in_panes_and_heavy_ones_outside_are_jobs() {
     assert_eq!(jobs[2]["pane"], in_pane);
     assert!(!sample.to_string().contains("secret"), "another user's command line is never read");
 
-    let asked = json!({"jobs": ["500:200", "500:999", "77:1", "bad", ""]});
-    let alive: Value = client.post(app.url("/api/machine/alive")).json(&asked).send().await.unwrap().json().await.unwrap();
-    assert_eq!(alive, json!({"alive": [true, false, false, false, false]}), "a reused pid has another start time");
+    let ask = |app: &TestApp| {
+        let asked = json!({"jobs": [format!("500:{shell}"), "500:999", "77:1", "bad", ""]});
+        let request = client.post(app.url("/api/machine/alive")).json(&asked);
+        async move { request.send().await.unwrap().json::<Value>().await.unwrap() }
+    };
+    assert_eq!(ask(&app).await, json!({"alive": [true, false, false, false, false]}), "a reused group id is in another session");
+
+    // The command that started the job ends; its worker carries on, and it is still the same job.
+    std::fs::remove_dir_all(proc_dir.join("500")).unwrap();
+    assert_eq!(ask(&app).await["alive"][0], true);
+    app.clock.advance(5);
+    let later = machine(&app, &client).await;
+    let job = later["jobs"].as_array().unwrap().iter().find(|j| j["id"] == format!("500:{shell}")).expect("the job keeps its id").clone();
+    assert_eq!(job["pid"], 501);
+    assert_eq!(job["processes"], 1);
+    // A worker that has ended but was not yet collected by its parent does not count.
+    put(proc_dir, "501/stat", &format!("501 (worker) Z 1 500 {shell} 34816 500 0 0 0 0 0 0 0 0 0 20 0 1 0 210 0 0 0 0\n"));
+    assert_eq!(ask(&app).await["alive"][0], false);
 }
 
 #[tokio::test]
@@ -295,4 +310,57 @@ async fn a_process_that_vanishes_or_is_half_written_is_skipped() {
     put(proc_dir, "self/stat", "not a process");
     let sample = second_sample(&app, &client).await;
     assert_eq!(sample["users"].as_array().unwrap().len(), 1, "{}", sample["users"]);
+}
+
+#[tokio::test]
+async fn a_script_run_as_the_pane_itself_is_a_job() {
+    let tmux = TestTmux::start();
+    let socket = tmux.socket.clone();
+    let (app, client) = app_with(|config| config.tmux_socket = Some(socket)).await;
+    let pane: u32 = tmux.run(&["display-message", "-p", "-t", "base:0.0", "#{pane_pid}"]).parse().unwrap();
+    let proc_dir = app.proc_dir.path();
+    // `tmux new-window 'bash train.sh'`: the shell is the pane, and what it runs stays in its group.
+    process(proc_dir, &Process { pid: pane, comm: "bash", group: pane, session: pane, foreground: pane, ticks: 0, start: 50, pages: 5, uid: me(), command: &["bash", "train.sh"] });
+    process(proc_dir, &Process { pid: 510, comm: "python", group: pane, session: pane, foreground: pane, ticks: 0, start: 60, pages: 50, uid: me(), command: &["python", "train.py"] });
+    let sample = second_sample(&app, &client).await;
+    let jobs = sample["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0]["command"], "bash train.sh");
+    assert_eq!(jobs[0]["processes"], 2);
+    assert_eq!(jobs[0]["foreground"], true);
+    assert_eq!(jobs[0]["pane"]["session"], "base");
+
+    // The shell alone, waiting at its prompt, is not a job.
+    std::fs::remove_dir_all(proc_dir.join("510")).unwrap();
+    app.clock.advance(5);
+    assert_eq!(machine(&app, &client).await["jobs"], json!([]));
+}
+
+#[tokio::test]
+async fn a_stuck_nvidia_smi_is_left_alone_for_a_while() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let stuck = dir.path().join("nvidia-smi");
+    // The first question is answered; the second never is.
+    std::fs::write(&stuck, "#!/bin/sh\ncase \"$1\" in --query-gpu=*) echo '0, GPU-aaa, Test GPU, 1, 1, 2, 30';; *) sleep 30;; esac\n").unwrap();
+    std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (app, client) = app_with(|config| {
+        config.nvidia_smi = Some(stuck);
+        config.gpu_wait = Duration::from_millis(400);
+    })
+    .await;
+    let started = std::time::Instant::now();
+    assert_eq!(machine(&app, &client).await["gpus"], json!([]));
+    assert!(started.elapsed() < Duration::from_millis(900), "both questions share one wait: {:?}", started.elapsed());
+
+    app.clock.advance(5);
+    let started = std::time::Instant::now();
+    assert_eq!(machine(&app, &client).await["gpus"], json!([]));
+    assert!(started.elapsed() < Duration::from_millis(300), "not asked again so soon: {:?}", started.elapsed());
+
+    // After a minute it gets another chance.
+    app.clock.advance(61);
+    let started = std::time::Instant::now();
+    machine(&app, &client).await;
+    assert!(started.elapsed() >= Duration::from_millis(400), "{:?}", started.elapsed());
 }
