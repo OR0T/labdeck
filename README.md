@@ -108,7 +108,12 @@ renames its command or a field, copy its description there and edit it. No rebui
 
 The "논문" screen walks the folders under `~/papers` (`LABDECK_PAPERS` picks another folder), four
 folders deep, newest first in each, and searches the whole library by name. A paper opens in a reader where an Apple Pencil, a mouse or, when
-"손가락으로 쓰기" is on, a finger writes on the pages with a pen, a highlighter and an eraser.
+"손가락" is on, a finger writes on the pages with a pen, a highlighter and an eraser, each in four
+colours and three widths, with undo and redo. A Pencil writes even while the hand is chosen, with
+the tool it wrote with last, and its pressure shapes the line (drawn with
+[perfect-freehand](https://github.com/steveruizok/perfect-freehand), MIT).
+
+A PDF opened from the "파일" screen is drawn the same way, every page, without handwriting.
 
 The notes of `name.pdf` are saved as `name.notes.json` beside it; the PDF is never changed. If
 two devices write on the same paper, the later one loads the other's notes and loses the strokes

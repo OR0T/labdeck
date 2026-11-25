@@ -1,0 +1,95 @@
+/* Handwriting over a page, and its palette. Self-contained: it is also put into pages of
+   other tools, where none of the app's own styles exist. */
+.ink-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  pointer-events: none;
+  /* Ink soaks into the page: a highlighter leaves the print under it readable. */
+  mix-blend-mode: multiply;
+  z-index: 5;
+}
+.ink-page.ink-writing {
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* A finger that writes must not scroll; a Pencil is told apart in the touch handler. */
+.ink-page.ink-finger {
+  touch-action: none;
+}
+
+.ink-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font: 14px/1.2 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", system-ui, sans-serif;
+  color: var(--ink, #1d1d1f);
+}
+.ink-bar .ink-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ink-bar .ink-group + .ink-group {
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line, rgba(60, 60, 67, 0.18));
+}
+.ink-bar button {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.ink-bar button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ink-bar button[aria-pressed="true"] {
+  background: var(--ink, #1d1d1f);
+  color: var(--surface, #ffffff);
+}
+.ink-bar button.ink-swatch,
+.ink-bar button.ink-width {
+  padding: 0;
+  width: 40px;
+}
+.ink-bar .ink-swatch i {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.ink-bar .ink-swatch[aria-pressed="true"],
+.ink-bar .ink-width[aria-pressed="true"] {
+  background: transparent;
+  color: inherit;
+  box-shadow: inset 0 0 0 2px var(--ink, #1d1d1f);
+}
+.ink-bar .ink-width i {
+  width: 20px;
+  height: var(--w);
+  border-radius: 99px;
+  background: currentColor;
+}
+.ink-bar .ink-steps button {
+  font-size: 20px;
+  padding: 0 8px;
+}

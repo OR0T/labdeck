@@ -10,6 +10,8 @@ export interface Stroke {
   width: number;
   /** x0, y0, x1, y1, … */
   points: number[];
+  /** How hard the pen pressed at each point, 0 to 1. Absent for a mouse or a finger. */
+  pressure?: number[];
 }
 
 export interface Notes {
@@ -52,10 +54,18 @@ export function hit(stroke: Stroke, x: number, y: number, reach: number, aspect:
   return false;
 }
 
-/** Whether this kind of pointer writes with the chosen tool. A finger scrolls unless asked. */
-export function writes(pointerType: string, tool: Tool, fingerWrites: boolean): boolean {
-  if (tool === "hand") return false;
-  return pointerType === "touch" ? fingerWrites : true;
+export type Writing = Exclude<Tool, "hand">;
+
+/**
+ * What this kind of pointer does on a page, if anything. A Pencil always writes, as in a
+ * notes app: with the hand chosen it uses the tool it wrote with last. A finger scrolls
+ * unless asked to write, and a mouse writes only with a writing tool chosen.
+ */
+export function toolFor(pointerType: string, picked: { tool: Tool; lastWriting: Stroke["tool"]; finger: boolean }): Writing | null {
+  if (pointerType === "pen") return picked.tool === "hand" ? picked.lastWriting : picked.tool;
+  if (picked.tool === "hand") return null;
+  if (pointerType === "touch" && !picked.finger) return null;
+  return picked.tool;
 }
 
 const WIDEST = 4096;

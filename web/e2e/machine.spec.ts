@@ -32,7 +32,8 @@ test("shows CPU, memory, disks and GPUs", async ({ lab, signedIn: page }) => {
   await expect(use.getByTestId("meter-cpu")).toContainText("부하 1.50");
   await expect(use.getByTestId("meter-memory")).toContainText("75%");
   await expect(use.getByTestId("meter-memory")).toContainText("6.0 GB / 8.0 GB");
-  await expect(use.getByTestId("meter-disk").first()).toContainText(lab.home);
+  // The root comes first; `/home` and `~/workspace` follow where they are disks of their own.
+  await expect(use.getByTestId("meter-disk").first()).toContainText(/^\/\d+%/);
   await expect(use.getByTestId("meter-disk").first()).toContainText("남음");
 
   const gpu = section(page, "GPU");

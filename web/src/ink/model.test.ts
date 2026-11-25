@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { drawScale, hit, pathOf, writes, type Stroke } from "./ink";
+import { drawScale, hit, pathOf, toolFor, type Stroke } from "./model";
 
 const line: Stroke = { tool: "pen", colour: "#111", width: 0.003, points: [0.1, 0.1, 0.5, 0.1] };
 
@@ -19,12 +19,17 @@ it("an eraser touches a stroke anywhere along it, not only at its points", () =>
   expect(hit({ ...line, points: [0.4, 0.4] }, 0.401, 0.4, 0.01, 1)).toBe(true);
 });
 
-it("a pen and a mouse write with a writing tool; a finger only when asked", () => {
-  expect(writes("pen", "pen", false)).toBe(true);
-  expect(writes("mouse", "marker", false)).toBe(true);
-  expect(writes("touch", "pen", false)).toBe(false);
-  expect(writes("touch", "eraser", true)).toBe(true);
-  expect(writes("pen", "hand", true)).toBe(false);
+it("a pen always writes, a mouse with a writing tool, a finger only when asked", () => {
+  const picked = (tool: "hand" | "pen" | "marker" | "eraser", finger = false) => ({ tool, lastWriting: "marker" as const, finger });
+  expect(toolFor("pen", picked("pen"))).toBe("pen");
+  expect(toolFor("pen", picked("eraser"))).toBe("eraser");
+  // With the hand chosen a Pencil still writes, with the tool it wrote with last.
+  expect(toolFor("pen", picked("hand"))).toBe("marker");
+  expect(toolFor("mouse", picked("marker"))).toBe("marker");
+  expect(toolFor("mouse", picked("hand"))).toBe(null);
+  expect(toolFor("touch", picked("pen"))).toBe(null);
+  expect(toolFor("touch", picked("eraser", true))).toBe("eraser");
+  expect(toolFor("touch", picked("hand", true))).toBe(null);
 });
 
 it("a page is drawn sharp for the screen but never larger than a phone can hold", () => {

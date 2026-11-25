@@ -46,7 +46,19 @@ async function drag(page: Page, from: [number, number], to: [number, number]) {
   await page.mouse.up();
 }
 
-const strokes = (page: Page) => page.locator('[data-testid="page"]').first().locator("svg path[d^='M']");
+/** How many strokes the first page holds. */
+const written = (page: Page, count: number) => expect(page.getByTestId("page").first()).toHaveAttribute("data-strokes", String(count));
+/** How much ink the first page shows: the sum of its ink canvases' opacity. */
+const ink = (page: Page) =>
+  page.getByTestId("page").first().evaluate((element) => {
+    let sum = 0;
+    for (const canvas of element.querySelectorAll<HTMLCanvasElement>("canvas.ink-canvas")) {
+      if (!canvas.width) continue;
+      const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i = 3; i < data.length; i += 4) sum += data[i];
+    }
+    return sum;
+  });
 
 test("lists the PDFs of the papers folder and opens one", async ({ lab, signedIn: page }) => {
   await page.goto(lab.url);
@@ -76,12 +88,13 @@ test("a stroke is kept beside the PDF, which stays as it was", async ({ lab, sig
 
   // With the hand, dragging writes nothing.
   await drag(page, [0.2, 0.2], [0.6, 0.3]);
-  await expect(strokes(page)).toHaveCount(0);
+  await written(page, 0);
 
   await page.getByRole("button", { name: "펜", exact: true }).click();
   await page.getByRole("button", { name: "색 2" }).click();
   await drag(page, [0.2, 0.2], [0.6, 0.3]);
-  await expect(strokes(page)).toHaveCount(1);
+  await written(page, 1);
+  expect(await ink(page)).toBeGreaterThan(0);
   await expect(page.getByRole("status")).toHaveText("저장됨");
   await expect.poll(() => existsSync(notesOf(pdf))).toBe(true);
 
@@ -95,7 +108,8 @@ test("a stroke is kept beside the PDF, which stays as it was", async ({ lab, sig
   expect(readFileSync(pdf).equals(original)).toBe(true);
 
   await page.reload();
-  await expect(strokes(page)).toHaveCount(1);
+  await written(page, 1);
+  expect(await ink(page)).toBeGreaterThan(0);
   await page.goto(`${lab.url}/papers`);
   await expect(page.getByTestId("paper")).toContainText("필기");
 });
@@ -106,18 +120,26 @@ test("the eraser removes a stroke and undo brings it back", async ({ lab, signed
   await page.getByRole("button", { name: "형광펜" }).click();
   await drag(page, [0.2, 0.2], [0.7, 0.2]);
   await drag(page, [0.2, 0.5], [0.7, 0.5]);
-  await expect(strokes(page)).toHaveCount(2);
+  await written(page, 2);
   await expect(page.getByRole("button", { name: "되돌리기" })).toBeEnabled();
 
   await page.getByRole("button", { name: "지우개" }).click();
   await drag(page, [0.45, 0.1], [0.45, 0.3]);
-  await expect(strokes(page)).toHaveCount(1);
+  await written(page, 1);
   await page.getByRole("button", { name: "되돌리기" }).click();
-  await expect(strokes(page)).toHaveCount(2);
+  await written(page, 2);
   await page.getByRole("button", { name: "되돌리기" }).click();
   await page.getByRole("button", { name: "되돌리기" }).click();
-  await expect(strokes(page)).toHaveCount(0);
+  await written(page, 0);
   await expect(page.getByRole("button", { name: "되돌리기" })).toBeDisabled();
+  expect(await ink(page)).toBe(0);
+  // Every step can be taken again.
+  await page.getByRole("button", { name: "다시 하기" }).click();
+  await page.getByRole("button", { name: "다시 하기" }).click();
+  await written(page, 2);
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await page.getByRole("button", { name: "되돌리기" }).click();
+  await expect(page.getByRole("button", { name: "다시 하기" })).toBeEnabled();
   await expect(page.getByRole("status")).toHaveText("저장됨");
   await expect.poll(() => JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages).toEqual({});
 });
@@ -128,11 +150,11 @@ test("a finger scrolls and writes only when asked", async ({ lab, signedIn: page
   await page.getByRole("button", { name: "펜", exact: true }).click();
   const box = (await page.getByTestId("page").first().boundingBox())!;
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 3);
-  await expect(strokes(page)).toHaveCount(0);
+  await written(page, 0);
 
   await page.getByRole("button", { name: "손가락으로 쓰기" }).click();
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 3);
-  await expect(strokes(page)).toHaveCount(1);
+  await written(page, 1);
 });
 
 test("notes changed on another device are loaded instead of written over", async ({ lab, signedIn: page }) => {
@@ -144,7 +166,7 @@ test("notes changed on another device are loaded instead of written over", async
   await page.getByRole("button", { name: "펜", exact: true }).click();
   await drag(page, [0.2, 0.2], [0.6, 0.3]);
   await expect(page.getByRole("alert")).toContainText("다른 기기에서 필기가 바뀌어");
-  await expect(strokes(page)).toHaveCount(2);
+  await written(page, 2);
   expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).rev).toBe(5);
   // What is written from here on is saved on top of theirs.
   await drag(page, [0.2, 0.4], [0.6, 0.4]);
@@ -196,21 +218,55 @@ test("a paper is handed to the running reader after asking", async ({ lab, signe
 });
 
 /** Sends pointer events of a made-up pointer to the first page, in fractions of its size. */
-async function pointer(page: Page, steps: [string, number, string, number, number][]) {
+async function pointer(page: Page, steps: [string, number, string, number, number, number?][]) {
   await page.getByTestId("page").first().evaluate((element, steps) => {
     const box = element.getBoundingClientRect();
-    for (const [type, pointerId, pointerType, x, y] of steps) {
-      element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType, button: 0, clientX: box.left + box.width * x, clientY: box.top + box.height * y }));
+    for (const [type, pointerId, pointerType, x, y, pressure] of steps) {
+      element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType, button: 0, pressure, clientX: box.left + box.width * x, clientY: box.top + box.height * y }));
     }
   }, steps);
 }
+
+test("a Pencil writes without a tool being picked, and how hard it pressed is kept", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  // The hand is chosen: a mouse writes nothing, the Pencil writes with the pen.
+  await pointer(page, [["pointerdown", 11, "pen", 0.2, 0.2, 0.2], ["pointermove", 11, "pen", 0.3, 0.25, 0.6], ["pointermove", 11, "pen", 0.4, 0.2, 0.9], ["pointerup", 11, "pen", 0.4, 0.2, 0]]);
+  await written(page, 1);
+  await expect.poll(() => existsSync(notesOf(pdf))).toBe(true);
+  const [stroke] = JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"];
+  expect(stroke.tool).toBe("pen");
+  expect(stroke.pressure).toEqual([0.2, 0.6, 0.9]);
+  expect(stroke.points).toHaveLength(6);
+});
+
+test("the pen's width is chosen and remembered", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  await page.getByRole("button", { name: "굵기 3" }).click();
+  await drag(page, [0.2, 0.2], [0.6, 0.3]);
+  await expect.poll(() => (existsSync(notesOf(pdf)) ? JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"][0].width : 0)).toBe(0.0042);
+  // A mouse tells no pressure, so none is kept.
+  expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"][0].pressure).toBeUndefined();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "굵기 3" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a PDF among the files shows every page", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf", 3);
+  await page.goto(`${lab.url}/files/view?path=${encodeURIComponent(pdf)}`);
+  await expect(page.getByTestId("page")).toHaveCount(3);
+  await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "새 탭에서 열기" })).toBeVisible();
+});
 
 test("a stroke the system takes away leaves no mark, and a second pointer does not replace the first", async ({ lab, signedIn: page }) => {
   const pdf = shelve(lab, "paper.pdf");
   await openPaper(page, lab, "paper.pdf");
   await page.getByRole("button", { name: "펜", exact: true }).click();
   await pointer(page, [["pointerdown", 11, "pen", 0.2, 0.2], ["pointermove", 11, "pen", 0.3, 0.2], ["pointercancel", 11, "pen", 0.3, 0.2]]);
-  await expect(strokes(page)).toHaveCount(0);
+  await written(page, 0);
 
   // The palm lands while the Pencil writes; the Pencil's stroke goes on.
   await pointer(page, [
@@ -222,7 +278,7 @@ test("a stroke the system takes away leaves no mark, and a second pointer does n
     ["pointermove", 11, "pen", 0.5, 0.5],
     ["pointerup", 11, "pen", 0.5, 0.5],
   ]);
-  await expect(strokes(page)).toHaveCount(1);
+  await written(page, 1);
   await expect.poll(() => (existsSync(notesOf(pdf)) ? JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"]?.[0]?.points.length : 0)).toBe(8);
 });
 

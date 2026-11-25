@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AssistantItem } from "../session/items/AssistantItem";
 import { strings } from "../strings";
 import { baseName, contentUrl, fileSize, folderOf, folderUrl, viewAs } from "./format";
 import "../session/conversation.css";
 import "./files.css";
+
+const PdfPages = lazy(() => import("../pdf/PdfPages"));
+const ZoomButtons = lazy(() => import("../pdf/PdfPages").then((m) => ({ default: m.ZoomButtons })));
 
 const t = strings.files;
 /** How much of a text file is fetched at a time, from its end backwards. */
@@ -146,6 +149,8 @@ export default function FileView() {
   const name = baseName(path);
   const kind = viewAs(name);
   const [actual, setActual] = useState(false);
+  const [zoom, setZoom] = useState(0);
+  const [broken, setBroken] = useState(false);
   const url = contentUrl(path);
 
   return (
@@ -155,6 +160,11 @@ export default function FileView() {
           ‹
         </Link>
         <h1 className="ellipsis">{name}</h1>
+        {kind === "pdf" && (
+          <Suspense fallback={null}>
+            <ZoomButtons zoom={zoom} onZoom={setZoom} />
+          </Suspense>
+        )}
         {kind === "pdf" && (
           <a className="btn" href={url} target="_blank" rel="noopener noreferrer">
             {t.newTab}
@@ -169,7 +179,16 @@ export default function FileView() {
           <img src={url} alt={name} />
         </div>
       )}
-      {kind === "pdf" && <iframe className="fileview-frame" src={url} title={name} />}
+      {kind === "pdf" && (
+        <Suspense fallback={null}>
+          <PdfPages url={url} zoom={zoom} onError={() => setBroken(true)} />
+        </Suspense>
+      )}
+      {broken && (
+        <div className="notice bad" role="alert">
+          {strings.papers.cannotOpen}
+        </div>
+      )}
       {kind === "video" && <video className="fileview-media" src={url} controls playsInline />}
       {kind === "audio" && <audio className="fileview-audio" src={url} controls />}
       {(kind === "text" || kind === "markdown") && <TextView key={path} path={path} markdown={kind === "markdown"} />}

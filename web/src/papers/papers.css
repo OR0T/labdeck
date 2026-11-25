@@ -49,76 +49,12 @@
 }
 .reader-tools {
   flex-wrap: wrap;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 .reader-tools .spacer {
   flex: 1;
 }
-.reader .btn[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--surface);
-}
-.reader-colours {
-  display: flex;
-  gap: 6px;
-  padding: 0 4px;
-}
-.swatch {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 2px solid var(--surface);
-  box-shadow: 0 0 0 1px var(--line);
-  padding: 0;
-}
-.swatch[aria-pressed="true"] {
-  box-shadow: 0 0 0 2px var(--ink);
-}
 .reader .notice {
   margin: 8px 16px 0;
-}
-.reader-pages {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  background: var(--well);
-  -webkit-overflow-scrolling: touch;
-}
-.reader-sheet {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 12px;
-  box-sizing: border-box;
-  margin: 0 auto;
-  max-width: none;
-}
-.reader-page {
-  position: relative;
-  width: 100%;
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(24, 32, 38, 0.18);
-}
-.reader-page canvas,
-.reader-page svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-}
-.reader-page.writing {
-  cursor: crosshair;
-}
-/* A finger that writes must not scroll; a Pencil is told apart in the touch handler. */
-.reader-page.writing.finger {
-  touch-action: none;
-}
-.reader-page svg path {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.reader-page svg path.marker {
-  opacity: 0.4;
-  mix-blend-mode: multiply;
 }

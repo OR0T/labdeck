@@ -1,0 +1,35 @@
+.pdf-pages {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--well);
+  -webkit-overflow-scrolling: touch;
+}
+.pdf-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  box-sizing: border-box;
+  margin: 0 auto;
+  max-width: none;
+}
+.pdf-page {
+  position: relative;
+  width: 100%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(24, 32, 38, 0.18);
+}
+.pdf-page > canvas:first-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.pdf-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
