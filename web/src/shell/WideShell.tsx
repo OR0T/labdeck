@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useSearchParams } from "react-router-dom";
+import { readPref, writePref } from "../prefs";
 import { useEvents } from "../events-context";
 import { waitingAgent } from "../screens/Sessions";
 import { WaitingDot } from "../session/Dot";
@@ -15,6 +17,26 @@ export function WideShell() {
   const beside = params.get("r");
   const sessions = [...(snapshot?.sessions ?? [])].sort((a, b) => a.name.localeCompare(b.name));
 
+  // The whole screen for the work: the menu goes away until it is asked back.
+  const [hidden, setHidden] = useState(() => readPref("menu-hidden", false));
+  const toggle = () =>
+    setHidden((was) => {
+      writePref("menu-hidden", !was);
+      return !was;
+    });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
+        event.preventDefault();
+        event.stopPropagation();
+        toggle();
+      }
+    };
+    // Before the terminal's own field sees it as Ctrl+\.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   function openBeside(name: string) {
     const query = new URLSearchParams(params);
     query.set("r", name);
@@ -23,8 +45,18 @@ export function WideShell() {
 
   return (
     <div className="shell wide">
-      <nav className="sidebar" aria-label={strings.nav.label}>
-        <div className="brand">{strings.appName}</div>
+      {hidden && (
+        <button className="side-show" aria-label={strings.nav.show} title={`${strings.nav.show} (Ctrl+\\)`} onClick={toggle}>
+          <span />
+        </button>
+      )}
+      <nav className="sidebar" aria-label={strings.nav.label} hidden={hidden}>
+        <div className="brand">
+          {strings.appName}
+          <button className="side-hide" aria-label={strings.nav.hide} title={`${strings.nav.hide} (Ctrl+\\)`} onClick={toggle}>
+            ⇤
+          </button>
+        </div>
         <NavLink className="nav" to="/" end>
           {strings.nav.today}
         </NavLink>

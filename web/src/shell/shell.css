@@ -135,3 +135,54 @@
   background: var(--bg);
   color: var(--ink);
 }
+
+/* Putting the menu away, and the grip at the screen's edge that brings it back. */
+.sidebar[hidden] {
+  display: none;
+}
+.sidebar .brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.side-hide {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+}
+.side-hide:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+.side-show {
+  position: fixed;
+  left: env(safe-area-inset-left, 0px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 88px;
+  padding: 0;
+  border: 0;
+  background: none;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.side-show span {
+  width: 5px;
+  height: 44px;
+  border-radius: 3px;
+  background: var(--muted);
+  opacity: 0.45;
+  transition: opacity 0.15s, height 0.15s;
+}
+.side-show:hover span,
+.side-show:focus-visible span {
+  opacity: 0.9;
+  height: 60px;
+}

@@ -3,7 +3,7 @@ export const strings = {
   appName: "labdeck",
   loading: "불러오는 중…",
   reconnecting: "다시 연결하는 중…",
-  nav: { label: "주 메뉴", today: "오늘", sessions: "세션", files: "파일", machine: "서버", reviews: "검토", papers: "논문", settings: "설정" },
+  nav: { label: "주 메뉴", today: "오늘", sessions: "세션", files: "파일", machine: "서버", reviews: "검토", papers: "논문", settings: "설정", hide: "메뉴 숨기기", show: "메뉴 보이기" },
   login: {
     lead: "연구 서버를 폰과 태블릿에서 다루는 곳입니다.",
     password: "비밀번호",
