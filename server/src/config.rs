@@ -43,8 +43,10 @@ pub fn find_nvidia_smi() -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join("nvidia-smi")).find(|path| path.is_file())
 }
 
+/// The system disk, where everyone's home lives, and the user's own work folder (often a disk
+/// of its own). One on the same file system as an earlier one is not shown twice.
 pub fn default_disks() -> Vec<PathBuf> {
-    vec![home(), PathBuf::from("/scratch"), PathBuf::from("/tmp")]
+    vec![PathBuf::from("/"), PathBuf::from("/home"), home().join("workspace")]
 }
 
 pub fn home() -> PathBuf {
