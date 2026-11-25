@@ -1,0 +1,219 @@
+mod common;
+use std::path::Path;
+
+use axum::routing::post;
+use axum::{Json, Router};
+use common::{spawn_app, TestApp};
+use serde_json::{json, Value};
+
+const PDF: &[u8] = b"%PDF-1.4\n% made-up paper\n%%EOF\n";
+
+fn encode(path: &Path) -> String {
+    path.to_str().unwrap().bytes().map(|b| format!("%{b:02X}")).collect()
+}
+
+fn put(path: &Path, bytes: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// The papers folder of this app, with dots and links resolved the way the server names it.
+fn shelf(app: &TestApp) -> std::path::PathBuf {
+    let dir = app.state.config.papers_dir.clone();
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn notes_url(app: &TestApp, path: &Path) -> String {
+    app.url(&format!("/api/papers/notes?path={}", encode(path)))
+}
+
+/// A tool of the user's listening on `port`, in the made-up /proc.
+fn running(app: &TestApp, comm: &str, port: u16) {
+    let me = unsafe { libc::getuid() };
+    let proc_dir = app.proc_dir.path();
+    put(&proc_dir.join("100/stat"), format!("100 ({comm}) S 1 100 100 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n").as_bytes());
+    put(&proc_dir.join("100/status"), format!("Name:\t{comm}\nUid:\t{me}\t{me}\t{me}\t{me}\n").as_bytes());
+    std::fs::create_dir_all(proc_dir.join("100/fd")).unwrap();
+    std::os::unix::fs::symlink("socket:[11]", proc_dir.join("100/fd/3")).unwrap();
+    let line = format!("   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {me}        0 11 1 0000000000000000 100 0 0 10 0\n");
+    put(&proc_dir.join("net/tcp"), format!("head\n{line}").as_bytes());
+}
+
+async fn serve(router: Router) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    port
+}
+
+#[tokio::test]
+async fn papers_need_sign_in() {
+    let app = spawn_app().await;
+    let paper = shelf(&app).join("a.pdf");
+    put(&paper, PDF);
+    assert_eq!(app.client.get(app.url("/api/papers")).send().await.unwrap().status(), 401);
+    assert_eq!(app.client.get(notes_url(&app, &paper)).send().await.unwrap().status(), 401);
+    assert_eq!(app.client.put(notes_url(&app, &paper)).json(&json!({"version": 1, "rev": 0, "pages": {}})).send().await.unwrap().status(), 401);
+    let send = app.url(&format!("/api/papers/send?path={}", encode(&paper)));
+    assert_eq!(app.client.post(send).send().await.unwrap().status(), 401);
+}
+
+#[tokio::test]
+async fn lists_the_pdfs_of_the_folder_newest_first() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    // No folder yet: an empty library, not an error.
+    let empty: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(empty["papers"], json!([]));
+
+    let dir = shelf(&app);
+    put(&dir.join("old.pdf"), PDF);
+    put(&dir.join("2026/dac/새 논문.PDF"), b"%PDF-1.7 longer");
+    put(&dir.join("2026/dac/새 논문.notes.json"), b"{}");
+    put(&dir.join("notes.txt"), b"x");
+    put(&dir.join(".hidden/secret.pdf"), PDF);
+    put(&dir.join(".draft.pdf"), PDF);
+    put(&dir.join("a/b/c/d/e/too deep.pdf"), PDF);
+    std::os::unix::fs::symlink(dir.join("old.pdf"), dir.join("link.pdf")).unwrap();
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(dir.join("old.pdf")).unwrap().set_modified(past).unwrap();
+
+    let found: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(found["folder"], dir.to_str().unwrap());
+    assert_eq!(found["reader"], Value::Null);
+    let papers = found["papers"].as_array().unwrap();
+    assert_eq!(papers.len(), 2, "{found}");
+    assert_eq!(papers[0]["name"], "새 논문.PDF");
+    assert_eq!(papers[0]["folder"], "2026/dac");
+    assert_eq!(papers[0]["path"], dir.join("2026/dac/새 논문.PDF").to_str().unwrap());
+    assert_eq!(papers[0]["size"], 15);
+    assert_eq!(papers[0]["notes"], true);
+    assert!(papers[0]["modified"].as_i64().unwrap() > papers[1]["modified"].as_i64().unwrap());
+    assert_eq!((&papers[1]["name"], &papers[1]["folder"], &papers[1]["notes"]), (&json!("old.pdf"), &json!(""), &json!(false)));
+}
+
+#[tokio::test]
+async fn notes_are_kept_beside_the_pdf_and_the_pdf_is_not_touched() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("sub/paper.pdf");
+    put(&paper, PDF);
+
+    let none: Value = client.get(notes_url(&app, &paper)).send().await.unwrap().json().await.unwrap();
+    assert_eq!(none, json!({"version": 1, "rev": 0, "pages": {}}));
+
+    let pages = json!({"2": [{"tool": "pen", "colour": "#1a1a1a", "width": 0.003, "points": [0.1, 0.2, 0.3, 0.4]}]});
+    let saved = client.put(notes_url(&app, &paper)).json(&json!({"version": 1, "rev": 0, "pages": pages})).send().await.unwrap();
+    assert_eq!(saved.status(), 200);
+    assert_eq!(saved.json::<Value>().await.unwrap(), json!({"rev": 1}));
+
+    let file = paper.with_file_name("paper.notes.json");
+    let stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(stored, json!({"version": 1, "rev": 1, "pages": pages}));
+    assert_eq!(std::fs::read(&paper).unwrap(), PDF);
+    let names: Vec<_> = std::fs::read_dir(paper.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names.len(), 2, "no temporary file is left: {names:?}");
+
+    assert_eq!(client.get(notes_url(&app, &paper)).send().await.unwrap().json::<Value>().await.unwrap(), stored);
+}
+
+#[tokio::test]
+async fn a_save_from_stale_notes_is_refused() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("paper.pdf");
+    put(&paper, PDF);
+    let save = |rev: u64, mark: &str| client.put(notes_url(&app, &paper)).json(&json!({"version": 1, "rev": rev, "pages": {"1": [{"mark": mark}]}})).send();
+    assert_eq!(save(0, "ipad").await.unwrap().status(), 200);
+    let late = save(0, "phone").await.unwrap();
+    assert_eq!(late.status(), 409);
+    assert_eq!(late.json::<Value>().await.unwrap()["error"], "stale");
+    let kept: Value = client.get(notes_url(&app, &paper)).send().await.unwrap().json().await.unwrap();
+    assert_eq!(kept["pages"]["1"][0]["mark"], "ipad");
+    assert_eq!(save(1, "phone").await.unwrap().json::<Value>().await.unwrap(), json!({"rev": 2}));
+}
+
+#[tokio::test]
+async fn notes_that_are_not_notes_are_refused() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("paper.pdf");
+    put(&paper, PDF);
+    for body in [json!({"version": 2, "rev": 0, "pages": {}}), json!({"version": 1, "rev": 0, "pages": []}), json!({"version": 1, "pages": {}}), json!([1])] {
+        assert_eq!(client.put(notes_url(&app, &paper)).json(&body).send().await.unwrap().status(), 400, "{body}");
+    }
+    // A notes file someone damaged reads as empty notes and can be written over.
+    std::fs::write(paper.with_file_name("paper.notes.json"), "not json").unwrap();
+    assert_eq!(client.get(notes_url(&app, &paper)).send().await.unwrap().json::<Value>().await.unwrap(), json!({"version": 1, "rev": 0, "pages": {}}));
+}
+
+#[tokio::test]
+async fn only_pdfs_inside_the_folder_are_reached() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = shelf(&app);
+    let outside = tempfile::tempdir().unwrap();
+    put(&outside.path().join("out.pdf"), PDF);
+    put(&dir.join("text.txt"), b"x");
+    put(&dir.join("real.pdf"), PDF);
+    std::os::unix::fs::symlink(outside.path().join("out.pdf"), dir.join("link.pdf")).unwrap();
+    std::fs::create_dir(dir.join("folder.pdf")).unwrap();
+    let body = json!({"version": 1, "rev": 0, "pages": {}});
+    for path in [outside.path().join("out.pdf"), dir.join("../papers/../out.pdf"), dir.join("link.pdf"), dir.join("text.txt"), dir.join("missing.pdf"), dir.join("folder.pdf")] {
+        assert_eq!(client.get(notes_url(&app, &path)).send().await.unwrap().status(), 404, "{path:?}");
+        assert_eq!(client.put(notes_url(&app, &path)).json(&body).send().await.unwrap().status(), 404, "{path:?}");
+        let send = app.url(&format!("/api/papers/send?path={}", encode(&path)));
+        assert_eq!(client.post(send).send().await.unwrap().status(), 404, "{path:?}");
+    }
+    assert!(!outside.path().join("out.notes.json").exists());
+    assert_eq!(client.get(app.url("/api/papers/notes?path=relative.pdf")).send().await.unwrap().status(), 404);
+    assert_eq!(client.get(app.url("/api/papers/notes")).send().await.unwrap().status(), 400);
+}
+
+#[tokio::test]
+async fn a_paper_is_sent_to_the_running_reader() {
+    static GOT: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    let reader = serve(Router::new().route(
+        "/api/papers",
+        post(|headers: axum::http::HeaderMap, body: axum::body::Bytes| async move {
+            assert!(headers["content-type"].to_str().unwrap().starts_with("multipart/form-data; boundary="));
+            *GOT.lock().unwrap() = body.to_vec();
+            Json(json!({"id": "ab12/cd", "status": "analyzing"}))
+        }),
+    ))
+    .await;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("내 \"논문\".pdf");
+    put(&paper, PDF);
+    let send = app.url(&format!("/api/papers/send?path={}", encode(&paper)));
+
+    let none = client.post(&send).send().await.unwrap();
+    assert_eq!(none.status(), 503);
+    assert_eq!(none.json::<Value>().await.unwrap()["error"], "no_reader");
+
+    running(&app, "sunlight", reader);
+    let listed: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(listed["reader"], reader);
+    let sent = client.post(&send).send().await.unwrap();
+    assert_eq!(sent.status(), 200);
+    assert_eq!(sent.json::<Value>().await.unwrap(), json!({"port": reader, "path": "/#/paper/ab12%2Fcd"}));
+    let got = GOT.lock().unwrap().clone();
+    let text = String::from_utf8_lossy(&got);
+    assert!(text.contains("Content-Disposition: form-data; name=\"file\"; filename=\"내 '논문'.pdf\""), "{text}");
+    assert!(got.windows(PDF.len()).any(|window| window == PDF));
+}
+
+#[tokio::test]
+async fn a_reader_that_refuses_the_paper_is_reported() {
+    let refusing = serve(Router::new().route("/api/papers", post(|| async { (axum::http::StatusCode::BAD_REQUEST, Json(json!({"error": "no"}))) }))).await;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("paper.pdf");
+    put(&paper, PDF);
+    running(&app, "sunlight", refusing);
+    let sent = client.post(app.url(&format!("/api/papers/send?path={}", encode(&paper)))).send().await.unwrap();
+    assert_eq!(sent.status(), 502);
+    assert_eq!(sent.json::<Value>().await.unwrap()["error"], "reader_failed");
+}
