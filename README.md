@@ -1,0 +1,77 @@
+# labdeck
+
+A web app for working on a research server from a phone, a tablet or a desktop browser:
+tmux sessions, a live terminal, and Claude Code conversations read as a chat.
+
+The server is one Rust binary with the web app inside it. It listens on `127.0.0.1` only, so it
+is reached through an SSH port forward.
+
+## Requirements
+
+- Linux, tmux 3.2 or newer
+- To build: Rust (stable) and Node.js 22 (built and tested with 22.20)
+
+## Build and install
+
+```
+scripts/install.sh            # build, copy to ~/.local/bin/labdeck, start
+scripts/install.sh --cron     # the same, and start after every reboot
+```
+
+`--port N` picks another port (default 8770), `--prefix DIR` another install location, and
+`--no-start` only builds and copies. Without `--cron` the script prints the crontab line and
+changes nothing.
+
+If your tmux is not the first one on `PATH`, set `LABDECK_TMUX=/path/to/tmux`.
+
+## First sign-in
+
+1. Forward the port from the device you are on, keeping the same number on both sides:
+   `ssh -L 8770:localhost:8770 you@server`. In Termius: Port Forwarding, local, 8770 to
+   `localhost:8770`.
+2. Open `http://localhost:8770`.
+3. On the server, run `labdeck setup-code`. Enter the code on the page and choose a password of
+   ten characters or more. The code works once, for ten minutes.
+
+A forgotten password is reset the same way: "비밀번호를 잊었습니다" on the sign-in page, then a
+new setup code.
+
+The address has to be `localhost:<port>` or `127.0.0.1:<port>`; requests under any other host
+name are refused.
+
+## Commands
+
+| | |
+|---|---|
+| `labdeck supervise` | run the server and restart it if it stops; this is what the install script starts |
+| `labdeck serve` | run the server in the foreground |
+| `labdeck stop` | stop the supervisor and the server |
+| `labdeck status` | say whether this installation answers on the port |
+| `labdeck setup-code` | print a one-time code for setting the password |
+
+State (password hash, signed-in devices, saved commands) is in `~/.local/share/labdeck`. The log
+is `~/.local/state/labdeck/labdeck.log`, rotated at 10 MB with one older file kept. Passwords,
+cookies, terminal input and conversation text are not logged.
+
+## What labdeck does to tmux
+
+- A terminal opened in "fit" mode resizes that tmux window to the browser's size, like attaching
+  a smaller terminal would. If the window is split, the pane being viewed is zoomed while it is
+  open and unzoomed afterwards. "원본 크기" (the ↔ button) views without resizing.
+- It never changes tmux options and never ends a session unless you delete it in the app.
+
+## Development
+
+```
+scripts/build.sh                       # web app, then the release binary
+cargo test -p labdeck                  # server tests; they use a private tmux socket
+cd web && npx vitest run               # unit tests
+cd web && npx playwright install chromium   # once
+cargo build -p labdeck && (cd web && npm run build && npx playwright test)
+```
+
+The browser tests start the debug binary on a spare port with their own tmux server and made-up
+Claude Code files. They do not read `~/.claude` or touch your tmux sessions. On Ubuntu 20.04
+Playwright is pinned to 1.58, the last version with a Chromium build for it.
+
+Measurements and how to repeat them are in `docs/perf/`.

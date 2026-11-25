@@ -39,3 +39,9 @@ pub fn prepare_state_dir(dir: &std::path::Path) -> std::io::Result<String> {
     std::fs::write(&file, &id)?;
     Ok(id)
 }
+
+/// `~/.local/state/labdeck/labdeck.log`
+pub fn default_log_file() -> PathBuf {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    home.join(".local/state/labdeck/labdeck.log")
+}

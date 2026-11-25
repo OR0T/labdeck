@@ -34,6 +34,25 @@ struct ServeArgs {
 enum Command {
     /// Run the server in the foreground
     Serve(ServeArgs),
+    /// Run the server and start it again whenever it stops
+    Supervise {
+        #[command(flatten)]
+        serve: ServeArgs,
+        #[arg(long)]
+        log_file: Option<PathBuf>,
+    },
+    /// Stop the supervisor and the server
+    Stop {
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
+    /// Say whether this installation's server answers on the port
+    Status {
+        #[arg(long, default_value_t = 8770)]
+        port: u16,
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
     /// Print a one-time code for setting or resetting the password
     SetupCode {
         #[arg(long)]
@@ -42,6 +61,22 @@ enum Command {
 }
 
 impl ServeArgs {
+    /// The same options as command-line arguments, for the supervisor to pass on.
+    fn to_args(&self) -> Vec<std::ffi::OsString> {
+        let mut args: Vec<std::ffi::OsString> = vec!["--port".into(), self.port.to_string().into(), "--tmux".into(), self.tmux.clone().into()];
+        if let Some(socket) = &self.tmux_socket {
+            args.extend(["--tmux-socket".into(), socket.into()]);
+        }
+        if let Some(dir) = &self.state_dir {
+            args.extend(["--state-dir".into(), dir.into()]);
+        }
+        if let Some(dir) = &self.claude_dir {
+            args.extend(["--claude-dir".into(), dir.into()]);
+        }
+        args.extend(["--proc-dir".into(), self.proc_dir.clone().into()]);
+        args
+    }
+
     fn config(&self) -> Config {
         Config {
             port: self.port,
@@ -58,6 +93,28 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Serve(args) => serve(args.config()),
+        Command::Supervise { serve, log_file } => {
+            let config = serve.config();
+            check_tmux(&config).and_then(|()| {
+                labdeck::supervise::run(serve.to_args(), &config.state_dir, &log_file.unwrap_or_else(config::default_log_file))
+            })
+        }
+        Command::Stop { state_dir } => {
+            let stopped = labdeck::supervise::stop(&state_dir.unwrap_or_else(config::default_state_dir));
+            println!("{}", if stopped { "stopped" } else { "not running" });
+            Ok(())
+        }
+        Command::Status { port, state_dir } => {
+            match labdeck::supervise::status(&state_dir.unwrap_or_else(config::default_state_dir), port) {
+                Some(Some(pid)) => println!("running on port {port} (pid {pid})"),
+                Some(None) => println!("running on port {port}"),
+                None => {
+                    println!("not running on port {port}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            Ok(())
+        }
         Command::SetupCode { state_dir } => setup_code(state_dir.unwrap_or_else(config::default_state_dir)),
     };
     match result {
