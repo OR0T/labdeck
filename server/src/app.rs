@@ -7,8 +7,10 @@ use serde_json::{json, Value};
 
 use crate::auth::{Clock, Limiter};
 use crate::config::Config;
+use crate::events::Hub;
+use crate::tmux::Tmux;
 use crate::store::Store;
-use crate::{api, assets, guard};
+use crate::{api, assets, events, guard};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -17,12 +19,17 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub clock: Arc<dyn Clock>,
     pub limiter: Arc<Limiter>,
+    pub tmux: Tmux,
+    pub hub: Arc<Hub>,
 }
 
 impl AppState {
     pub fn new(config: Config, instance: String, clock: Arc<dyn Clock>) -> Result<AppState, String> {
         let store = Store::open(&config.state_dir).map_err(|e| format!("cannot open the database: {e}"))?;
+        let tmux = Tmux { bin: config.tmux.clone(), socket: config.tmux_socket.clone() };
         Ok(AppState {
+            tmux,
+            hub: Arc::new(Hub::default()),
             config: Arc::new(config),
             instance,
             store: Arc::new(store),
@@ -32,10 +39,17 @@ impl AppState {
     }
 }
 
+/// Starts the tasks that run for the life of the server. Call once, inside the runtime.
+pub fn start_background(state: &AppState) {
+    tokio::spawn(events::poll(state.clone()));
+}
+
 pub fn build(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .merge(api::auth::routes())
+        .merge(api::tmux::routes())
+        .route("/ws/events", get(events::socket))
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(state.clone(), guard::check))
         .with_state(state)

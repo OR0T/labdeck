@@ -37,3 +37,21 @@ impl IntoResponse for ApiError {
         (self.status, Json(json!({"error": self.code, "message": self.message}))).into_response()
     }
 }
+
+/// A JSON request body. Anything malformed is a 400 in the same shape as other errors.
+pub struct Body<T>(pub T);
+
+impl<S, T> axum::extract::FromRequest<S> for Body<T>
+where
+    S: Send + Sync,
+    T: serde::de::DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(request: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(request, state).await {
+            Ok(Json(value)) => Ok(Body(value)),
+            Err(_) => Err(ApiError::bad_request("bad_request", "요청 형식이 올바르지 않습니다.")),
+        }
+    }
+}

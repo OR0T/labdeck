@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth::{self, Authed};
-use crate::error::ApiError;
+use crate::error::{ApiError, Body};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -78,7 +78,7 @@ struct Setup {
     remember: bool,
 }
 
-async fn setup(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Setup>) -> Result<Response, ApiError> {
+async fn setup(State(state): State<AppState>, headers: HeaderMap, Body(body): Body<Setup>) -> Result<Response, ApiError> {
     let now = state.clock.now();
     if state.limiter.blocked(now) {
         return Err(too_many());
@@ -107,7 +107,7 @@ struct Login {
     remember: bool,
 }
 
-async fn login(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Login>) -> Result<Response, ApiError> {
+async fn login(State(state): State<AppState>, headers: HeaderMap, Body(body): Body<Login>) -> Result<Response, ApiError> {
     let now = state.clock.now();
     if state.limiter.blocked(now) {
         return Err(too_many());
@@ -142,7 +142,7 @@ struct ChangePassword {
 async fn change_password(
     State(state): State<AppState>,
     Authed(device): Authed,
-    Json(body): Json<ChangePassword>,
+    Body(body): Body<ChangePassword>,
 ) -> Result<StatusCode, ApiError> {
     let now = state.clock.now();
     if state.limiter.blocked(now) {

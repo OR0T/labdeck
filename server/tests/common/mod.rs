@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod tmux;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -67,6 +68,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     let clock = Arc::new(TestClock(AtomicI64::new(now)));
     let state = AppState::new(config, instance, clock.clone()).unwrap();
+    app::start_background(&state);
     let served = state.clone();
     tokio::spawn(async move {
         axum::serve(listener, app::build(served)).await.unwrap();
@@ -74,7 +76,33 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
     TestApp { port, base_url: format!("http://127.0.0.1:{port}"), client: client(), state_dir, claude_dir, state, clock }
 }
 
+pub type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
 impl TestApp {
+    /// A session cookie for a new device. The password must already be set.
+    pub async fn cookie(&self) -> String {
+        let body = serde_json::json!({"password": PASSWORD, "remember": false});
+        let response = client().post(self.url("/api/auth/login")).json(&body).send().await.unwrap();
+        assert_eq!(response.status(), 204);
+        let header = response.headers()[reqwest::header::SET_COOKIE].to_str().unwrap();
+        header.split(';').next().unwrap().to_string()
+    }
+
+    pub fn ws_request(&self, path: &str, cookie: Option<&str>) -> tokio_tungstenite::tungstenite::handshake::client::Request {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{}{}", self.port, path).into_client_request().unwrap();
+        if let Some(cookie) = cookie {
+            request.headers_mut().insert("cookie", cookie.parse().unwrap());
+        }
+        request
+    }
+
+    /// Opens a WebSocket as a signed-in device.
+    pub async fn ws(&self, path: &str) -> Ws {
+        let cookie = self.cookie().await;
+        tokio_tungstenite::connect_async(self.ws_request(path, Some(&cookie))).await.unwrap().0
+    }
+
     pub fn setup_code(&self) -> String {
         labdeck::auth::create_setup_code(&self.state.store, self.clock.now()).unwrap()
     }

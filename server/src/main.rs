@@ -120,6 +120,7 @@ fn serve(config: Config) -> Result<(), String> {
             }
         })?;
         let state = AppState::new(config, instance, Arc::new(labdeck::auth::SystemClock))?;
+        app::start_background(&state);
         tracing::info!(port, "listening on 127.0.0.1");
         axum::serve(listener, app::build(state))
             .with_graceful_shutdown(shutdown())

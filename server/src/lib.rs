@@ -4,5 +4,7 @@ pub mod assets;
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod events;
 pub mod guard;
 pub mod store;
+pub mod tmux;
