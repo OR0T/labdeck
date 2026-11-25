@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Lab } from "./fixtures";
 
@@ -159,4 +159,37 @@ test("the session menu opens the folder of the pane", async ({ lab, signedIn: pa
   await page.getByRole("button", { name: "이 pane의 폴더 열기" }).click();
   await expect(page).toHaveURL(/\/files\?path=/);
   await expect(rows(page)).toHaveText([/runs/, /notes\.md/, /plot\.png/, /weights\.pt/]);
+});
+
+test("an upload that fails leaves its reason on screen", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  await page.goto(at(lab, root));
+  await expect(rows(page)).toHaveCount(4);
+  chmodSync(root, 0o555);
+  try {
+    await page.getByLabel("파일 올리기").setInputFiles([{ name: "new.txt", mimeType: "text/plain", buffer: Buffer.from("x") }]);
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("쓸 권한이 없습니다");
+    await page.waitForTimeout(1000);
+    await expect(alert).toContainText("쓸 권한이 없습니다");
+    await expect(rows(page)).toHaveCount(4);
+  } finally {
+    chmodSync(root, 0o755);
+  }
+});
+
+test("a slow listing of another folder does not replace the one on screen", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  await page.goto(at(lab, root));
+  await expect(rows(page)).toHaveCount(4);
+  // The home folder answers late, after the remembered folder has been drawn.
+  await page.route(/\/api\/files\/list$/, async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  });
+  await page.goto(`${lab.url}/files`);
+  await expect(rows(page)).toHaveCount(4);
+  await page.waitForTimeout(1200);
+  await expect(rows(page)).toHaveCount(4);
+  await expect(page).toHaveURL(new RegExp(encodeURIComponent(root).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });

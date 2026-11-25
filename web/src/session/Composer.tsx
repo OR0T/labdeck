@@ -4,6 +4,7 @@ import { api, ApiError, idPath, type AgentState } from "../api";
 import { readPref, removePref, writePref } from "../prefs";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
+import { fitsAttachment } from "./attach";
 import { currentHeights, enterSends } from "./enter";
 import { complete, rank, slashToken, type SlashCommand, type SlashToken } from "./slash";
 
@@ -81,6 +82,10 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
     event.target.value = ""; // so the same file can be picked again
     setError("");
     for (const file of files) {
+      if (!fitsAttachment(file.size)) {
+        setError(t.attachTooLarge(file.name));
+        break;
+      }
       setAttaching(file.name);
       try {
         const response = await fetch(`/api/files/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, credentials: "same-origin" });

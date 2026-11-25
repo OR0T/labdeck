@@ -69,30 +69,42 @@ export default function Files() {
   const [replacing, setReplacing] = useState<{ file: File; answer: (yes: boolean) => void } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(() => {
-    const query = asked === null ? "" : `?path=${encodeURIComponent(asked)}`;
-    api.get<Listing>(`/api/files/list${query}`).then(
-      (found) => {
-        setListing(found);
-        setError("");
-        writePref("files.last", found.path);
-      },
-      (e) => {
-        setListing(null);
-        setError(e instanceof ApiError ? e.message : String(e));
-      },
-    );
-  }, [asked]);
-  useEffect(load, [load]);
-
   // The tab itself has no folder in its address: go back to where the user was.
   const remembered = asked === null ? readPref<string | null>("files.last", null) : null;
+
+  // Only the answer to the latest question is drawn; a slow one for another folder is dropped.
+  const question = useRef(0);
+  const load = useCallback(
+    (keepError = false) => {
+      if (remembered) return;
+      const mine = ++question.current;
+      const query = asked === null ? "" : `?path=${encodeURIComponent(asked)}`;
+      api.get<Listing>(`/api/files/list${query}`).then(
+        (found) => {
+          if (mine !== question.current) return;
+          setListing(found);
+          if (!keepError) setError("");
+          writePref("files.last", found.path);
+        },
+        (e) => {
+          if (mine !== question.current) return;
+          setListing(null);
+          setError(e instanceof ApiError ? e.message : String(e));
+        },
+      );
+    },
+    [asked, remembered],
+  );
+  useEffect(() => load(), [load]);
+
   if (remembered) return <Navigate to={folderUrl(remembered)} replace />;
 
   async function upload(event: ChangeEvent<HTMLInputElement>) {
     const files = [...(event.target.files ?? [])];
     event.target.value = ""; // so the same file can be picked again
     if (!listing) return;
+    let failed = false;
+    setError("");
     for (const file of files) {
       const target = join(listing.path, file.name);
       setProgress({ name: file.name, fraction: 0 });
@@ -106,11 +118,12 @@ export default function Files() {
       }
       if (result.status !== 201) {
         setError(result.message || t.uploadFailed);
+        failed = true;
         break;
       }
     }
     setProgress(null);
-    load();
+    load(failed);
   }
 
   function toggleHidden() {

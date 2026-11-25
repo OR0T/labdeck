@@ -362,3 +362,31 @@ async fn attachments_older_than_thirty_days_are_removed() {
     // No folder yet is not an error.
     labdeck::api::files::remove_old_attachments(&dir.path().join("nowhere"));
 }
+
+#[tokio::test]
+async fn put_over_a_script_keeps_it_runnable() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("run.sh");
+    std::fs::write(&file, "old").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let replaced = client.put(format!("{}&overwrite=1", put_url(&app, &file))).body("new").send().await.unwrap();
+    assert_eq!(replaced.status(), 201);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o750);
+}
+
+#[tokio::test]
+async fn put_into_a_folder_that_cannot_be_written_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let refused = client.put(put_url(&app, &dir.path().join("a.txt"))).body("x").send().await.unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(refused.status(), 403);
+    assert_eq!(refused.json::<Value>().await.unwrap()["message"], "이 폴더에 쓸 권한이 없습니다.");
+}

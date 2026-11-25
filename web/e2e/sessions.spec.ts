@@ -232,3 +232,14 @@ test("no notice is raised for the pane on screen, and a notice goes away by itse
   await expect(page.getByTestId("notice")).toContainText("다른 세션의 질문");
   await expect(page.getByTestId("notice")).toHaveCount(0, { timeout: 8000 });
 });
+
+test("a pane waiting in another window of the session on screen raises a notice", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.user("시작"));
+  lab.tmux("new-window", "-d", "-t", "main", "-n", "second", "/bin/sh");
+  const second = lab.claude("main:1.0", { pid: 5252 });
+  append(second, say.user("다른 창"));
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("conversation")).toBeVisible();
+  append(second, say.question("q9", "두 번째 창의 질문", ["예", "아니오"]));
+  await expect(page.getByTestId("notice")).toContainText("두 번째 창의 질문");
+});

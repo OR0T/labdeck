@@ -20,8 +20,9 @@ export function Notices() {
     if (!snapshot) return;
     const fresh = newlyWaiting(previous.current, snapshot);
     previous.current = snapshot;
-    // The session on screen shows its own state; a notice about it would only be in the way.
-    const elsewhere = fresh.filter((place) => window.location.pathname !== sessionPath(place.session.name));
+    // A pane on screen shows its own state; a notice about it would only be in the way.
+    const shown = new Set([...document.querySelectorAll<HTMLElement>("[data-pane]")].map((column) => column.dataset.pane));
+    const elsewhere = fresh.filter((place) => !shown.has(place.pane.id));
     if (elsewhere.length > 0) setNotice(elsewhere[0]);
   }, [snapshot]);
 

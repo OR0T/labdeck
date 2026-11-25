@@ -118,6 +118,7 @@ export const strings = {
     attach: "첨부",
     attachLabel: "파일 첨부",
     attaching: (name: string) => `${name} 올리는 중…`,
+    attachTooLarge: (name: string) => `${name}은(는) 100MB를 넘어 첨부할 수 없습니다. 파일 화면에서 올려 주세요.`,
     attachFailed: (name: string) => `${name}을(를) 올리지 못했습니다.`,
     answerInTerminal: "터미널에서 답하기",
     waitingNote: "Claude가 선택을 기다리고 있습니다.",

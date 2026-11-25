@@ -59,6 +59,16 @@ fn io_error(error: std::io::Error) -> ApiError {
     }
 }
 
+/// For failures while storing a file.
+fn write_error(error: std::io::Error) -> ApiError {
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => {
+            ApiError::new(StatusCode::FORBIDDEN, "forbidden", "이 폴더에 쓸 권한이 없습니다.")
+        }
+        _ => ApiError::internal("파일을 저장하지 못했습니다."),
+    }
+}
+
 /// The folder or file a request names, with dots and links resolved.
 async fn resolve(path: &Path) -> Result<PathBuf, ApiError> {
     if !path.is_absolute() {
@@ -281,7 +291,7 @@ impl Drop for Partial {
 /// Writes the request body to a new file at `partial`, refusing more than `limit` bytes.
 async fn receive(body: Body, partial: &Partial, limit: u64) -> Result<u64, ApiError> {
     let too_large = || ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "파일이 너무 큽니다.");
-    let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&partial.path).await.map_err(io_error)?;
+    let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&partial.path).await.map_err(write_error)?;
     let mut stream = body.into_data_stream();
     let mut size = 0u64;
     while let Some(chunk) = stream.next().await {
@@ -290,9 +300,9 @@ async fn receive(body: Body, partial: &Partial, limit: u64) -> Result<u64, ApiEr
         if size > limit {
             return Err(too_large());
         }
-        file.write_all(&chunk).await.map_err(io_error)?;
+        file.write_all(&chunk).await.map_err(write_error)?;
     }
-    file.flush().await.map_err(io_error)?;
+    file.flush().await.map_err(write_error)?;
     Ok(size)
 }
 
@@ -323,9 +333,9 @@ async fn upload(
     let dest = folder.join(&name);
     let exists = || ApiError::conflict("exists", "같은 이름의 파일이 이미 있습니다.");
     let overwrite = target.overwrite.is_some();
-    match tokio::fs::metadata(&dest).await {
-        Ok(meta) if meta.is_dir() || !overwrite => return Err(exists()),
-        _ => {}
+    let old = tokio::fs::metadata(&dest).await.ok();
+    if old.as_ref().is_some_and(|meta| meta.is_dir() || !overwrite) {
+        return Err(exists());
     }
     let announced = headers.get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     if announced.is_some_and(|size| size > state.config.upload_limit) {
@@ -337,7 +347,11 @@ async fn upload(
     let mut partial = Partial { path: folder.join(format!(".labdeck-upload-{}.part", random_tag())), keep: false };
     let size = receive(body, &partial, state.config.upload_limit).await?;
     if overwrite {
-        tokio::fs::rename(&partial.path, &dest).await.map_err(io_error)?;
+        // A replaced script stays runnable.
+        if let Some(old) = old {
+            tokio::fs::set_permissions(&partial.path, old.permissions()).await.map_err(write_error)?;
+        }
+        tokio::fs::rename(&partial.path, &dest).await.map_err(write_error)?;
         partial.keep = true;
     } else {
         // A hard link fails if the name was taken in the meantime; a rename would replace it.
@@ -346,7 +360,7 @@ async fn upload(
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Err(exists()),
             // File systems without hard links.
             Err(_) => {
-                tokio::fs::rename(&partial.path, &dest).await.map_err(io_error)?;
+                tokio::fs::rename(&partial.path, &dest).await.map_err(write_error)?;
                 partial.keep = true;
             }
         }

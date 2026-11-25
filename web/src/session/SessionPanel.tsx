@@ -117,7 +117,7 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
     });
 
   return (
-    <div className="session" data-testid="column">
+    <div className="session" data-testid="column" data-pane={pane?.id}>
       <header className="session-head">
         {beside ? (
           <button className="head-btn" aria-label={t.closeBeside} onClick={beside.onClose}>
