@@ -384,6 +384,15 @@
   font-size: 13px;
   font-weight: 700;
 }
+.composer-note {
+  align-self: center;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Runs of tool lines sit close together; their own height is already a full tap target. */
 .chat-row:has(> .item-fold) {
   padding-top: 0;

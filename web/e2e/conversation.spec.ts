@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { age, append, expect, say, test, type Lab } from "./fixtures";
 
 const list = (page: Page) => page.getByTestId("conversation-list");
@@ -218,4 +218,20 @@ test("an empty conversation says so", async ({ lab, signedIn: page }) => {
   lab.claude("main:0.0");
   await open(lab, page);
   await expect(page.getByText("아직 대화가 없습니다")).toBeVisible();
+});
+
+test("attaching files stores them on the server and adds their paths to the message", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.assistant("준비됐습니다."));
+  await open(lab, page);
+  await box(page).fill("이 그림을 봐 주세요");
+  await page.getByLabel("파일 첨부").setInputFiles([
+    { name: "화면 1.png", mimeType: "image/png", buffer: Buffer.from("PNG-ONE") },
+    { name: "log.txt", mimeType: "text/plain", buffer: Buffer.from("LOG-TWO") },
+  ]);
+  await expect(box(page)).toHaveValue(/이 그림을 봐 주세요\n\/.+-화면_1\.png\n\/.+-log\.txt$/);
+  const paths = (await box(page).inputValue()).split("\n").slice(1);
+  expect(readFileSync(paths[0], "utf8")).toBe("PNG-ONE");
+  expect(readFileSync(paths[1], "utf8")).toBe("LOG-TWO");
+  expect(paths[0].startsWith(lab.dir)).toBe(true);
+  await expect(page.getByRole("button", { name: "보내기" })).toBeEnabled();
 });

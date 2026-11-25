@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { api, ApiError, idPath, type AgentState } from "../api";
 import { readPref, removePref, writePref } from "../prefs";
 import { useWide } from "../shell/useWide";
@@ -20,7 +20,12 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
   const [text, setText] = useState(() => readPref(key, ""));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [attaching, setAttaching] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  // What is in the box now, for work that finishes after later keystrokes.
+  const latest = useRef(text);
+  latest.current = text;
   const wide = useWide();
 
   // Grows with the text, from one line up to eight, then scrolls inside.
@@ -40,8 +45,30 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
     else removePref(key);
   }
 
+  /** Stores the picked files on the server and writes where they are into the message. */
+  async function attach(event: ChangeEvent<HTMLInputElement>) {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = ""; // so the same file can be picked again
+    setError("");
+    for (const file of files) {
+      setAttaching(file.name);
+      try {
+        const response = await fetch(`/api/files/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, credentials: "same-origin" });
+        if (!response.ok) throw new Error();
+        const { path } = (await response.json()) as { path: string };
+        const now = latest.current;
+        change(now && !now.endsWith("\n") ? `${now}\n${path}` : `${now}${path}`);
+        latest.current = now && !now.endsWith("\n") ? `${now}\n${path}` : `${now}${path}`;
+      } catch {
+        setError(t.attachFailed(file.name));
+        break;
+      }
+    }
+    setAttaching("");
+  }
+
   async function send() {
-    if (busy || !text.trim()) return;
+    if (busy || attaching || !text.trim()) return;
     setBusy(true);
     setError("");
     try {
@@ -101,13 +128,22 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
           onChange={(e) => change(e.target.value)}
           onKeyDown={onKey}
         />
-        <button className="btn primary send" disabled={busy || !text.trim()} onClick={send}>
+        <button className="btn primary send" disabled={busy || !!attaching || !text.trim()} onClick={send}>
           {t.send}
         </button>
       </div>
       <div className="composer-keys">
         <button onClick={() => key_("escape")}>{t.stop}</button>
         <button onClick={() => key_("shift-tab")}>{t.mode}</button>
+        <button disabled={!!attaching} onClick={() => picker.current?.click()}>
+          {t.attach}
+        </button>
+        <input ref={picker} className="visually-hidden" type="file" multiple aria-label={t.attachLabel} onChange={attach} />
+        {attaching && (
+          <span className="composer-note" role="status">
+            {t.attaching(attaching)}
+          </span>
+        )}
       </div>
     </div>
   );
