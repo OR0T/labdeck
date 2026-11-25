@@ -1,0 +1,153 @@
+//! Whether a Claude Code session is working or waiting for the user.
+
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Asked the user a question with choices.
+    Question,
+    /// Waiting for the user to allow a tool.
+    Permission,
+    /// Finished its turn.
+    Done,
+    Working,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Question => "question",
+            State::Permission => "permission",
+            State::Done => "done",
+            State::Working => "working",
+        }
+    }
+
+    /// In these states the terminal shows a menu, so pasted text would land in the menu.
+    pub fn needs_terminal(self) -> bool {
+        matches!(self, State::Question | State::Permission)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastKind {
+    Nothing,
+    User,
+    Assistant,
+    Thinking,
+    ToolPending,
+    ToolDone,
+    QuestionOpen,
+    QuestionAnswered,
+}
+
+/// The last visible item of a conversation, reduced to what the state depends on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Last {
+    pub kind: LastKind,
+    /// One line for lists: the question, the tool, or the start of the answer.
+    pub summary: String,
+}
+
+fn one_line(text: &str) -> String {
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match joined.char_indices().nth(200) {
+        Some((index, _)) => format!("{}…", &joined[..index]),
+        None => joined,
+    }
+}
+
+pub fn last_of(items: &[Value]) -> Last {
+    let Some(item) = items.last() else { return Last { kind: LastKind::Nothing, summary: String::new() } };
+    let text = |key: &str| item[key].as_str().unwrap_or("");
+    let (kind, summary) = match text("kind") {
+        "user" => (LastKind::User, String::new()),
+        "assistant" => (LastKind::Assistant, one_line(text("text"))),
+        "thinking" => (LastKind::Thinking, String::new()),
+        "tool" if item["result"].is_null() => (LastKind::ToolPending, one_line(text("summary"))),
+        "tool" => (LastKind::ToolDone, String::new()),
+        "question" if item["answered"] == false => {
+            (LastKind::QuestionOpen, one_line(item["prompts"][0]["question"].as_str().unwrap_or("")))
+        }
+        "question" => (LastKind::QuestionAnswered, String::new()),
+        _ => (LastKind::Nothing, String::new()),
+    };
+    Last { kind, summary }
+}
+
+/// True when the bottom of the screen shows a numbered choice list, as Claude Code's
+/// permission prompt does ("❯ 1. Yes", "  2. No, …").
+pub fn has_menu(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = &lines[lines.len().saturating_sub(15)..];
+    let numbered = |line: &str| {
+        let text = line.trim_start().trim_start_matches('❯').trim_start();
+        let digits = text.chars().take_while(|c| c.is_ascii_digit()).count();
+        digits > 0 && digits <= 2 && text[digits..].starts_with(". ")
+    };
+    tail.iter().filter(|line| numbered(line)).count() >= 2 && tail.iter().any(|l| l.trim_start().starts_with('❯'))
+}
+
+/// `quiet` is how many seconds ago the transcript was last written to.
+pub fn decide(last: LastKind, quiet: i64, session_status: Option<&str>, screen_has_menu: bool) -> State {
+    const SETTLED: i64 = 5;
+    if last == LastKind::QuestionOpen {
+        return State::Question;
+    }
+    if quiet <= SETTLED {
+        return State::Working;
+    }
+    if last == LastKind::ToolPending {
+        return if screen_has_menu { State::Permission } else { State::Working };
+    }
+    match session_status {
+        Some("busy") | Some("shell") => State::Working,
+        // The session says it is idle: whatever came last, its turn is over.
+        Some(_) if last != LastKind::User || quiet > 30 => State::Done,
+        Some(_) => State::Working,
+        // No session file to ask, so only a finished answer counts.
+        None if last == LastKind::Assistant => State::Done,
+        None => State::Working,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_needs_two_numbered_lines_and_a_pointer() {
+        assert!(has_menu("Do you want to proceed?\n❯ 1. Yes\n  2. No, and tell Claude what to do differently\n"));
+        assert!(has_menu("  1. Yes\n❯ 2. Yes, and don't ask again\n  3. No\n\n"));
+        assert!(!has_menu("1. first step\n2. second step\n"), "a numbered list in an answer is not a menu");
+        assert!(!has_menu("❯ 1. Yes\n"));
+        assert!(!has_menu("❯ ls\n1.5 MB\n2.5 MB\n"));
+        assert!(!has_menu(""));
+    }
+
+    #[test]
+    fn an_old_menu_scrolled_far_up_does_not_count() {
+        let mut screen = String::from("❯ 1. Yes\n  2. No\n");
+        for n in 0..20 {
+            screen.push_str(&format!("output line {n}\n"));
+        }
+        assert!(!has_menu(&screen));
+    }
+
+    #[test]
+    fn decisions() {
+        use LastKind::*;
+        assert_eq!(decide(QuestionOpen, 0, Some("busy"), false), State::Question);
+        assert_eq!(decide(ToolPending, 10, Some("busy"), true), State::Permission);
+        assert_eq!(decide(ToolPending, 10, Some("busy"), false), State::Working);
+        assert_eq!(decide(ToolPending, 2, Some("busy"), true), State::Working);
+        assert_eq!(decide(Assistant, 10, Some("idle"), false), State::Done);
+        assert_eq!(decide(Assistant, 10, Some("busy"), false), State::Working);
+        assert_eq!(decide(Assistant, 2, Some("idle"), false), State::Working);
+        assert_eq!(decide(Assistant, 10, None, false), State::Done);
+        assert_eq!(decide(ToolDone, 10, None, false), State::Working);
+        assert_eq!(decide(User, 10, Some("idle"), false), State::Working);
+        assert_eq!(decide(User, 60, Some("idle"), false), State::Done, "interrupted and left alone");
+        assert_eq!(decide(Nothing, 60, Some("idle"), false), State::Done, "a fresh session waiting for its first prompt");
+    }
+}

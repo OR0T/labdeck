@@ -46,7 +46,9 @@ fn check_name(name: &str, forbidden: &[char]) -> Result<(), ApiError> {
 }
 
 async fn snapshot(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Snapshot>, ApiError> {
-    list::snapshot(&state.tmux).await.map(Json).map_err(tmux_error)
+    let mut snapshot = list::snapshot(&state.tmux).await.map_err(tmux_error)?;
+    crate::claude::annotate(&state, &mut snapshot).await;
+    Ok(Json(snapshot))
 }
 
 #[derive(Deserialize)]

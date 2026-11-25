@@ -1,5 +1,6 @@
 //! Pushes tmux changes to every open app over `/ws/events`.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,9 +12,14 @@ use tokio::sync::{broadcast, Notify};
 
 use crate::app::AppState;
 use crate::auth::Authed;
+use crate::claude::transcript;
+use crate::tmux::ids::PaneId;
 use crate::tmux::list;
 
 const POLL: Duration = Duration::from_secs(2);
+/// How often the transcripts of watched panes are checked for new lines.
+const FOLLOW: Duration = Duration::from_millis(250);
+const MAX_WATCHED: usize = 4;
 
 /// A ready-to-send JSON frame.
 pub type Frame = Arc<str>;
@@ -51,7 +57,10 @@ impl Hub {
 
 pub async fn tmux_frame(state: &AppState) -> Option<Frame> {
     match list::snapshot(&state.tmux).await {
-        Ok(snapshot) => Some(json!({"type": "tmux", "snapshot": snapshot}).to_string().into()),
+        Ok(mut snapshot) => {
+            crate::claude::annotate(state, &mut snapshot).await;
+            Some(json!({"type": "tmux", "snapshot": snapshot}).to_string().into())
+        }
         Err(error) => {
             tracing::warn!(%error, "cannot list tmux panes");
             None
@@ -86,8 +95,45 @@ pub async fn socket(State(state): State<AppState>, Authed(_): Authed, upgrade: W
     upgrade.on_upgrade(move |socket| serve(state, socket))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Incoming {
+    /// The panes whose conversations this app is showing.
+    Watch { panes: Vec<PaneId> },
+}
+
+/// Where reading stopped in the transcript of a watched pane.
+struct Follow {
+    pane: PaneId,
+    at: Option<(PathBuf, u64)>,
+}
+
+/// New conversation items of one watched pane, as a frame, if there are any.
+fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
+    let info = state.claude.info(&watched.pane)?;
+    let path = info.located.transcript;
+    let offset = match &watched.at {
+        Some((known, offset)) if *known == path => *offset,
+        // A session this connection has not followed yet: begin at its present end.
+        _ => {
+            let end = transcript::read_tail(&path, None, 0).map(|page| page.end).unwrap_or(0);
+            watched.at = Some((path, end));
+            return None;
+        }
+    };
+    let (items, next) = transcript::read_new(&path, offset).ok()?;
+    watched.at = Some((path, next));
+    if items.is_empty() {
+        return None;
+    }
+    Some(json!({"type": "conversation", "pane": watched.pane, "items": items}).to_string())
+}
+
 async fn serve(state: AppState, mut socket: WebSocket) {
     let mut events = state.hub.subscribe();
+    let mut watching: Vec<Follow> = Vec::new();
+    let mut tick = tokio::time::interval(FOLLOW);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     if let Some(frame) = tmux_frame(&state).await {
         *state.hub.last_tmux.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame.clone());
         if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
@@ -113,7 +159,30 @@ async fn serve(state: AppState, mut socket: WebSocket) {
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(Incoming::Watch { panes }) = serde_json::from_str(&text) {
+                            watching.retain(|w| panes.contains(&w.pane));
+                            for pane in panes.into_iter().take(MAX_WATCHED) {
+                                if !watching.iter().any(|w| w.pane == pane) {
+                                    // Find its session now, so following starts from this moment.
+                                    crate::claude::inspect(&state, &pane).await;
+                                    let mut watched = Follow { pane, at: None };
+                                    follow(&state, &mut watched);
+                                    watching.push(watched);
+                                }
+                            }
+                        }
+                    }
                     Some(Ok(_)) => {}
+                }
+            }
+            _ = tick.tick(), if !watching.is_empty() => {
+                for watched in &mut watching {
+                    if let Some(frame) = follow(&state, watched) {
+                        if socket.send(Message::Text(frame.into())).await.is_err() {
+                            return;
+                        }
+                    }
                 }
             }
         }

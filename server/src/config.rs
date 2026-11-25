@@ -7,6 +7,8 @@ pub struct Config {
     pub tmux_socket: Option<String>,
     pub state_dir: PathBuf,
     pub claude_dir: PathBuf,
+    /// Where process information is read from; `/proc` except in tests.
+    pub proc_dir: PathBuf,
 }
 
 pub fn home() -> PathBuf {

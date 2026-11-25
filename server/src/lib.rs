@@ -2,6 +2,7 @@ pub mod api;
 pub mod app;
 pub mod assets;
 pub mod auth;
+pub mod claude;
 pub mod config;
 pub mod error;
 pub mod events;

@@ -48,6 +48,10 @@ pub struct Pane {
 pub struct Agent {
     pub kind: &'static str,
     pub state: &'static str,
+    /// One line about what it waits for or said last.
+    pub summary: String,
+    /// When its transcript was last written to.
+    pub since: i64,
 }
 
 // A separator that cannot appear in a tmux name; tmux prints it unchanged.

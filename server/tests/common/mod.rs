@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod claude;
 pub mod tmux;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,6 +32,7 @@ pub struct TestApp {
     pub client: reqwest::Client,
     pub state_dir: tempfile::TempDir,
     pub claude_dir: tempfile::TempDir,
+    pub proc_dir: tempfile::TempDir,
     pub state: AppState,
     pub clock: Arc<TestClock>,
 }
@@ -56,12 +58,14 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
     let port = listener.local_addr().unwrap().port();
     let state_dir = tempfile::tempdir().unwrap();
     let claude_dir = tempfile::tempdir().unwrap();
+    let proc_dir = tempfile::tempdir().unwrap();
     let mut config = Config {
         port,
         tmux: tmux_bin(),
         tmux_socket: None,
         state_dir: state_dir.path().to_path_buf(),
         claude_dir: claude_dir.path().to_path_buf(),
+        proc_dir: proc_dir.path().to_path_buf(),
     };
     adjust(&mut config);
     let instance = labdeck::config::prepare_state_dir(&config.state_dir).unwrap();
@@ -73,7 +77,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
     tokio::spawn(async move {
         axum::serve(listener, app::build(served)).await.unwrap();
     });
-    TestApp { port, base_url: format!("http://127.0.0.1:{port}"), client: client(), state_dir, claude_dir, state, clock }
+    TestApp { port, base_url: format!("http://127.0.0.1:{port}"), client: client(), state_dir, claude_dir, proc_dir, state, clock }
 }
 
 pub type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;

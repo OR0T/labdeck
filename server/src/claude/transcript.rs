@@ -1,0 +1,456 @@
+//! Claude Code's transcript files: one JSON object per line, appended as the session goes.
+//!
+//! The files grow to hundreds of megabytes, so nothing here reads one from the
+//! start. A page is found by walking backwards from the end, line by line.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
+
+use serde_json::{json, Map, Value};
+
+/// How far back one page may look before giving up on finding more items.
+const SCAN_LIMIT: u64 = 8 * 1024 * 1024;
+/// A single line longer than this is skipped. Real conversation lines are far shorter;
+/// the long ones are request dumps and attachments.
+const MAX_LINE: usize = 4 * 1024 * 1024;
+const RESULT_CHARS: usize = 20_000;
+const INPUT_STRING_CHARS: usize = 2_000;
+const SUMMARY_CHARS: usize = 80;
+/// How much appended data one `read_new` call takes.
+const NEW_LIMIT: u64 = 4 * 1024 * 1024;
+
+pub struct Page {
+    /// Oldest first.
+    pub items: Vec<Value>,
+    /// Pass this as `before` to get the page of older items; `None` at the start of the file.
+    pub before: Option<u64>,
+    /// The position just after the last complete line, where `read_new` continues.
+    pub end: u64,
+}
+
+enum Part {
+    Item(Value),
+    Result { tool: String, result: Value },
+}
+
+fn clip(text: &str, max: usize) -> (String, bool) {
+    match text.char_indices().nth(max) {
+        Some((index, _)) => (text[..index].to_string(), true),
+        None => (text.to_string(), false),
+    }
+}
+
+/// Shortens long strings inside a tool's input so a whole file is not sent as "input".
+fn shorten(value: &Value) -> Value {
+    match value {
+        Value::String(text) => {
+            let (short, cut) = clip(text, INPUT_STRING_CHARS);
+            Value::String(if cut { short + "…" } else { short })
+        }
+        Value::Array(list) => Value::Array(list.iter().map(shorten).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), shorten(v))).collect()),
+        other => other.clone(),
+    }
+}
+
+fn text_of(input: &Value, key: &str) -> String {
+    input.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn diff_side(text: &str) -> String {
+    let (short, cut) = clip(text, RESULT_CHARS);
+    if cut { short + "…" } else { short }
+}
+
+fn diff(name: &str, input: &Value) -> Value {
+    let path = text_of(input, "file_path");
+    match name {
+        "Edit" => json!([{"path": path, "old": diff_side(&text_of(input, "old_string")), "new": diff_side(&text_of(input, "new_string"))}]),
+        "Write" => json!([{"path": path, "old": "", "new": diff_side(&text_of(input, "content"))}]),
+        "MultiEdit" => {
+            let edits = input.get("edits").and_then(Value::as_array).cloned().unwrap_or_default();
+            Value::Array(
+                edits
+                    .iter()
+                    .map(|e| json!({"path": path, "old": diff_side(&text_of(e, "old_string")), "new": diff_side(&text_of(e, "new_string"))}))
+                    .collect(),
+            )
+        }
+        _ => Value::Null,
+    }
+}
+
+fn summary(name: &str, input: &Value) -> String {
+    let field = match name {
+        "Bash" => "command",
+        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "file_path",
+        "Grep" | "Glob" => "pattern",
+        _ => "",
+    };
+    let text = text_of(input, field);
+    let first = text.lines().next().unwrap_or("").trim();
+    if first.is_empty() {
+        return name.to_string();
+    }
+    clip(first, SUMMARY_CHARS).0
+}
+
+fn result_value(block: &Map<String, Value>) -> Value {
+    let text = match block.get("content") {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter_map(|part| match part.get("type").and_then(Value::as_str) {
+                Some("text") => part.get("text").and_then(Value::as_str).map(str::to_string),
+                Some("image") => Some("[이미지]".to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    let (text, truncated) = clip(&text, RESULT_CHARS);
+    json!({"text": text, "truncated": truncated, "error": block.get("is_error").and_then(Value::as_bool).unwrap_or(false)})
+}
+
+/// What the person typed, or `None` for text the program wrote into a user turn.
+fn user_text(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(name) = between(trimmed, "<command-name>", "</command-name>") {
+        let args = between(trimmed, "<command-args>", "</command-args>").unwrap_or("").trim();
+        return Some(if args.is_empty() { name.trim().to_string() } else { format!("{} {args}", name.trim()) });
+    }
+    const HARNESS: [&str; 6] = [
+        "<system-reminder>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>",
+        "<task-notification>", "<command-message>",
+    ];
+    if HARNESS.iter().any(|tag| trimmed.starts_with(tag)) {
+        return None;
+    }
+    Some(text.to_string())
+}
+
+fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let start = text.find(open)? + open.len();
+    let end = text[start..].find(close)? + start;
+    Some(&text[start..end])
+}
+
+fn questions(input: &Value) -> Value {
+    let list = input.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
+    Value::Array(
+        list.iter()
+            .map(|q| {
+                let options = q.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
+                json!({
+                    "question": text_of(q, "question"),
+                    "options": options.iter().map(|o| json!({"label": text_of(o, "label"), "description": text_of(o, "description")})).collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// A quick look for `"type":"user"` or `"type":"assistant"` anywhere in the line, with or
+/// without spaces around the colon. Lines without it cannot be conversation lines.
+fn mentions_conversation_type(line: &[u8]) -> bool {
+    memchr::memmem::find_iter(line, b"\"type\"").any(|at| {
+        let rest = &line[at + 6..];
+        let skip = |bytes: &[u8]| bytes.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(bytes.len());
+        let rest = &rest[skip(rest)..];
+        let Some(rest) = rest.strip_prefix(b":") else { return false };
+        let rest = &rest[skip(rest)..];
+        rest.starts_with(b"\"user\"") || rest.starts_with(b"\"assistant\"")
+    })
+}
+
+/// The visible parts of one transcript line. Lines that are not conversation give nothing.
+fn parse_line(line: &[u8]) -> Vec<Part> {
+    // Most lines are bookkeeping, some of them megabytes long. Skip those without parsing.
+    if !mentions_conversation_type(line) {
+        return Vec::new();
+    }
+    let Ok(Value::Object(record)) = serde_json::from_slice::<Value>(line) else { return Vec::new() };
+    let kind = match record.get("type").and_then(Value::as_str) {
+        Some("user") => "user",
+        Some("assistant") => "assistant",
+        _ => return Vec::new(),
+    };
+    let flag = |name: &str| record.get(name).and_then(Value::as_bool).unwrap_or(false);
+    if flag("isSidechain") || flag("isMeta") || flag("isCompactSummary") {
+        return Vec::new();
+    }
+    let uuid = record.get("uuid").and_then(Value::as_str).unwrap_or("");
+    let ts = record.get("timestamp").cloned().unwrap_or(Value::Null);
+    let Some(content) = record.get("message").and_then(|m| m.get("content")) else { return Vec::new() };
+
+    let mut parts = Vec::new();
+    let text_item = |index: usize, kind: &str, text: String| {
+        Part::Item(json!({"id": format!("{uuid}:{index}"), "ts": ts, "kind": kind, "text": text}))
+    };
+    match content {
+        Value::String(text) if kind == "user" => {
+            if let Some(text) = user_text(text) {
+                parts.push(text_item(0, "user", text));
+            }
+        }
+        Value::Array(blocks) => {
+            for (index, block) in blocks.iter().enumerate() {
+                let Some(block) = block.as_object() else { continue };
+                let field = |name: &str| block.get(name).and_then(Value::as_str).unwrap_or("");
+                match (kind, field("type")) {
+                    ("user", "text") => {
+                        if let Some(text) = user_text(field("text")) {
+                            parts.push(text_item(index, "user", text));
+                        }
+                    }
+                    ("user", "tool_result") => {
+                        parts.push(Part::Result { tool: field("tool_use_id").to_string(), result: result_value(block) });
+                    }
+                    ("assistant", "text") if !field("text").trim().is_empty() => {
+                        parts.push(text_item(index, "assistant", field("text").to_string()));
+                    }
+                    ("assistant", "thinking") if !field("thinking").trim().is_empty() => {
+                        parts.push(text_item(index, "thinking", field("thinking").to_string()));
+                    }
+                    ("assistant", "tool_use") => {
+                        let name = field("name");
+                        let input = block.get("input").cloned().unwrap_or(Value::Null);
+                        let id = field("id");
+                        parts.push(Part::Item(if name == "AskUserQuestion" {
+                            json!({"id": id, "ts": ts, "kind": "question", "prompts": questions(&input), "answered": false})
+                        } else {
+                            json!({
+                                "id": id, "ts": ts, "kind": "tool", "name": name, "summary": summary(name, &input),
+                                "input": shorten(&input), "result": Value::Null, "diff": diff(name, &input),
+                            })
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    parts
+}
+
+fn attach(item: &mut Value, result: Value) {
+    if item["kind"] == "question" {
+        item["answered"] = json!(true);
+    } else {
+        item["result"] = result;
+    }
+}
+
+/// Walks a file backwards one line at a time.
+struct Backwards {
+    file: File,
+    /// Start of the part of the file not yet read.
+    pos: u64,
+    /// Bytes from `pos` up to the line returned last.
+    buffer: Vec<u8>,
+    chunk: usize,
+    scanned: u64,
+}
+
+impl Backwards {
+    /// `end` must sit just after a newline, or be zero.
+    fn new(file: File, end: u64) -> Backwards {
+        Backwards { file, pos: end, buffer: Vec::new(), chunk: 64 * 1024, scanned: 0 }
+    }
+
+    /// The next line going backwards, with its position, or `None` at the start of the
+    /// file or once the scan limit is spent. A line longer than `MAX_LINE` is passed over.
+    fn next(&mut self) -> io::Result<Option<(u64, Vec<u8>)>> {
+        loop {
+            // Every page starts with a fresh budget larger than MAX_LINE, so a page always
+            // gets past at least one line before this stops it.
+            if self.scanned >= SCAN_LIMIT {
+                return Ok(None);
+            }
+            // The newline that ends the line before the one we want.
+            let body = self.buffer.strip_suffix(b"\n").unwrap_or(&self.buffer);
+            if let Some(newline) = body.iter().rposition(|b| *b == b'\n') {
+                let line = body[newline + 1..].to_vec();
+                let offset = self.pos + newline as u64 + 1;
+                self.buffer.truncate(newline + 1);
+                return Ok(Some((offset, line)));
+            }
+            if self.pos == 0 {
+                if self.buffer.is_empty() {
+                    return Ok(None);
+                }
+                let line = body.to_vec();
+                self.buffer.clear();
+                return Ok(Some((0, line)));
+            }
+            if body.len() > MAX_LINE {
+                self.skip_line()?;
+                continue;
+            }
+            let take = (self.chunk as u64).min(self.pos);
+            self.pos -= take;
+            self.scanned += take;
+            let mut joined = vec![0u8; take as usize];
+            self.file.seek(SeekFrom::Start(self.pos))?;
+            self.file.read_exact(&mut joined)?;
+            joined.extend_from_slice(&self.buffer);
+            self.buffer = joined;
+            // A long line would otherwise be re-copied once per small chunk.
+            self.chunk = (self.chunk * 2).min(1024 * 1024);
+        }
+    }
+
+    /// Moves to the start of the line the buffer is in the middle of, keeping none of it.
+    fn skip_line(&mut self) -> io::Result<()> {
+        let mut block = vec![0u8; 1024 * 1024];
+        self.buffer.clear();
+        while self.pos > 0 {
+            let take = (block.len() as u64).min(self.pos);
+            self.pos -= take;
+            self.scanned += take;
+            self.file.seek(SeekFrom::Start(self.pos))?;
+            self.file.read_exact(&mut block[..take as usize])?;
+            if let Some(newline) = block[..take as usize].iter().rposition(|b| *b == b'\n') {
+                self.buffer.extend_from_slice(&block[..=newline]);
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the unreturned part of the file ends: the cursor for the next page.
+    fn cursor(&self) -> u64 {
+        self.pos + self.buffer.len() as u64
+    }
+}
+
+/// The position just after the last newline of the file.
+fn complete_end(file: &mut File, len: u64) -> io::Result<u64> {
+    let mut end = len;
+    let mut block = [0u8; 64 * 1024];
+    while end > 0 {
+        let take = (block.len() as u64).min(end);
+        file.seek(SeekFrom::Start(end - take))?;
+        file.read_exact(&mut block[..take as usize])?;
+        if let Some(index) = block[..take as usize].iter().rposition(|b| *b == b'\n') {
+            return Ok(end - take + index as u64 + 1);
+        }
+        end -= take;
+        if len - end > SCAN_LIMIT {
+            break;
+        }
+    }
+    Ok(0)
+}
+
+/// The last `limit` visible items that end before `before` (or before the end of the file).
+pub fn read_tail(path: &Path, before: Option<u64>, limit: usize) -> io::Result<Page> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Page { items: Vec::new(), before: None, end: 0 })
+        }
+        Err(error) => return Err(error),
+    };
+    let len = file.metadata()?.len();
+    // A last line without its newline is still being written; leave it for later.
+    let end = complete_end(&mut file, len)?;
+    let start_at = before.map_or(end, |cursor| cursor.min(end));
+    let mut lines = Backwards::new(file, start_at);
+
+    let mut newest_first: Vec<Vec<Part>> = Vec::new();
+    let mut visible = 0;
+    let mut waiting: HashSet<String> = HashSet::new();
+    let mut extra = 0;
+    let mut reached_start = false;
+    loop {
+        if visible >= limit && (waiting.is_empty() || extra >= 200) {
+            break;
+        }
+        let Some((offset, line)) = lines.next()? else {
+            reached_start = lines.cursor() == 0;
+            break;
+        };
+        if visible >= limit {
+            extra += 1; // only still reading to find the tool a result belongs to
+        }
+        let parts = parse_line(&line);
+        for part in &parts {
+            match part {
+                Part::Item(item) => {
+                    visible += 1;
+                    if let Some(id) = item["id"].as_str() {
+                        waiting.remove(id);
+                    }
+                }
+                Part::Result { tool, .. } => {
+                    waiting.insert(tool.clone());
+                }
+            }
+        }
+        if !parts.is_empty() {
+            newest_first.push(parts);
+        }
+        if offset == 0 {
+            reached_start = true;
+            break;
+        }
+    }
+
+    let mut items: Vec<Value> = Vec::with_capacity(visible);
+    let mut by_tool: HashMap<String, usize> = HashMap::new();
+    for part in newest_first.into_iter().rev().flatten() {
+        match part {
+            Part::Item(item) => {
+                if matches!(item["kind"].as_str(), Some("tool") | Some("question")) {
+                    by_tool.insert(item["id"].as_str().unwrap_or("").to_string(), items.len());
+                }
+                items.push(item);
+            }
+            Part::Result { tool, result } => {
+                if let Some(index) = by_tool.get(&tool) {
+                    attach(&mut items[*index], result);
+                }
+            }
+        }
+    }
+    Ok(Page { items, before: if reached_start { None } else { Some(lines.cursor()) }, end })
+}
+
+/// Items in complete lines appended after `offset`, and the offset to continue from.
+///
+/// A tool's result arrives on a later line than the tool call. It is reported as
+/// `{"id": <tool id>, "patch": true, "result": …, "answered": true}` for the
+/// receiver to merge into the item it already has.
+pub fn read_new(path: &Path, offset: u64) -> io::Result<(Vec<Value>, u64)> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    if len < offset {
+        // Replaced by a shorter file. What it holds was never promised to this reader.
+        return Ok((Vec::new(), complete_end(&mut file, len)?));
+    }
+    let take = (len - offset).min(NEW_LIMIT);
+    let mut data = vec![0u8; take as usize];
+    file.seek(SeekFrom::Start(offset))?;
+    file.read_exact(&mut data)?;
+    let Some(last_newline) = data.iter().rposition(|b| *b == b'\n') else {
+        return Ok((Vec::new(), offset));
+    };
+    let mut items = Vec::new();
+    for line in data[..last_newline].split(|b| *b == b'\n') {
+        for part in parse_line(line) {
+            items.push(match part {
+                Part::Item(item) => item,
+                Part::Result { tool, result } => json!({"id": tool, "patch": true, "result": result, "answered": true}),
+            });
+        }
+    }
+    Ok((items, offset + last_newline as u64 + 1))
+}

@@ -26,6 +26,8 @@ struct ServeArgs {
     state_dir: Option<PathBuf>,
     #[arg(long)]
     claude_dir: Option<PathBuf>,
+    #[arg(long, hide = true, default_value = "/proc")]
+    proc_dir: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -47,6 +49,7 @@ impl ServeArgs {
             tmux_socket: self.tmux_socket.clone(),
             state_dir: self.state_dir.clone().unwrap_or_else(config::default_state_dir),
             claude_dir: self.claude_dir.clone().unwrap_or_else(config::default_claude_dir),
+            proc_dir: self.proc_dir.clone(),
         }
     }
 }

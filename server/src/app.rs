@@ -6,6 +6,7 @@ use axum::{middleware, Json, Router};
 use serde_json::{json, Value};
 
 use crate::auth::{Clock, Limiter};
+use crate::claude::Claude;
 use crate::config::Config;
 use crate::events::Hub;
 use crate::tmux::Tmux;
@@ -23,6 +24,7 @@ pub struct AppState {
     pub tmux: Tmux,
     pub hub: Arc<Hub>,
     pub terminals: Arc<Registry>,
+    pub claude: Arc<Claude>,
 }
 
 impl AppState {
@@ -30,6 +32,7 @@ impl AppState {
         let store = Store::open(&config.state_dir).map_err(|e| format!("cannot open the database: {e}"))?;
         let tmux = Tmux { bin: config.tmux.clone(), socket: config.tmux_socket.clone() };
         Ok(AppState {
+            claude: Arc::new(Claude::default()),
             terminals: Arc::new(Registry::new(tmux.clone())),
             tmux,
             hub: Arc::new(Hub::default()),
@@ -52,6 +55,7 @@ pub fn build(state: AppState) -> Router {
         .route("/api/health", get(health))
         .merge(api::auth::routes())
         .merge(api::tmux::routes())
+        .merge(api::panes::routes())
         .route("/ws/events", get(events::socket))
         .route("/ws/term", get(term::socket))
         .fallback(assets::serve)

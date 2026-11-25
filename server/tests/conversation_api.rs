@@ -1,0 +1,365 @@
+mod common;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use common::claude::{self as fake, *};
+use common::tmux::TestTmux;
+use common::{spawn_app_with, TestApp};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Message;
+
+struct World {
+    tmux: TestTmux,
+    app: TestApp,
+    client: reqwest::Client,
+}
+
+async fn world() -> World {
+    let tmux = TestTmux::start();
+    let socket = tmux.socket.clone();
+    let app = spawn_app_with(|config| config.tmux_socket = Some(socket)).await;
+    let client = app.login().await;
+    World { tmux, app, client }
+}
+
+impl World {
+    /// A new window running `program`; returns (pane id, pane process id).
+    fn pane(&self, name: &str, program: &str) -> (String, u32) {
+        self.tmux.run(&["new-window", "-d", "-t", "base:", "-n", name, program]);
+        let out = self.tmux.run(&["display-message", "-p", "-t", &format!("base:{name}"), "#{pane_id} #{pane_pid}"]);
+        let (id, pid) = out.split_once(' ').unwrap();
+        (id.to_string(), pid.parse().unwrap())
+    }
+
+    /// Pretends Claude Code runs in the pane; returns its transcript path.
+    fn claude(&self, pane_pid: u32, pid: u32, status: &str) -> PathBuf {
+        fake::running(self.app.claude_dir.path(), self.app.proc_dir.path(), pane_pid, pid, "/work/proj", &format!("sess-{pid}"), status)
+    }
+
+    fn pane_url(&self, pane: &str, rest: &str) -> String {
+        self.app.url(&format!("/api/panes/{}/{rest}", pane.replace('%', "%25")))
+    }
+
+    async fn conversation(&self, pane: &str) -> Value {
+        let response = self.client.get(self.pane_url(pane, "conversation")).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        response.json().await.unwrap()
+    }
+
+    async fn agent(&self, pane: &str) -> Value {
+        let snap: Value = self.client.get(self.app.url("/api/tmux")).send().await.unwrap().json().await.unwrap();
+        for session in snap["sessions"].as_array().unwrap() {
+            for window in session["windows"].as_array().unwrap() {
+                for p in window["panes"].as_array().unwrap() {
+                    if p["id"] == pane {
+                        return p["agent"].clone();
+                    }
+                }
+            }
+        }
+        panic!("pane {pane} is not in the snapshot");
+    }
+
+    async fn send(&self, pane: &str, text: &str) -> reqwest::Response {
+        self.client.post(self.pane_url(pane, "message")).json(&json!({"text": text})).send().await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn locate_follows_process_tree_to_sessions_file() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    // pane shell -> wrapper (5000) -> claude (4242)
+    let wrapper = w.app.proc_dir.path().join("5000");
+    std::fs::create_dir_all(&wrapper).unwrap();
+    std::fs::write(wrapper.join("stat"), format!("5000 (my (odd) sh) S {pane_pid} 5000 5000 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 123 0 0\n")).unwrap();
+    let transcript = w.claude(5000, 4242, "busy");
+    append_line(&transcript, &user("u1", "안녕하세요"));
+    let conversation = w.conversation(&pane).await;
+    assert_eq!(conversation["available"], true);
+    assert_eq!(conversation["items"][0]["text"], "안녕하세요");
+    assert_eq!(conversation["before"], Value::Null);
+}
+
+#[tokio::test]
+async fn locate_rejects_reused_pid() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &user("u1", "옛 세션"));
+    // The session file is left over from an earlier process that had the same number.
+    let stale = json!({"pid": 4242, "sessionId": "sess-4242", "cwd": "/work/proj", "procStart": "1", "status": "busy"});
+    std::fs::write(w.app.claude_dir.path().join("sessions/4242.json"), stale.to_string()).unwrap();
+    assert_eq!(w.conversation(&pane).await["available"], false);
+}
+
+#[tokio::test]
+async fn nearest_claude_wins_when_one_runs_inside_another() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let outer = w.claude(pane_pid, 4242, "busy");
+    let inner = w.claude(4242, 4300, "busy");
+    append_line(&outer, &user("u1", "바깥"));
+    append_line(&inner, &user("u2", "안쪽"));
+    assert_eq!(w.conversation(&pane).await["items"][0]["text"], "바깥");
+}
+
+#[tokio::test]
+async fn locate_falls_back_to_newest_transcript_in_cwd_slug() {
+    let w = world().await;
+    let work = tempfile::tempdir().unwrap();
+    let program = work.path().join("claude");
+    std::fs::copy("/bin/cat", &program).unwrap();
+    w.tmux.run(&["new-window", "-d", "-t", "base:", "-n", "f", "-c", work.path().to_str().unwrap(), program.to_str().unwrap()]);
+    let pane = w.tmux.run(&["display-message", "-p", "-t", "base:f", "#{pane_id}"]);
+    let project = w.app.claude_dir.path().join("projects").join(labdeck::claude::locate::slug(work.path().to_str().unwrap()));
+    std::fs::create_dir_all(&project).unwrap();
+    append_line(&project.join("old.jsonl"), &user("u1", "오래된 세션"));
+    fake::age(&project.join("old.jsonl"), 3600);
+    append_line(&project.join("new.jsonl"), &user("u2", "지금 세션"));
+    assert_eq!(w.conversation(&pane).await["items"][0]["text"], "지금 세션");
+    // Two sessions written to in the last minute: no way to tell which one this pane is.
+    append_line(&project.join("old.jsonl"), &user("u3", "다시 쓰임"));
+    assert_eq!(w.conversation(&pane).await["available"], false);
+}
+
+#[test]
+fn slug_replaces_every_non_alphanumeric_with_dash() {
+    assert_eq!(labdeck::claude::locate::slug("/home/u.x/my_proj 한"), "-home-u-x-my-proj--");
+}
+
+#[tokio::test]
+async fn conversation_reports_unavailable_for_plain_shell() {
+    let w = world().await;
+    let (pane, _) = w.pane("s", "/bin/sh");
+    let conversation = w.conversation(&pane).await;
+    assert_eq!(conversation, json!({"available": false, "state": null, "items": [], "before": null}));
+    assert_eq!(w.agent(&pane).await, Value::Null);
+}
+
+#[tokio::test]
+async fn conversation_pages_backwards_and_caps_the_limit() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    for n in 0..260 {
+        append_line(&transcript, &assistant(&format!("a{n}"), &format!("m{n}")));
+    }
+    let first: Value = w.client.get(w.pane_url(&pane, "conversation?limit=10")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 10);
+    assert_eq!(first["items"][9]["text"], "m259");
+    let cursor = first["before"].as_u64().unwrap();
+    let second: Value = w.client.get(w.pane_url(&pane, &format!("conversation?limit=10&before={cursor}"))).send().await.unwrap().json().await.unwrap();
+    assert_eq!(second["items"][9]["text"], "m249");
+    let capped: Value = w.client.get(w.pane_url(&pane, "conversation?limit=5000")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(capped["items"].as_array().unwrap().len(), 200);
+}
+
+#[tokio::test]
+async fn conversation_needs_login_and_a_well_formed_pane() {
+    let w = world().await;
+    let anonymous = w.app.client.get(w.pane_url("%0", "conversation")).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    let malformed = w.client.get(w.app.url("/api/panes/0;kill-server/conversation")).send().await.unwrap();
+    assert_eq!(malformed.status(), 400);
+    let missing = w.client.get(w.pane_url("%999", "conversation")).send().await.unwrap();
+    assert_eq!(missing.json::<Value>().await.unwrap()["available"], false);
+}
+
+#[tokio::test]
+async fn state_question() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &question("a1", "toolu_q", "같은 시드로 다시 돌릴까요?"));
+    assert_eq!(w.conversation(&pane).await["state"], "question");
+    let agent = w.agent(&pane).await;
+    assert_eq!(agent["kind"], "claude");
+    assert_eq!(agent["state"], "question");
+    assert_eq!(agent["summary"], "같은 시드로 다시 돌릴까요?");
+    assert!(agent["since"].as_i64().unwrap() > 1_600_000_000);
+    append_line(&transcript, &tool_result("u1", "toolu_q", "예", false));
+    assert_eq!(w.conversation(&pane).await["state"], "working");
+}
+
+#[tokio::test]
+async fn state_permission() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &tool_use("a1", "toolu_1", "Bash", json!({"command": "rm -rf build"})));
+    fake::age(&transcript, 10);
+    assert_eq!(w.conversation(&pane).await["state"], "working", "no menu on screen yet");
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "Do you want to proceed?"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "Enter"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "❯ 1. Yes"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "Enter"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "  2. No, and tell Claude what to do differently"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "Enter"]);
+    w.tmux.wait_for(&pane, "2. No");
+    assert_eq!(w.conversation(&pane).await["state"], "permission");
+    assert_eq!(w.agent(&pane).await["summary"], "rm -rf build");
+    // The same screen while the tool is still producing output is not a prompt.
+    append_line(&transcript, &json!({"type": "system", "uuid": "s1"}).to_string());
+    assert_eq!(w.conversation(&pane).await["state"], "working", "the transcript was written to a moment ago");
+}
+
+#[tokio::test]
+async fn state_done() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "idle");
+    append_line(&transcript, &user("u1", "정리해 줘"));
+    append_line(&transcript, &assistant("a1", "정리를 마쳤습니다.\n세부 내용은 아래와 같습니다."));
+    assert_eq!(w.conversation(&pane).await["state"], "working", "it may still be writing");
+    fake::age(&transcript, 10);
+    assert_eq!(w.conversation(&pane).await["state"], "done");
+    assert_eq!(w.agent(&pane).await["summary"], "정리를 마쳤습니다. 세부 내용은 아래와 같습니다.");
+    fake::set_status(w.app.claude_dir.path(), 4242, "/work/proj", "sess-4242", "busy");
+    assert_eq!(w.conversation(&pane).await["state"], "working", "the session says it is busy");
+}
+
+#[tokio::test]
+async fn state_working() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &user("u1", "시작"));
+    fake::age(&transcript, 60);
+    assert_eq!(w.conversation(&pane).await["state"], "working");
+    append_line(&transcript, &tool_use("a1", "toolu_1", "Bash", json!({"command": "make"})));
+    append_line(&transcript, &tool_result("u2", "toolu_1", "ok", false));
+    fake::age(&transcript, 60);
+    assert_eq!(w.conversation(&pane).await["state"], "working");
+}
+
+#[tokio::test]
+async fn message_is_pasted_and_submitted_when_working_or_done() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &assistant("a1", "네"));
+    let response = w.send(&pane, "첫 줄 $HOME\n둘째 줄").await;
+    assert_eq!(response.status(), 204);
+    w.tmux.wait_for(&pane, "둘째 줄");
+    // cat prints a line back only after Enter, so seeing it twice means it was submitted.
+    let screen = w.tmux.screen(&pane);
+    assert_eq!(screen.matches("둘째 줄").count(), 2, "{screen}");
+    assert!(screen.contains("첫 줄 $HOME"));
+}
+
+#[tokio::test]
+async fn message_is_409_in_question_or_permission_state() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &question("a1", "toolu_q", "계속할까요?"));
+    let response = w.send(&pane, "붙여 넣으면 안 되는 글").await;
+    assert_eq!(response.status(), 409);
+    assert_eq!(response.json::<Value>().await.unwrap()["error"], "needs_terminal");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!w.tmux.screen(&pane).contains("붙여"));
+}
+
+#[tokio::test]
+async fn message_is_409_when_claude_is_gone() {
+    let w = world().await;
+    let (pane, _) = w.pane("s", "cat");
+    let response = w.send(&pane, "rm -rf ~").await;
+    assert_eq!(response.status(), 409);
+    assert_eq!(response.json::<Value>().await.unwrap()["error"], "agent_gone");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!w.tmux.screen(&pane).contains("rm -rf"));
+}
+
+#[tokio::test]
+async fn message_rejects_empty_and_over_100k() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    w.claude(pane_pid, 4242, "busy");
+    assert_eq!(w.send(&pane, "").await.status(), 400);
+    assert_eq!(w.send(&pane, " \n ").await.status(), 400);
+    assert_eq!(w.send(&pane, &"가".repeat(100_001)).await.status(), 400);
+    let body_without_text = w.client.post(w.pane_url(&pane, "message")).json(&json!({})).send().await.unwrap();
+    assert_eq!(body_without_text.status(), 400);
+}
+
+#[tokio::test]
+async fn keys_endpoint_sends_escape_and_shift_tab() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat -v");
+    w.claude(pane_pid, 4242, "busy");
+    for (key, shown) in [("escape", "^["), ("shift-tab", "^[[Z")] {
+        let r = w.client.post(w.pane_url(&pane, "keys")).json(&json!({"key": key})).send().await.unwrap();
+        assert_eq!(r.status(), 204, "{key}");
+        w.tmux.run(&["send-keys", "-t", &pane, "Enter"]);
+        w.tmux.wait_for(&pane, shown);
+    }
+    let unknown = w.client.post(w.pane_url(&pane, "keys")).json(&json!({"key": "C-c"})).send().await.unwrap();
+    assert_eq!(unknown.status(), 400);
+    let (plain, _) = w.pane("s", "cat");
+    let gone = w.client.post(w.pane_url(&plain, "keys")).json(&json!({"key": "escape"})).send().await.unwrap();
+    assert_eq!(gone.status(), 409);
+}
+
+#[tokio::test]
+async fn events_push_new_items_for_watched_panes_only() {
+    let w = world().await;
+    let (watched, watched_pid) = w.pane("a", "cat");
+    let (other, other_pid) = w.pane("b", "cat");
+    let watched_file = w.claude(watched_pid, 4242, "busy");
+    let other_file = w.claude(other_pid, 4343, "busy");
+    append_line(&watched_file, &user("u0", "이미 있던 글"));
+    let mut ws = w.app.ws("/ws/events").await;
+    ws.send(Message::Text(json!({"type": "watch", "panes": [watched]}).to_string().into())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    append_line(&other_file, &assistant("b1", "보지 않는 pane"));
+    append_line(&watched_file, &tool_use("a1", "toolu_1", "Bash", json!({"command": "make"})));
+    append_line(&watched_file, &tool_result("u1", "toolu_1", "ok", false));
+
+    let mut frames: Vec<Value> = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while let Ok(Some(Ok(message))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        if let Message::Text(text) = message {
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["type"] == "conversation" {
+                frames.push(value);
+            }
+        }
+    }
+    assert!(frames.iter().all(|f| f["pane"] == watched), "{frames:?}");
+    assert!(frames.iter().all(|f| f["pane"] != other));
+    let items: Vec<&Value> = frames.iter().flat_map(|f| f["items"].as_array().unwrap()).collect();
+    assert_eq!(items.len(), 2, "only what was appended after watching began: {items:?}");
+    assert_eq!(items[0]["id"], "toolu_1");
+    assert_eq!(items[1]["patch"], true);
+}
+
+#[tokio::test]
+async fn snapshot_frames_carry_the_agent_state() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &user("u1", "시작"));
+    let mut ws = w.app.ws("/ws/events").await;
+    let agent_in = |frame: &Value| -> Value {
+        frame["snapshot"]["sessions"][0]["windows"].as_array().unwrap().iter().flat_map(|w| w["panes"].as_array().unwrap().clone()).find(|p| p["id"] == pane.as_str()).unwrap()["agent"].clone()
+    };
+    let first: Value = match ws.next().await.unwrap().unwrap() {
+        Message::Text(text) => serde_json::from_str(&text).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(agent_in(&first)["state"], "working");
+    append_line(&transcript, &question("a1", "toolu_q", "계속할까요?"));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        let message = tokio::time::timeout_at(deadline, ws.next()).await.expect("a frame with the new state").unwrap().unwrap();
+        if let Message::Text(text) = message {
+            let frame: Value = serde_json::from_str(&text).unwrap();
+            if frame["type"] == "tmux" && agent_in(&frame)["state"] == "question" {
+                break;
+            }
+        }
+    }
+}
