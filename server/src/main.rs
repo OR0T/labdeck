@@ -85,6 +85,7 @@ impl ServeArgs {
             state_dir: self.state_dir.clone().unwrap_or_else(config::default_state_dir),
             claude_dir: self.claude_dir.clone().unwrap_or_else(config::default_claude_dir),
             proc_dir: self.proc_dir.clone(),
+            home: config::home(),
             ping: config::PING,
         }
     }

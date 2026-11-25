@@ -27,6 +27,7 @@ argon2 = "0.5"
 sha2 = "0.10"
 base64 = "0.22"
 memchr = "2"
+futures-util = "0.3"
 libc = "0.2"
 
 [dev-dependencies]

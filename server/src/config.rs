@@ -9,6 +9,8 @@ pub struct Config {
     pub claude_dir: PathBuf,
     /// Where process information is read from; `/proc` except in tests.
     pub proc_dir: PathBuf,
+    /// Where the file browser starts.
+    pub home: PathBuf,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
 }
