@@ -87,6 +87,10 @@ impl ServeArgs {
             proc_dir: self.proc_dir.clone(),
             home: config::home(),
             upload_limit: config::UPLOAD_LIMIT,
+            nvidia_smi: config::find_nvidia_smi(),
+            gpu_wait: config::GPU_WAIT,
+            disks: config::default_disks(),
+            sample_gap: config::SAMPLE_GAP,
             ping: config::PING,
         }
     }

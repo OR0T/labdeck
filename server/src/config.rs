@@ -13,12 +13,35 @@ pub struct Config {
     pub home: PathBuf,
     /// The largest file that may be uploaded into a folder, in bytes.
     pub upload_limit: u64,
+    /// The `nvidia-smi` to ask about GPUs, if the machine has one.
+    pub nvidia_smi: Option<PathBuf>,
+    /// How long `nvidia-smi` may take before the answer goes out without GPUs.
+    pub gpu_wait: std::time::Duration,
+    /// Folders whose file systems are reported.
+    pub disks: Vec<PathBuf>,
+    /// The pause between two readings when there is no earlier one to compare with.
+    pub sample_gap: std::time::Duration,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
 }
 
 pub const UPLOAD_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 pub const PING: std::time::Duration = std::time::Duration::from_secs(15);
+
+pub const GPU_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+pub const SAMPLE_GAP: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// `LABDECK_NVIDIA_SMI` if set (empty means none), else the first `nvidia-smi` on `PATH`.
+pub fn find_nvidia_smi() -> Option<PathBuf> {
+    if let Some(given) = std::env::var_os("LABDECK_NVIDIA_SMI") {
+        return (!given.is_empty()).then(|| PathBuf::from(given));
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join("nvidia-smi")).find(|path| path.is_file())
+}
+
+pub fn default_disks() -> Vec<PathBuf> {
+    vec![home(), PathBuf::from("/scratch"), PathBuf::from("/tmp")]
+}
 
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())

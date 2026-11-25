@@ -25,6 +25,7 @@ pub struct AppState {
     pub hub: Arc<Hub>,
     pub terminals: Arc<Registry>,
     pub claude: Arc<Claude>,
+    pub machine: Arc<crate::machine::Sampler>,
     /// Bumped whenever a device is signed out, so its open sockets find out at once.
     pub sign_outs: tokio::sync::watch::Sender<u64>,
 }
@@ -35,6 +36,7 @@ impl AppState {
         let tmux = Tmux { bin: config.tmux.clone(), socket: config.tmux_socket.clone() };
         Ok(AppState {
             claude: Arc::new(Claude::default()),
+            machine: Arc::default(),
             sign_outs: tokio::sync::watch::Sender::new(0),
             terminals: Arc::new(Registry::new(tmux.clone())),
             tmux,
@@ -61,6 +63,7 @@ pub fn build(state: AppState) -> Router {
         .merge(api::auth::routes())
         .merge(api::commands::routes())
         .merge(api::files::routes())
+        .merge(api::machine::routes())
         .merge(api::tmux::routes())
         .merge(api::panes::routes())
         .route("/ws/events", get(events::socket))
