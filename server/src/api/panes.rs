@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/panes/{pane}/conversation", get(conversation))
         .route("/api/panes/{pane}/message", post(message))
         .route("/api/panes/{pane}/keys", post(keys))
+        .route("/api/panes/{pane}/commands", get(commands))
 }
 
 #[derive(Deserialize)]
@@ -120,4 +121,13 @@ async fn keys(
     }
     ops::send_key(&state.tmux, &pane, key).await.map_err(tmux_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What can follow a slash in a message to the session in this pane.
+async fn commands(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>) -> Json<Value> {
+    let folder = state.tmux.run(&["display-message", "-p", "-t", pane.as_str(), "#{pane_current_path}"]).await.ok();
+    let folder = folder.map(|out| std::path::PathBuf::from(out.trim_end_matches('\n'))).filter(|path| path.is_absolute());
+    let claude_dir = state.config.claude_dir.clone();
+    let found = tokio::task::spawn_blocking(move || claude::commands::find(&claude_dir, folder.as_deref())).await.unwrap_or_default();
+    Json(json!(found))
 }

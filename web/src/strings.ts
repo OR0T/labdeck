@@ -114,6 +114,7 @@ export const strings = {
     send: "보내기",
     stop: "중단",
     mode: "모드 바꾸기",
+    suggestions: "명령 추천",
     attach: "첨부",
     attachLabel: "파일 첨부",
     attaching: (name: string) => `${name} 올리는 중…`,

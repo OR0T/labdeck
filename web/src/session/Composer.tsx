@@ -4,6 +4,7 @@ import { readPref, removePref, writePref } from "../prefs";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { currentHeights, enterSends } from "./enter";
+import { complete, rank, slashToken, type SlashCommand, type SlashToken } from "./slash";
 
 const t = strings.chat;
 const MAX_LINES = 8;
@@ -38,6 +39,33 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
     const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
     el.style.height = `${Math.min(el.scrollHeight, line * MAX_LINES + padding)}px`;
   }, [text, state]);
+
+  // Asked for once per pane, the first time a slash is typed.
+  const commands = useRef<Promise<SlashCommand[]> | null>(null);
+  const [offer, setOffer] = useState<{ token: SlashToken; list: SlashCommand[] } | null>(null);
+
+  function suggest(value: string, caret: number) {
+    const token = slashToken(value, caret);
+    if (!token) return setOffer(null);
+    commands.current ??= api.get<SlashCommand[]>(`/api/panes/${idPath(pane)}/commands`).catch(() => []);
+    void commands.current.then((all) => {
+      // The box may have changed while the list was on its way.
+      const el = box.current;
+      const now = el ? slashToken(el.value, el.selectionStart) : null;
+      setOffer(now ? { token: now, list: rank(all, now.query) } : null);
+    });
+  }
+
+  function pick(name: string) {
+    if (!offer) return;
+    const next = complete(text, offer.token, name);
+    change(next.text);
+    setOffer(null);
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(next.caret, next.caret);
+    });
+  }
 
   function change(value: string) {
     setText(value);
@@ -118,6 +146,17 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
           {error}
         </div>
       )}
+      {offer && offer.list.length > 0 && (
+        <div className="slash-list" role="listbox" aria-label={t.suggestions}>
+          {offer.list.map((command) => (
+            // Chosen on pointer down, before the box loses focus and the list closes.
+            <button key={command.name} role="option" aria-selected={false} onPointerDown={(e) => e.preventDefault()} onClick={() => pick(command.name)}>
+              <span className="num">/{command.name}</span>
+              <span className="ellipsis">{command.description}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="composer-row">
         <textarea
           ref={box}
@@ -125,8 +164,12 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
           aria-label={t.message}
           placeholder={t.messageHint}
           value={text}
-          onChange={(e) => change(e.target.value)}
+          onChange={(e) => {
+            change(e.target.value);
+            suggest(e.target.value, e.target.selectionStart);
+          }}
           onKeyDown={onKey}
+          onBlur={() => setTimeout(() => setOffer(null), 150)}
         />
         <button className="btn primary send" disabled={busy || !!attaching || !text.trim()} onClick={send}>
           {t.send}

@@ -1,5 +1,6 @@
 //! Reading what Claude Code writes under `~/.claude`.
 
+pub mod commands;
 pub mod locate;
 pub mod status;
 pub mod transcript;

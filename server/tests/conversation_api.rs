@@ -388,3 +388,51 @@ async fn snapshot_frames_carry_the_agent_state() {
         }
     }
 }
+
+#[tokio::test]
+async fn commands_lists_project_user_plugin_and_builtin_entries() {
+    let w = world().await;
+    let project = tempfile::tempdir().unwrap();
+    let write = |path: PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let claude = w.app.claude_dir.path();
+    write(project.path().join(".claude/commands/deploy.md"), "---\ndescription: \"스테이징에 올린다\"\n---\n본문\n");
+    write(project.path().join(".claude/commands/db/migrate.md"), "no front matter here\n");
+    write(project.path().join(".claude/skills/review/SKILL.md"), "---\nname: review\ndescription: Review the diff\n---\n");
+    write(claude.join("commands/cc-restart.md"), "---\ndescription: Restart\n---\n");
+    write(claude.join("commands/deploy.md"), "---\ndescription: the user's own deploy, hidden by the project's\n---\n");
+    write(claude.join("skills/paper-review/SKILL.md"), "---\ndescription: Review a paper\n---\n");
+    write(claude.join("skills/not-a-skill/notes.md"), "x");
+    write(claude.join("plugins/cache/market/superpowers/7.0.0/skills/brainstorming/SKILL.md"), "---\ndescription: old\n---\n");
+    write(claude.join("plugins/cache/market/superpowers/7.0.2/skills/brainstorming/SKILL.md"), "---\ndescription: new\n---\n");
+    write(claude.join("plugins/cache/market/superpowers/7.0.2/commands/plan.md"), "---\ndescription: Plan it\n---\n");
+    let older = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::open(claude.join("plugins/cache/market/superpowers/7.0.0")).unwrap().set_modified(older).unwrap();
+    w.tmux.run(&["new-window", "-d", "-t", "base:", "-n", "p", "-c", project.path().to_str().unwrap(), "cat"]);
+    let pane = w.tmux.run(&["display-message", "-p", "-t", "base:p", "#{pane_id}"]).trim().to_string();
+
+    let response = w.client.get(w.pane_url(&pane, "commands")).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let found: Vec<Value> = response.json().await.unwrap();
+    let get = |name: &str| found.iter().find(|c| c["name"] == name).unwrap_or_else(|| panic!("no {name} in {found:?}"));
+    assert_eq!(get("deploy"), &json!({"name": "deploy", "description": "스테이징에 올린다", "source": "project"}));
+    assert_eq!(get("db:migrate")["description"], "");
+    assert_eq!(get("review")["source"], "project");
+    assert_eq!(get("cc-restart")["source"], "user");
+    assert_eq!(get("paper-review")["description"], "Review a paper");
+    assert_eq!(get("superpowers:brainstorming"), &json!({"name": "superpowers:brainstorming", "description": "new", "source": "plugin"}));
+    assert_eq!(get("superpowers:plan")["source"], "plugin");
+    assert_eq!(get("clear")["source"], "builtin");
+    assert!(!found.iter().any(|c| c["name"] == "not-a-skill"));
+    assert_eq!(found.iter().filter(|c| c["name"] == "deploy").count(), 1);
+    let names: Vec<&str> = found.iter().map(|c| c["name"].as_str().unwrap()).collect();
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted);
+
+    assert_eq!(w.app.client.get(w.pane_url(&pane, "commands")).send().await.unwrap().status(), 401);
+    let gone: Vec<Value> = w.client.get(w.pane_url("%999", "commands")).send().await.unwrap().json().await.unwrap();
+    assert!(gone.iter().all(|c| c["source"] != "project"), "a pane that is gone still gets the user's commands");
+}

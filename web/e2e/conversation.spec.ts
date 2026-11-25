@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { age, append, expect, say, test, type Lab } from "./fixtures";
 
 const list = (page: Page) => page.getByTestId("conversation-list");
@@ -234,4 +235,27 @@ test("attaching files stores them on the server and adds their paths to the mess
   expect(readFileSync(paths[1], "utf8")).toBe("LOG-TWO");
   expect(paths[0].startsWith(lab.dir)).toBe(true);
   await expect(page.getByRole("button", { name: "보내기" })).toBeEnabled();
+});
+
+test("a slash suggests commands and a tap completes the name", async ({ lab, signedIn: page }) => {
+  mkdirSync(join(lab.claudeDir, "commands"), { recursive: true });
+  writeFileSync(join(lab.claudeDir, "commands", "deploy-staging.md"), "---\ndescription: 스테이징에 올린다\n---\n");
+  append(lab.claude("main:0.0"), say.assistant("준비됐습니다."));
+  await open(lab, page);
+  const options = page.getByRole("listbox", { name: "명령 추천" }).getByRole("option");
+  await expect(options).toHaveCount(0);
+  await box(page).click();
+  await page.keyboard.type("/");
+  await expect(options.first()).toBeVisible();
+  expect(await options.count()).toBeLessThanOrEqual(8);
+  await page.keyboard.type("dep");
+  await expect(options).toHaveCount(1);
+  await expect(options.first()).toContainText("/deploy-staging");
+  await expect(options.first()).toContainText("스테이징에 올린다");
+  await options.first().click();
+  await expect(box(page)).toHaveValue("/deploy-staging ");
+  await expect(box(page)).toBeFocused();
+  await expect(options).toHaveCount(0);
+  await page.keyboard.type("지금");
+  await expect(box(page)).toHaveValue("/deploy-staging 지금");
 });
