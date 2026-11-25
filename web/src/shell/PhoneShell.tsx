@@ -4,7 +4,8 @@ import "./shell.css";
 
 export function PhoneShell() {
   // Inside a session the whole screen belongs to it; the way out is its back button.
-  const inSession = useLocation().pathname.startsWith("/s/");
+  const path = useLocation().pathname;
+  const inSession = path.startsWith("/s/") || path === "/reviews/open";
   return (
     <div className="shell phone">
       <main className={inSession ? "shell-main" : "shell-main with-tabs"}>
@@ -18,6 +19,7 @@ export function PhoneShell() {
           <NavLink to="/sessions">{strings.nav.sessions}</NavLink>
           <NavLink to="/files">{strings.nav.files}</NavLink>
           <NavLink to="/machine">{strings.nav.machine}</NavLink>
+          <NavLink to="/reviews">{strings.nav.reviews}</NavLink>
         </nav>
       )}
     </div>

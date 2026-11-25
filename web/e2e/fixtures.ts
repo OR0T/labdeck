@@ -1,6 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -139,6 +139,20 @@ export class Lab {
     );
     writeFileSync(join(dir, "status"), `Name:\t${comm}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
     writeFileSync(join(dir, "cmdline"), (p.command ?? [comm]).map((part) => `${part}\0`).join(""));
+  }
+
+  /** A review server (tex-mcp or html-mcp) of mine, listening on a loopback port. */
+  review(pid: number, comm: "tex-mcp" | "html-mcp", port: number) {
+    this.process({ pid, comm });
+    const inode = 5000 + pid;
+    mkdirSync(join(this.procDir, String(pid), "fd"), { recursive: true });
+    symlinkSync(`socket:[${inode}]`, join(this.procDir, String(pid), "fd", "3"));
+    mkdirSync(join(this.procDir, "net"), { recursive: true });
+    const hex = port.toString(16).toUpperCase().padStart(4, "0");
+    appendFileSync(
+      join(this.procDir, "net", "tcp"),
+      `   0: 0100007F:${hex} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  ${process.getuid!()}        0 ${inode} 1 0000000000000000 100 0 0 10 0\n`,
+    );
   }
 
   /** The process ends. */

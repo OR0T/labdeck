@@ -1,0 +1,74 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, test } from "./fixtures";
+
+/** A stand-in for tex-mcp-web: a summary, and a page to show in the frame. */
+function fakePaper(): Promise<Server> {
+  const server = createServer((request, response) => {
+    if (request.url === "/paper") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ main_file: "main.tex", watch_dir: "/work/papers/fusion cell", compiling: false, comments: { open: 3, resolved: 1, archived: 0, stale: 0 } }));
+    } else {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end("<!doctype html><title>paper</title><h1>가짜 논문 검토 화면</h1>");
+    }
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+/** A port on which nothing listens. */
+async function deadPort(): Promise<number> {
+  const server = await fakePaper();
+  const port = (server.address() as AddressInfo).port;
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+test("lists review servers and opens one inside the app", async ({ lab, signedIn: page }) => {
+  const server = await fakePaper();
+  try {
+    const port = (server.address() as AddressInfo).port;
+    lab.review(100, "tex-mcp", port);
+    await page.goto(lab.url);
+    await page.getByRole("link", { name: "검토", exact: true }).click();
+    await expect(page).toHaveURL(/\/reviews$/);
+    const row = page.getByTestId("review").filter({ hasText: "main.tex" });
+    await expect(row).toContainText("논문");
+    await expect(row).toContainText("…/papers/fusion cell");
+    await expect(row).toContainText("댓글 3");
+    await expect(row).toContainText(String(port));
+    await row.getByRole("link").click();
+
+    await expect(page).toHaveURL(/\/reviews\/open\?/);
+    await expect(page.getByRole("heading", { name: "main.tex" })).toBeVisible();
+    await expect(page.frameLocator('iframe[title="main.tex"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
+    const host = new URL(lab.url).hostname;
+    await expect(page.getByRole("link", { name: "새 탭에서 열기" })).toHaveAttribute("href", `http://${host}:${port}/`);
+    // On a wide screen the sidebar has a link of the same name; this is the way back above the frame.
+    await page.locator(".review-head").getByRole("link", { name: "검토", exact: true }).click();
+    await expect(page).toHaveURL(/\/reviews$/);
+  } finally {
+    server.close();
+  }
+});
+
+test("tells which port to forward when the review server cannot be reached", async ({ lab, signedIn: page }) => {
+  const port = await deadPort();
+  lab.review(200, "html-mcp", port);
+  await page.goto(`${lab.url}/reviews`);
+  // It does not answer the server either, so only its kind and port are known.
+  const row = page.getByTestId("review");
+  await expect(row).toContainText("슬라이드·보고서");
+  await expect(row).toContainText(String(port));
+  await row.getByRole("link").click();
+  const hint = page.getByRole("alert");
+  await expect(hint).toContainText(`포트 ${port}`);
+  await expect(hint).toContainText(`ssh -L ${port}:localhost:${port}`);
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "다시 확인" })).toBeVisible();
+});
+
+test("says so when no review server is running", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/reviews`);
+  await expect(page.getByText("돌고 있는 검토 서버가 없습니다")).toBeVisible();
+});

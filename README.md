@@ -81,6 +81,14 @@ them. Other users' command lines are never read.
 - "알림" on a job tells you, while the app is open, when that job has ended.
 - Jobs are not stopped from the app; use the pane's terminal.
 
+## Paper and slide review
+
+The "검토" screen lists the tex-mcp-web and html-mcp-web servers you have running, with their
+files, open comments and ports, and opens one inside the app. labdeck does not relay them: each
+is opened at its own port, so that port has to be forwarded from your device as well, for
+example `ssh -L 8770:localhost:8770 -L 8774:localhost:8774 you@server`. When a port is not
+forwarded, the screen says which one.
+
 ## What labdeck does to tmux
 
 - A terminal opened in "fit" mode resizes that tmux window to the browser's size, like attaching
