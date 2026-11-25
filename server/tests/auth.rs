@@ -20,7 +20,9 @@ async fn state_reports_unconfigured_then_configured() {
     let anonymous: Value = app.client.get(app.url("/api/auth/state")).send().await.unwrap().json().await.unwrap();
     assert_eq!(anonymous, json!({"configured": true, "authed": false}));
     let signed_in: Value = c.get(app.url("/api/auth/state")).send().await.unwrap().json().await.unwrap();
-    assert_eq!(signed_in, json!({"configured": true, "authed": true}));
+    assert_eq!(signed_in["authed"], json!(true));
+    // The server's name is shown on the home screen, and only to someone signed in.
+    assert!(!signed_in["host"].as_str().unwrap().trim().is_empty());
 }
 
 #[tokio::test]

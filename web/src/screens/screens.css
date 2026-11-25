@@ -74,3 +74,97 @@
 .group.settings-form > * + * {
   border-top: 0;
 }
+
+/* Dense rows: session lists, where many lines must fit. */
+.dense-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.dense-row .name {
+  font-weight: 700;
+  min-width: 0;
+}
+.dense-row .meta,
+.agent-card .meta {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dense-row .dot + .meta,
+.dense-row .name + .meta {
+  margin-left: auto;
+}
+.dense-row .when {
+  min-width: 64px;
+  text-align: right;
+}
+.search {
+  width: 100%;
+  min-height: 44px;
+  margin: 10px 0 12px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  font-size: 16px;
+}
+.search:focus {
+  outline: 2px solid var(--accent);
+}
+.empty-note {
+  color: var(--muted);
+  text-align: center;
+  padding: 32px 16px;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 72px 16px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.agent-card .top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-card .title {
+  font-weight: 700;
+  min-width: 0;
+}
+.agent-card .when {
+  margin-left: auto;
+}
+.agent-card .summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.agent-card .foot {
+  display: flex;
+  justify-content: flex-end;
+}
+/* Times carry Korean words, which the monospace face spaces badly. */
+.dense-row .when,
+.agent-card .when {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}

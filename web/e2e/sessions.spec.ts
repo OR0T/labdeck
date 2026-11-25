@@ -1,0 +1,200 @@
+import type { Locator, Page } from "@playwright/test";
+import { age, append, expect, say, test } from "./fixtures";
+
+async function longPress(page: Page, target: Locator) {
+  const box = (await target.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+}
+
+test("today shows waiting panes first and opens their conversation", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, say.user("실험을 돌려 주세요"), say.question("q1", "같은 시드로 다시 돌릴까요?", ["예", "아니오"]));
+  const waiting = page.getByRole("region", { name: "내 답을 기다림" });
+  await expect(waiting.getByText("main")).toBeVisible();
+  await expect(waiting.getByText("같은 시드로 다시 돌릴까요?")).toBeVisible();
+  await waiting.getByRole("link").first().click();
+  await expect(page).toHaveURL(/\/s\/main/);
+  const pane = lab.tmux("display-message", "-p", "-t", "main:0.0", "#{pane_id}");
+  await expect(page.getByTestId("conversation")).toHaveAttribute("data-pane", pane);
+});
+
+test("today lists what finished recently", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0", { status: "idle" });
+  append(transcript, say.user("표를 만들어 주세요"), say.assistant("표를 만들었습니다."));
+  age(transcript, 60);
+  const finished = page.getByRole("region", { name: "최근 끝난 것" });
+  await expect(finished.getByText("표를 만들었습니다.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "내 답을 기다림" })).toHaveCount(0);
+});
+
+test("today hides empty groups and shows an empty state", async ({ lab, signedIn: page }) => {
+  await expect(page.getByRole("region", { name: "최근 세션" }).getByText("main")).toBeVisible();
+  await expect(page.getByRole("region", { name: "내 답을 기다림" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "최근 끝난 것" })).toHaveCount(0);
+  lab.tmux("kill-server");
+  await expect(page.getByText("기다리는 일이 없습니다")).toBeVisible();
+  await expect(page.getByRole("region", { name: "최근 세션" })).toHaveCount(0);
+  await page.getByRole("link", { name: "세션 보기" }).click();
+  await expect(page).toHaveURL(/\/sessions$/);
+});
+
+test("the session list is dense and searchable", async ({ lab, signedIn: page }) => {
+  for (const name of ["paper-draft", "train-run", "notes"]) {
+    lab.tmux("new-session", "-d", "-s", name, "-n", "w", "/bin/sh");
+  }
+  await page.goto(`${lab.url}/sessions`);
+  const rows = page.getByTestId("session-row");
+  await expect(rows).toHaveCount(4);
+  for (const row of await rows.all()) {
+    const { height } = (await row.boundingBox())!;
+    expect(height).toBeGreaterThanOrEqual(48);
+    expect(height).toBeLessThanOrEqual(56);
+  }
+  await page.getByLabel("세션 찾기").fill("PAPER");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("paper-draft");
+  await rows.first().click();
+  await expect(page).toHaveURL(/\/s\/paper-draft/);
+});
+
+test("window and pane rows hide when there is only one", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "window" })).toHaveCount(0);
+  await expect(page.getByRole("tablist", { name: "pane" })).toHaveCount(0);
+});
+
+test("picking a window and then a pane updates the address and the body", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-window", "-d", "-t", "main", "-n", "logs", "/bin/sh");
+  lab.tmux("split-window", "-d", "-t", "main:logs", "/bin/sh");
+  const ids = lab.tmux("list-panes", "-t", "main:logs", "-F", "#{pane_id}").split("\n");
+  await page.goto(`${lab.url}/s/main`);
+  await page.getByRole("tablist", { name: "window" }).getByRole("tab", { name: /logs/ }).click();
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", ids[0]);
+  const panes = page.getByRole("tablist", { name: "pane" }).getByRole("tab");
+  await expect(panes).toHaveCount(2);
+  await panes.nth(1).click();
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", ids[1]);
+  await expect(page).toHaveURL(new RegExp(`p=${encodeURIComponent(ids[1])}`));
+  // Coming back later opens the pane that was looked at last.
+  await page.goto(`${lab.url}/sessions`);
+  await page.getByTestId("session-row").first().click();
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", ids[1]);
+});
+
+test("a waiting pane has a dot with an accessible name", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-window", "-d", "-t", "main", "-n", "agent", "/bin/sh");
+  const transcript = lab.claude("main:agent.0");
+  append(transcript, say.question("q1", "계속할까요?", ["예", "아니오"]));
+  await page.goto(`${lab.url}/s/main`);
+  const tab = page.getByRole("tablist", { name: "window" }).getByRole("tab", { name: /agent/ });
+  await expect(tab.getByRole("img", { name: "답을 기다림" })).toBeVisible();
+  await page.goto(`${lab.url}/sessions`);
+  await expect(page.getByTestId("session-row").getByRole("img", { name: "답을 기다림" })).toBeVisible();
+});
+
+test("the new window button adds a window", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-window", "-d", "-t", "main", "-n", "second", "/bin/sh");
+  await page.goto(`${lab.url}/s/main`);
+  const tabs = page.getByRole("tablist", { name: "window" }).getByRole("tab");
+  await expect(tabs).toHaveCount(2);
+  await page.getByRole("button", { name: "새 window" }).click();
+  await expect(tabs).toHaveCount(3);
+  expect(lab.tmux("list-windows", "-t", "main").split("\n")).toHaveLength(3);
+});
+
+test("long press on a window offers rename and close with a confirmation", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-window", "-d", "-t", "main", "-n", "logs", "/bin/sh");
+  await page.goto(`${lab.url}/s/main`);
+  const windows = page.getByRole("tablist", { name: "window" });
+  await longPress(page, windows.getByRole("tab", { name: /logs/ }));
+  await page.getByRole("button", { name: "이름 바꾸기" }).click();
+  await page.getByLabel("window 이름").fill("결과");
+  await page.getByRole("button", { name: "저장" }).click();
+  await expect(windows.getByRole("tab", { name: /결과/ })).toBeVisible();
+
+  await longPress(page, windows.getByRole("tab", { name: /결과/ }));
+  await page.getByRole("button", { name: "닫기" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("결과");
+  // Nothing is closed until the second answer.
+  expect(lab.tmux("list-windows", "-t", "main").split("\n")).toHaveLength(2);
+  await dialog.getByRole("button", { name: "취소" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(lab.tmux("list-windows", "-t", "main").split("\n")).toHaveLength(2);
+
+  await longPress(page, windows.getByRole("tab", { name: /결과/ }));
+  await page.getByRole("button", { name: "닫기" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "닫기" }).click();
+  await expect(windows).toHaveCount(0);
+  expect(lab.tmux("list-windows", "-t", "main").split("\n")).toHaveLength(1);
+});
+
+test("the new session dialog validates and creates", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/sessions`);
+  await page.getByRole("button", { name: "새 세션" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("이름").fill("bad.name");
+  await dialog.getByLabel("시작 폴더").fill(lab.dir);
+  await dialog.getByRole("button", { name: "만들기" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("마침표");
+  await dialog.getByLabel("이름").fill("exp-17");
+  await dialog.getByLabel("시작 폴더").fill("/no/such/folder");
+  await dialog.getByRole("button", { name: "만들기" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("폴더");
+  await dialog.getByLabel("시작 폴더").fill(lab.dir);
+  await dialog.getByRole("button", { name: "만들기" }).click();
+  await expect(page).toHaveURL(/\/s\/exp-17/);
+  expect(lab.tmux("list-sessions", "-F", "#{session_name}").split("\n")).toContain("exp-17");
+});
+
+test("deleting a session needs a confirmation", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-session", "-d", "-s", "scratch", "-n", "w", "/bin/sh");
+  await page.goto(`${lab.url}/s/scratch`);
+  await page.getByRole("button", { name: "세션 메뉴" }).click();
+  await page.getByRole("button", { name: "세션 삭제" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("scratch");
+  expect(lab.tmux("list-sessions", "-F", "#{session_name}").split("\n")).toContain("scratch");
+  await dialog.getByRole("button", { name: "삭제" }).click();
+  await expect(page).toHaveURL(/\/sessions$/);
+  await expect(page.getByTestId("session-row")).toHaveCount(1);
+  expect(lab.tmux("list-sessions", "-F", "#{session_name}").split("\n")).not.toContain("scratch");
+});
+
+test("a plain shell pane is a terminal without a chat toggle", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  await expect(page.getByRole("group", { name: "보기" })).toHaveCount(0);
+});
+
+test("a pane with an agent opens as a conversation and can switch to the terminal", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.user("안녕하세요"));
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("conversation")).toBeVisible();
+  const toggle = page.getByRole("group", { name: "보기" });
+  await toggle.getByRole("button", { name: "터미널" }).click();
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  await expect(page).toHaveURL(/view=term/);
+  await expect(toggle.getByRole("button", { name: "터미널" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a session that has gone says so and leads back", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/s/no-such-session`);
+  await expect(page.getByText("이 세션은 끝났습니다")).toBeVisible();
+  await page.getByRole("link", { name: "세션 목록으로" }).click();
+  await expect(page).toHaveURL(/\/sessions$/);
+});
+
+test("the tab bar is hidden inside a session on the phone", async ({ lab, signedIn: page }, info) => {
+  test.skip(info.project.name !== "phone", "only the phone has a tab bar");
+  await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "주 메뉴" })).toHaveCount(0);
+  await page.getByRole("link", { name: "뒤로" }).click();
+  await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
+});

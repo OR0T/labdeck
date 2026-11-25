@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, UNAUTHORIZED } from "./api";
 import { EventsProvider, useEvents } from "./events-context";
+import { HostContext } from "./host";
 import { Login } from "./screens/Login";
 import { PhoneShell } from "./shell/PhoneShell";
 import { useWide } from "./shell/useWide";
@@ -12,11 +13,13 @@ import "./ui.css";
 // Each screen is fetched when first opened, so the first paint stays small.
 const Today = lazy(() => import("./screens/Today"));
 const Sessions = lazy(() => import("./screens/Sessions"));
+const SessionView = lazy(() => import("./screens/SessionView"));
 const Settings = lazy(() => import("./screens/Settings").then((m) => ({ default: m.Settings })));
 
 interface AuthState {
   configured: boolean;
   authed: boolean;
+  host?: string;
 }
 
 export function App() {
@@ -50,6 +53,7 @@ function Gate() {
         configured={auth.configured}
         onSignedIn={() => {
           setAuth({ configured: true, authed: true });
+          check(); // learns the server's name, which is only told to someone signed in
           navigate((location.state as { from?: string } | null)?.from ?? "/", { replace: true });
         }}
       />
@@ -57,9 +61,11 @@ function Gate() {
   }
   if (location.pathname === "/login") return <Navigate to="/" replace />;
   return (
-    <EventsProvider>
-      <Signed onSignedOut={() => setAuth({ configured: true, authed: false })} />
-    </EventsProvider>
+    <HostContext.Provider value={auth.host ?? ""}>
+      <EventsProvider>
+        <Signed onSignedOut={() => setAuth({ configured: true, authed: false })} />
+      </EventsProvider>
+    </HostContext.Provider>
   );
 }
 
@@ -73,6 +79,7 @@ function Signed({ onSignedOut }: { onSignedOut: () => void }) {
           <Route element={wide ? <WideShell /> : <PhoneShell />}>
             <Route index element={<Today />} />
             <Route path="sessions" element={<Sessions />} />
+            <Route path="s/:session" element={<SessionView />} />
             <Route path="settings" element={<Settings onSignedOut={onSignedOut} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

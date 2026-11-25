@@ -67,7 +67,11 @@ async fn verify(password: String, stored: String) -> bool {
 async fn state(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let configured = state.store.meta("password_hash").map_err(db)?.is_some();
     let authed = auth::device_from_headers(&state, &headers).is_some();
-    Ok(Json(json!({"configured": configured, "authed": authed})))
+    if !authed {
+        return Ok(Json(json!({"configured": configured, "authed": false})));
+    }
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    Ok(Json(json!({"configured": configured, "authed": true, "host": host.trim()})))
 }
 
 #[derive(Deserialize)]

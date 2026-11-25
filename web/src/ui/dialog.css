@@ -1,0 +1,77 @@
+.veil {
+  position: fixed;
+  inset: 0;
+  background: rgba(24, 32, 38, 0.38);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 60;
+}
+.veil.bottom {
+  align-items: flex-end;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.dialog {
+  width: 100%;
+  max-width: 400px;
+  background: var(--surface);
+  border-radius: var(--radius-group);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 16px 48px rgba(24, 32, 38, 0.22);
+}
+.dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+.dialog p {
+  margin: 0;
+  color: var(--muted);
+}
+.dialog .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sheet {
+  width: 100%;
+  max-width: 400px;
+  background: var(--surface);
+  border-radius: var(--radius-group);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 16px 48px rgba(24, 32, 38, 0.22);
+}
+.sheet .sheet-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 8px 12px 6px;
+}
+.sheet button {
+  min-height: 52px;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.sheet button:active {
+  background: var(--bg);
+}
+.sheet button.danger {
+  color: var(--danger);
+}
