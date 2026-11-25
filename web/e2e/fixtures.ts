@@ -1,6 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -67,7 +67,7 @@ export class Lab {
         "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir,
       ],
       // Its own home, so the file browser never starts in the real one.
-      { stdio: "ignore", env: { ...process.env, HOME: this.home } },
+      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_NVIDIA_SMI: this.fakeSmi() } },
     );
     for (let attempt = 0; attempt < 100; attempt++) {
       try {
@@ -96,6 +96,54 @@ export class Lab {
       data: { code: this.setupCode(), password: PASSWORD, remember: true },
     });
     expect(response.status()).toBe(204);
+  }
+
+  /** A stand-in for nvidia-smi that prints the files next to it; with empty files the machine has no GPU. */
+  private fakeSmi(): string {
+    const dir = join(this.dir, "smi");
+    const script = join(dir, "nvidia-smi");
+    if (!existsSync(script)) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "gpus"), "");
+      writeFileSync(join(dir, "apps"), "");
+      writeFileSync(script, '#!/bin/sh\ncase "$1" in --query-gpu=*) cat "$(dirname "$0")/gpus";; *) cat "$(dirname "$0")/apps";; esac\n', { mode: 0o755 });
+    }
+    return script;
+  }
+
+  /** What the made-up nvidia-smi answers: rows of GPUs, and rows of processes on them. */
+  gpus(gpus: string, apps = "") {
+    writeFileSync(join(this.dir, "smi", "gpus"), gpus);
+    writeFileSync(join(this.dir, "smi", "apps"), apps);
+  }
+
+  /** Writes a file of the made-up /proc. */
+  proc(name: string, text: string) {
+    writeFileSync(join(this.procDir, name), text);
+  }
+
+  /** Machine-wide CPU counters for two cores. */
+  cpu(user: number, system: number, idle: number) {
+    this.proc("stat", `cpu  ${user} 0 ${system} ${idle} 0 0 0 0 0 0\ncpu0 1 0 1 1 0 0 0 0 0 0\ncpu1 1 0 1 1 0 0 0 0 0 0\nbtime 1700000000\n`);
+  }
+
+  /** A process in the made-up /proc. */
+  process(p: { pid: number; comm?: string; group?: number; session?: number; foreground?: number; ticks?: number; start?: number; pages?: number; uid?: number; command?: string[] }) {
+    const dir = join(this.procDir, String(p.pid));
+    mkdirSync(dir, { recursive: true });
+    const comm = p.comm ?? "work";
+    const uid = p.uid ?? process.getuid!();
+    writeFileSync(
+      join(dir, "stat"),
+      `${p.pid} (${comm}) S 1 ${p.group ?? p.pid} ${p.session ?? p.pid} 34816 ${p.foreground ?? 0} 0 0 0 0 0 ${p.ticks ?? 0} 0 0 0 20 0 1 0 ${p.start ?? 100} 1000000 ${p.pages ?? 10} 0 0\n`,
+    );
+    writeFileSync(join(dir, "status"), `Name:\t${comm}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\n`);
+    writeFileSync(join(dir, "cmdline"), (p.command ?? [comm]).map((part) => `${part}\0`).join(""));
+  }
+
+  /** The process ends. */
+  endProcess(pid: number) {
+    rmSync(join(this.procDir, String(pid)), { recursive: true, force: true });
   }
 
   /** Pretends Claude Code runs in a pane; returns the transcript path to append to. */

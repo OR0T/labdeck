@@ -1,0 +1,156 @@
+.machine .stale {
+  opacity: 0.55;
+}
+.machine .num,
+.meter-value,
+.user-row .num,
+.job-meta {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.meter {
+  padding: 9px 16px 11px;
+}
+.meter-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+.meter-label {
+  font-weight: 700;
+  min-width: 0;
+}
+.meter-value {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.meter-detail {
+  color: var(--muted);
+  font-weight: 400;
+}
+.bar {
+  height: 6px;
+  margin-top: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  overflow: hidden;
+}
+.bar > div {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+.bar.high > div {
+  background: var(--waiting);
+}
+
+.gpu {
+  padding: 10px 0 6px;
+}
+.gpu .meter {
+  padding-top: 4px;
+  padding-bottom: 6px;
+}
+.gpu-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px 2px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.gpu-head .num {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--muted);
+}
+.gpu-name {
+  min-width: 0;
+}
+.gpu-users {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 16px 6px;
+}
+.chip {
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+}
+.chip.mine,
+.user-row.mine {
+  color: var(--accent);
+}
+
+.user-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px 84px 84px;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.user-row .num,
+.user-row.head span + span {
+  text-align: right;
+}
+.user-row .num {
+  font-size: 13px;
+  font-weight: 500;
+}
+.user-row.head {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 0;
+}
+.job-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 0 9px 16px;
+  color: inherit;
+  text-decoration: none;
+}
+.job-command {
+  font-family: var(--font-term);
+  font-size: 13px;
+  font-weight: 600;
+}
+.job-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.watch {
+  flex: none;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+.watch.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}

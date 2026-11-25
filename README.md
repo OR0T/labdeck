@@ -69,6 +69,18 @@ read or write, the same reach as the terminal. The app has no delete, rename or 
 
 File names and contents are not logged.
 
+## Server status and jobs
+
+The "서버" screen shows CPU, memory, disk and GPU use, totals per user, and your own jobs. A
+job is one process group of yours: the commands running in tmux panes, and heavy groups outside
+them. Other users' command lines are never read.
+
+- Nothing is measured unless the screen is open; then `/proc` and `nvidia-smi` are read every
+  five seconds. Set `LABDECK_NVIDIA_SMI=/path/to/nvidia-smi` if it is not on `PATH`, or to an
+  empty value to leave GPUs out.
+- "알림" on a job tells you, while the app is open, when that job has ended.
+- Jobs are not stopped from the app; use the pane's terminal.
+
 ## What labdeck does to tmux
 
 - A terminal opened in "fit" mode resizes that tmux window to the browser's size, like attaching

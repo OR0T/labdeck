@@ -1,0 +1,131 @@
+import type { Page } from "@playwright/test";
+import { expect, test, type Lab } from "./fixtures";
+
+const KB_PER_GIB = 1024 * 1024;
+
+function machine(lab: Lab) {
+  lab.cpu(100, 100, 800);
+  lab.proc("meminfo", `MemTotal: ${8 * KB_PER_GIB} kB\nMemAvailable: ${2 * KB_PER_GIB} kB\n`);
+  lab.proc("loadavg", "1.50 2.25 3.00 1/200 4242\n");
+}
+
+/** A job running in the pane main:0.0, with a worker. */
+function job(lab: Lab, ticks = 0) {
+  const shell = Number(lab.tmux("display-message", "-p", "-t", "main:0.0", "#{pane_pid}"));
+  lab.process({ pid: shell, comm: "sh", foreground: 500 });
+  lab.process({ pid: 500, comm: "python", group: 500, session: shell, foreground: 500, ticks, start: 200, pages: 100, command: ["python", "train.py", "--lr", "0.1"] });
+  lab.process({ pid: 501, comm: "python", group: 500, session: shell, foreground: 500, ticks, start: 210, pages: 50 });
+}
+
+const section = (page: Page, name: string) => page.getByRole("region", { name });
+
+test("shows CPU, memory, disks and GPUs", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  lab.gpus("0, GPU-aaa, NVIDIA GeForce RTX 2080 Ti, 37, 1024, 11264, 61\n", "GPU-aaa, 300, 1024\n");
+  lab.process({ pid: 300, uid: 4242 });
+  await page.goto(lab.url);
+  await page.getByRole("link", { name: "서버", exact: true }).click();
+  await expect(page).toHaveURL(/\/machine$/);
+
+  const use = section(page, "사용량");
+  await expect(use.getByTestId("meter-cpu")).toContainText("2코어");
+  await expect(use.getByTestId("meter-cpu")).toContainText("부하 1.50");
+  await expect(use.getByTestId("meter-memory")).toContainText("75%");
+  await expect(use.getByTestId("meter-memory")).toContainText("6.0 GB / 8.0 GB");
+  await expect(use.getByTestId("meter-disk").first()).toContainText(lab.home);
+  await expect(use.getByTestId("meter-disk").first()).toContainText("남음");
+
+  const gpu = section(page, "GPU");
+  await expect(gpu).toContainText("RTX 2080 Ti");
+  await expect(gpu).toContainText("37%");
+  await expect(gpu).toContainText("1.0 GB / 11 GB");
+  await expect(gpu).toContainText("61°C");
+  await expect(gpu).toContainText("4242");
+  await expect(section(page, "사용자")).toContainText("4242");
+
+  // The next reading shows how busy the CPU was in between.
+  lab.cpu(400, 200, 1000);
+  await expect(use.getByTestId("meter-cpu")).toContainText("67%", { timeout: 9000 });
+  await expect(use.getByRole("progressbar", { name: "CPU" })).toHaveAttribute("aria-valuenow", "67");
+});
+
+test("a machine without GPUs has no GPU section", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용량").getByTestId("meter-memory")).toContainText("75%");
+  await expect(section(page, "GPU")).toHaveCount(0);
+  await expect(section(page, "내 작업")).toContainText("돌고 있는 작업이 없습니다");
+});
+
+test("lists my jobs and opens the pane of one", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  job(lab);
+  await page.goto(`${lab.url}/machine`);
+  const row = section(page, "내 작업").getByTestId("job").filter({ hasText: "python train.py --lr 0.1" });
+  await expect(row).toContainText("main");
+  await expect(row).toContainText("프로세스 2개");
+  await row.getByRole("link").click();
+  await expect(page).toHaveURL(/\/s\/main/);
+  await expect(page.getByTestId("terminal")).toBeVisible();
+});
+
+test("stops asking while hidden and asks at once when shown again", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  let asked = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/machine") asked++;
+  });
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용량").getByTestId("meter-memory")).toContainText("75%");
+  const show = (state: string) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  await show("hidden");
+  const before = asked;
+  await page.waitForTimeout(6500);
+  expect(asked).toBe(before);
+  await show("visible");
+  await expect.poll(() => asked).toBe(before + 1);
+});
+
+test("keeps the last values when the server cannot be reached", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  await page.goto(`${lab.url}/machine`);
+  const memory = section(page, "사용량").getByTestId("meter-memory");
+  await expect(memory).toContainText("75%");
+  await page.route("**/api/machine", (route) => route.abort());
+  await expect(page.getByRole("alert")).toBeVisible({ timeout: 9000 });
+  await expect(memory).toContainText("75%");
+  await page.unroute("**/api/machine");
+  await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 9000 });
+});
+
+test("a watched job that ends raises a notice that opens its pane", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  job(lab);
+  await page.goto(`${lab.url}/machine`);
+  const row = section(page, "내 작업").getByTestId("job").filter({ hasText: "python train.py" });
+  const watch = row.getByRole("button", { name: "끝나면 알림" });
+  await expect(watch).toHaveAttribute("aria-pressed", "false");
+  await watch.click();
+  await expect(watch).toHaveAttribute("aria-pressed", "true");
+
+  await page.goto(`${lab.url}/settings`);
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId("notice")).toHaveCount(0);
+  lab.endProcess(500);
+  lab.endProcess(501);
+  const notice = page.getByTestId("notice");
+  await expect(notice).toContainText("끝남", { timeout: 15000 });
+  await expect(notice).toContainText("python train.py");
+  await notice.getByRole("link").click();
+  await expect(page).toHaveURL(/\/s\/main/);
+
+  // It is told once.
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "내 작업")).toContainText("돌고 있는 작업이 없습니다");
+  await page.waitForTimeout(11000);
+  await expect(page.getByTestId("notice")).toHaveCount(0);
+});
