@@ -1,0 +1,39 @@
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub port: u16,
+    pub tmux: PathBuf,
+    pub tmux_socket: Option<String>,
+    pub state_dir: PathBuf,
+    pub claude_dir: PathBuf,
+}
+
+pub fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
+pub fn default_state_dir() -> PathBuf {
+    home().join(".local/share/labdeck")
+}
+
+pub fn default_claude_dir() -> PathBuf {
+    home().join(".claude")
+}
+
+/// Creates the state directory (owner-only) and returns this installation's id.
+pub fn prepare_state_dir(dir: &std::path::Path) -> std::io::Result<String> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let file = dir.join("instance-id");
+    if let Ok(id) = std::fs::read_to_string(&file) {
+        let id = id.trim().to_string();
+        if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(id);
+        }
+    }
+    let id = hex::encode(rand::random::<[u8; 16]>());
+    std::fs::write(&file, &id)?;
+    Ok(id)
+}
