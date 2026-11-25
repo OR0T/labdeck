@@ -1,0 +1,166 @@
+import type { Locator, Page } from "@playwright/test";
+import { expect, test, type Lab } from "./fixtures";
+
+const screen = (page: Page) => page.locator(".xterm-rows");
+const terminal = (page: Page) => page.getByTestId("terminal");
+const line = (page: Page) => page.getByLabel("명령 입력");
+
+async function open(lab: Lab, page: Page) {
+  await page.goto(`${lab.url}/s/main`);
+  await expect(terminal(page)).toHaveAttribute("data-cols", /\d+/);
+}
+
+async function run(page: Page, command: string) {
+  await line(page).fill(command);
+  await line(page).press("Enter");
+}
+
+async function longPress(page: Page, target: Locator) {
+  const box = (await target.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+}
+
+test("shows what is already on the screen", async ({ lab, signedIn: page }) => {
+  lab.tmux("send-keys", "-t", "main:0.0", "echo MARK-$((40+2))", "Enter");
+  await open(lab, page);
+  await expect(screen(page)).toContainText("MARK-42");
+});
+
+test("typing in the input line runs a command", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await run(page, "echo ok-한글-$((1+1))");
+  await expect(screen(page)).toContainText("ok-한글-2");
+  await expect(line(page)).toHaveValue("");
+  expect(lab.screen("main:0.0")).toContain("ok-한글-2");
+});
+
+test("enter during Hangul composition does not send", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await line(page).fill("echo 조합중");
+  await line(page).dispatchEvent("keydown", { key: "Enter", isComposing: true, keyCode: 229 });
+  await page.waitForTimeout(300);
+  await expect(line(page)).toHaveValue("echo 조합중");
+  expect(lab.screen("main:0.0")).not.toContain("조합중");
+});
+
+test("the Ctrl toggle sends a control character", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await run(page, "sleep 100");
+  const ctrl = page.getByRole("button", { name: "Ctrl" });
+  await ctrl.click();
+  await expect(ctrl).toHaveAttribute("aria-pressed", "true");
+  await line(page).press("c");
+  await expect(ctrl).toHaveAttribute("aria-pressed", "false");
+  await expect(line(page)).toHaveValue("");
+  await run(page, "echo back-$((3+4))");
+  await expect(screen(page)).toContainText("back-7");
+});
+
+test("arrow and escape buttons send their keys", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  // cat leaves the terminal echoing control characters as ^[ sequences.
+  await run(page, "cat");
+  for (const name of ["위", "아래", "오른쪽", "왼쪽"]) await page.getByRole("button", { name, exact: true }).click();
+  await expect(screen(page)).toContainText("^[[A^[[B^[[C^[[D");
+  await page.getByRole("button", { name: "Esc" }).click();
+  await page.getByRole("button", { name: "위", exact: true }).click();
+  await expect(screen(page)).toContainText("^[[D^[^[[A");
+  await page.getByRole("button", { name: "Tab" }).click();
+  await run(page, "x");
+  await expect.poll(() => lab.screen("main:0.0")).toMatch(/\^\[\[A\s+x/);
+});
+
+test("a saved command runs on tap and is removed after a long press", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await line(page).fill("echo saved-$((5+5))");
+  await page.getByRole("button", { name: "명령 저장" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("명령", { exact: true })).toHaveValue("echo saved-$((5+5))");
+  await dialog.getByRole("button", { name: "저장" }).click();
+  const chip = page.getByRole("button", { name: "echo saved-$((5+5))" });
+  await chip.click();
+  await expect(screen(page)).toContainText("saved-10");
+
+  await longPress(page, chip);
+  await page.getByRole("button", { name: "지우기" }).click();
+  await expect(chip).toHaveCount(0);
+  await page.reload();
+  await expect(terminal(page)).toHaveAttribute("data-cols", /\d+/);
+  await expect(chip).toHaveCount(0);
+});
+
+test("fit mode makes the tmux window as wide as the screen", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await expect(terminal(page)).toHaveAttribute("data-mode", "fit");
+  await expect
+    .poll(async () => {
+      const cols = await terminal(page).getAttribute("data-cols");
+      return cols === lab.tmux("display-message", "-p", "-t", "main:0", "#{window_width}") && cols !== "100";
+    })
+    .toBe(true);
+  const box = (await page.locator(".xterm-screen").boundingBox())!;
+  const outer = (await terminal(page).boundingBox())!;
+  expect(box.width).toBeLessThanOrEqual(outer.width);
+  expect(outer.width - box.width).toBeLessThan(24);
+});
+
+test("native mode keeps the size and scrolls sideways", async ({ lab, signedIn: page }) => {
+  lab.tmux("resize-window", "-t", "main:0", "-x", "200", "-y", "30");
+  await open(lab, page);
+  await page.getByRole("button", { name: "원본 크기" }).click();
+  await expect(terminal(page)).toHaveAttribute("data-mode", "native");
+  await expect(terminal(page)).toHaveAttribute("data-cols", "200");
+  expect(lab.tmux("display-message", "-p", "-t", "main:0", "#{window_width}")).toBe("200");
+  const scroller = page.getByTestId("terminal-scroll");
+  expect(await scroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await run(page, "echo native-$((6+6))");
+  await expect(screen(page)).toContainText("native-12");
+  expect(lab.tmux("display-message", "-p", "-t", "main:0", "#{window_width}")).toBe("200");
+});
+
+test("reconnects and redraws after the connection drops", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await run(page, "echo before-$((7+1))");
+  await expect(screen(page)).toContainText("before-8");
+  lab.stopServer();
+  lab.tmux("send-keys", "-t", "main:0.0", "echo while-away-$((8+1))", "Enter");
+  await lab.start();
+  await expect(screen(page)).toContainText("while-away-9", { timeout: 4000 });
+  await run(page, "echo after-$((9+1))");
+  await expect(screen(page)).toContainText("after-10");
+});
+
+test("the font size setting applies", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await expect(screen(page)).toHaveCSS("font-size", "14px");
+  const narrow = Number(await terminal(page).getAttribute("data-cols"));
+  await page.goto(`${lab.url}/settings`);
+  await page.getByRole("button", { name: "글자 크게" }).click();
+  await page.getByRole("button", { name: "글자 크게" }).click();
+  await open(lab, page);
+  await expect(screen(page)).toHaveCSS("font-size", "16px");
+  await expect.poll(async () => Number(await terminal(page).getAttribute("data-cols"))).toBeLessThan(narrow);
+});
+
+test("a pane that is closed says so", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-window", "-d", "-t", "main", "-n", "temp", "/bin/sh");
+  await page.goto(`${lab.url}/s/main`);
+  await page.getByRole("tab", { name: /temp/ }).click();
+  await expect(terminal(page)).toHaveAttribute("data-cols", /\d+/);
+  await run(page, "exit");
+  // The window disappears with its only pane, and the view falls back to what is left.
+  await expect(page.getByRole("tablist", { name: "window" })).toHaveCount(0);
+  await run(page, "echo still-$((2+3))");
+  await expect(screen(page)).toContainText("still-5");
+});
+
+test("keys typed on a hardware keyboard go straight to the terminal", async ({ lab, signedIn: page }) => {
+  await open(lab, page);
+  await page.locator(".xterm-screen").click();
+  await page.keyboard.type("echo direct-$((4+4))");
+  await page.keyboard.press("Enter");
+  await expect(screen(page)).toContainText("direct-8");
+});

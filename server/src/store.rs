@@ -33,6 +33,10 @@ impl Store {
                  created INTEGER NOT NULL,
                  seen INTEGER NOT NULL,
                  ttl INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS commands (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 text TEXT NOT NULL
              );",
         )?;
         Ok(Store { conn: Mutex::new(conn) })
@@ -102,5 +106,23 @@ impl Store {
     pub fn delete_devices_except(&self, keep: Option<i64>) -> Result<()> {
         self.conn().execute("DELETE FROM devices WHERE id IS NOT ?1", [keep])?;
         Ok(())
+    }
+
+    /// Saved terminal commands, oldest first.
+    pub fn commands(&self) -> Result<Vec<(i64, String)>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare("SELECT id, text FROM commands ORDER BY id")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
+    pub fn add_command(&self, text: &str) -> Result<i64> {
+        let conn = self.conn();
+        conn.execute("INSERT INTO commands (text) VALUES (?1)", [text])?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn delete_command(&self, id: i64) -> Result<bool> {
+        Ok(self.conn().execute("DELETE FROM commands WHERE id = ?1", [id])? > 0)
     }
 }

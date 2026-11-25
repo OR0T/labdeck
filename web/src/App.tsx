@@ -5,6 +5,7 @@ import { EventsProvider, useEvents } from "./events-context";
 import { HostContext } from "./host";
 import { Login } from "./screens/Login";
 import { PhoneShell } from "./shell/PhoneShell";
+import { useViewportHeight } from "./shell/useViewportHeight";
 import { useWide } from "./shell/useWide";
 import { WideShell } from "./shell/WideShell";
 import { strings } from "./strings";
@@ -71,6 +72,7 @@ function Gate() {
 
 function Signed({ onSignedOut }: { onSignedOut: () => void }) {
   const wide = useWide();
+  useViewportHeight();
   return (
     <>
       <ConnectionBanner />

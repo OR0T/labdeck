@@ -54,6 +54,7 @@ pub fn build(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .merge(api::auth::routes())
+        .merge(api::commands::routes())
         .merge(api::tmux::routes())
         .merge(api::panes::routes())
         .route("/ws/events", get(events::socket))

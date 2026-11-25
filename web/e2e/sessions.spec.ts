@@ -113,7 +113,7 @@ test("long press on a window offers rename and close with a confirmation", async
   await longPress(page, windows.getByRole("tab", { name: /logs/ }));
   await page.getByRole("button", { name: "이름 바꾸기" }).click();
   await page.getByLabel("window 이름").fill("결과");
-  await page.getByRole("button", { name: "저장" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "저장" }).click();
   await expect(windows.getByRole("tab", { name: /결과/ })).toBeVisible();
 
   await longPress(page, windows.getByRole("tab", { name: /결과/ }));

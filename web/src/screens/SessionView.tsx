@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, idPath, type Pane, type TmuxWindow } from "../api";
 import { useEvents } from "../events-context";
@@ -8,6 +8,9 @@ import { pick, type Wanted } from "../session/select";
 import { strings } from "../strings";
 import { ActionSheet, Dialog } from "../ui/Dialog";
 import "../session/session.css";
+
+// The terminal emulator is the heaviest part of the app; fetch it when a terminal is first shown.
+const Terminal = lazy(() => import("../session/Terminal"));
 
 const t = strings.session;
 
@@ -116,9 +119,9 @@ export default function SessionView() {
             {pane.id}
           </div>
         ) : (
-          <div className="placeholder" data-testid="terminal" data-pane={pane.id}>
-            {pane.id}
-          </div>
+          <Suspense fallback={null}>
+            <Terminal key={pane.id} pane={pane.id} />
+          </Suspense>
         )}
       </div>
 
