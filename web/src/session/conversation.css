@@ -1,0 +1,391 @@
+.chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--bg);
+}
+.chat-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overflow-anchor: none;
+}
+.chat-rows {
+  position: relative;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+}
+.chat-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding: 6px max(14px, env(safe-area-inset-right, 0px)) 6px max(14px, env(safe-area-inset-left, 0px));
+  display: flex;
+  flex-direction: column;
+}
+.chat-note {
+  text-align: center;
+  color: var(--muted);
+  padding: 48px 16px 0;
+  margin: 0;
+}
+.chat-latest {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 132px;
+  min-height: var(--tap);
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: 0 6px 18px rgba(24, 32, 38, 0.2);
+  z-index: 5;
+}
+
+.item-user {
+  align-self: flex-end;
+  max-width: 86%;
+  background: var(--accent);
+  color: var(--on-accent);
+  padding: 10px 14px;
+  border-radius: 18px 18px 6px 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.item-assistant {
+  background: var(--surface);
+  border-radius: 6px 18px 18px 18px;
+  padding: 12px 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md .md-table {
+  margin: 0 0 10px;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin: 16px 0 8px;
+  line-height: 1.3;
+  font-weight: 800;
+}
+.md h1 {
+  font-size: 20px;
+}
+.md h2 {
+  font-size: 18px;
+}
+.md h3,
+.md h4 {
+  font-size: 16px;
+}
+.md ul,
+.md ol {
+  padding-left: 22px;
+}
+.md li + li {
+  margin-top: 3px;
+}
+.md a {
+  color: var(--accent);
+}
+.md code {
+  font-family: var(--font-term);
+  font-size: 0.88em;
+  background: var(--bg);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.md pre {
+  background: var(--term-bg);
+  color: var(--term-fg);
+  padding: 12px 14px;
+  border-radius: 12px;
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.md pre code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+.md blockquote {
+  border-left: 3px solid var(--line);
+  padding-left: 12px;
+  color: var(--muted);
+}
+.md .md-table {
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.md th,
+.md td {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 12px 6px 0;
+  text-align: left;
+  white-space: nowrap;
+}
+.md th {
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 13px;
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 14px 0;
+}
+
+/* Thinking and tools: one dense line until opened. */
+.item-fold {
+  min-width: 0;
+}
+.fold {
+  width: 100%;
+  min-height: var(--tap);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+}
+.fold-mark {
+  width: 12px;
+  flex: none;
+  font-size: 11px;
+}
+.fold-name {
+  font-weight: 700;
+  color: var(--ink);
+  flex: none;
+}
+.fold-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+.spin {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+.tool-failed {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.item-thinking {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 2px 4px 8px 24px;
+}
+.tool-body {
+  padding: 0 0 8px 24px;
+  min-width: 0;
+}
+.tool-pre,
+.diff-body {
+  margin: 0 0 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  font-family: var(--font-term);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre;
+}
+.tool-pre.out {
+  background: var(--term-bg);
+  color: var(--term-fg);
+}
+.tool-pre.out.bad {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+.tool-cut {
+  font-size: 12px;
+  color: var(--muted);
+}
+.more {
+  min-height: var(--tap);
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 700;
+}
+.diff-path {
+  font-family: var(--font-num);
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 2px 4px;
+  overflow-wrap: anywhere;
+}
+.diff-body {
+  padding: 8px 0;
+}
+.diff-line {
+  padding: 0 12px;
+  min-width: max-content;
+}
+.diff-line.del {
+  background: #fdecea;
+  color: #8a1c13;
+}
+.diff-line.add {
+  background: #e3f2ef;
+  color: #0b5148;
+}
+
+.item-question {
+  background: var(--surface);
+  border-radius: 6px 18px 18px 18px;
+  padding: 14px 16px;
+  box-shadow: inset 3px 0 0 var(--waiting);
+}
+.item-question.answered {
+  box-shadow: inset 3px 0 0 var(--line);
+}
+.item-question .q-text {
+  font-weight: 700;
+}
+.item-question ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.item-question li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.item-question .q-label {
+  font-weight: 600;
+}
+.item-question .q-desc,
+.item-question .q-done {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.composer {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 8px max(10px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px))
+    max(10px, env(safe-area-inset-left, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.composer.waiting {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 1.5px solid var(--line);
+  border-radius: 20px;
+  padding: 10px 14px;
+  font-family: inherit;
+  font-size: 16px; /* below 16px iOS zooms the page when the field is focused */
+  line-height: 22px;
+  background: var(--bg);
+  color: var(--ink);
+  display: block;
+}
+.composer textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.composer .send {
+  flex: none;
+  min-height: 45px;
+}
+.composer-keys {
+  display: flex;
+  gap: 6px;
+}
+.composer-keys button {
+  min-height: var(--tap);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+/* Runs of tool lines sit close together; their own height is already a full tap target. */
+.chat-row:has(> .item-fold) {
+  padding-top: 0;
+  padding-bottom: 0;
+}

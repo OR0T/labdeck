@@ -1,0 +1,145 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { Item } from "../../api";
+import { AssistantItem } from "./AssistantItem";
+import { DiffView, diffLines } from "./DiffView";
+import { QuestionItem } from "./QuestionItem";
+import { ThinkingItem } from "./ThinkingItem";
+import { ToolItem } from "./ToolItem";
+import { UserItem } from "./UserItem";
+
+type Tool = Extract<Item, { kind: "tool" }>;
+const tool = (over: Partial<Tool>): Tool => ({
+  id: "t1", ts: null, kind: "tool", name: "Bash", summary: "ls -la", input: { command: "ls -la" }, result: null, diff: null, ...over,
+});
+
+describe("AssistantItem", () => {
+  it("markdown renders gfm tables and code", () => {
+    const text = "| 이름 | 값 |\n|---|---|\n| lr | 0.1 |\n\n```python\nprint(1)\n```\n\n그리고 `inline` 과 ~~지움~~";
+    const { container } = render(<AssistantItem text={text} />);
+    expect(container.querySelector("table")).not.toBeNull();
+    expect(container.querySelectorAll("td")).toHaveLength(2);
+    expect(container.querySelector("pre code")?.textContent).toBe("print(1)\n");
+    expect(container.querySelector("p code")?.textContent).toBe("inline");
+    expect(container.querySelector("del")?.textContent).toBe("지움");
+  });
+
+  it("raw html in messages is shown as text", () => {
+    const { container } = render(<AssistantItem text={'앞 <img src=x onerror="window.hacked=1"> <script>window.hacked=2</script> 뒤'} />);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.textContent).toContain("<img src=x");
+  });
+
+  it("links open in a new tab with noopener", () => {
+    render(<AssistantItem text="[문서](https://example.com/a)" />);
+    const link = screen.getByRole("link", { name: "문서" });
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.getAttribute("rel")).toContain("noreferrer");
+  });
+
+  it("drops links that would run script", () => {
+    const { container } = render(<AssistantItem text="[x](javascript:alert(1))" />);
+    expect(container.querySelector("a")?.getAttribute("href") ?? "").not.toContain("javascript:");
+  });
+});
+
+describe("UserItem", () => {
+  it("shows text as written, without markdown or html", () => {
+    const { container } = render(<UserItem text={"# 제목 아님\n<b>굵게 아님</b>"} />);
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector("b")).toBeNull();
+    expect(container.textContent).toContain("# 제목 아님");
+  });
+});
+
+describe("DiffView", () => {
+  it("diff marks removed and added lines", () => {
+    const { container } = render(<DiffView parts={[{ path: "src/a.py", old: "x = 1\ny = 2\nz = 3", new: "x = 1\ny = 20\nz = 3" }]} />);
+    expect(screen.getByText("src/a.py")).toBeTruthy();
+    const removed = [...container.querySelectorAll(".diff-line.del")].map((e) => e.textContent);
+    const added = [...container.querySelectorAll(".diff-line.add")].map((e) => e.textContent);
+    expect(removed).toEqual(["-y = 2"]);
+    expect(added).toEqual(["+y = 20"]);
+    expect(container.querySelectorAll(".diff-line.same")).toHaveLength(2);
+  });
+
+  it("a new file is all additions", () => {
+    expect(diffLines("", "a\nb")).toEqual([{ kind: "add", text: "a" }, { kind: "add", text: "b" }]);
+  });
+
+  it("falls back to whole-block replacement for very large inputs", () => {
+    const old = Array.from({ length: 3000 }, (_, i) => `old ${i}`).join("\n");
+    const next = Array.from({ length: 3000 }, (_, i) => `new ${i}`).join("\n");
+    const lines = diffLines(old, next);
+    expect(lines).toHaveLength(6000);
+    expect(lines[0].kind).toBe("del");
+    expect(lines[5999].kind).toBe("add");
+  });
+});
+
+describe("ToolItem", () => {
+  it("starts as one line and opens to input and result", () => {
+    render(<ToolItem item={tool({ result: { text: "total 0", truncated: false, error: false } })} />);
+    expect(screen.getByText("ls -la")).toBeTruthy();
+    expect(screen.queryByText("total 0")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Bash/ }));
+    expect(screen.getByText("total 0")).toBeTruthy();
+    expect(screen.getByText(/"command": "ls -la"/)).toBeTruthy();
+  });
+
+  it("long tool output is collapsed until expanded", () => {
+    const text = Array.from({ length: 100 }, (_, i) => `line-${i}`).join("\n");
+    render(<ToolItem item={tool({ result: { text, truncated: false, error: false } })} />);
+    fireEvent.click(screen.getByRole("button", { name: /Bash/ }));
+    expect(screen.getByText(/line-39/)).toBeTruthy();
+    expect(screen.queryByText(/line-40/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "더 보기" }));
+    expect(screen.getByText(/line-99/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "더 보기" })).toBeNull();
+  });
+
+  it("marks a failed tool and says when the server cut the output", () => {
+    render(<ToolItem item={tool({ result: { text: "boom", truncated: true, error: true } })} />);
+    expect(screen.getByRole("img", { name: "실패" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Bash/ }));
+    expect(screen.getByText(/뒷부분은 생략/)).toBeTruthy();
+  });
+
+  it("shows that a tool is still running", () => {
+    render(<ToolItem item={tool({})} />);
+    expect(screen.getByRole("img", { name: "실행 중" })).toBeTruthy();
+  });
+
+  it("shows an edit as a diff", () => {
+    const item = tool({ name: "Edit", summary: "a.py", diff: [{ path: "a.py", old: "a", new: "b" }], result: { text: "ok", truncated: false, error: false } });
+    const { container } = render(<ToolItem item={item} />);
+    fireEvent.click(screen.getByRole("button", { name: /Edit/ }));
+    expect(container.querySelector(".diff-line.add")?.textContent).toBe("+b");
+  });
+});
+
+describe("ThinkingItem", () => {
+  it("is closed until tapped", () => {
+    render(<ThinkingItem text="속으로 한 생각" />);
+    expect(screen.queryByText("속으로 한 생각")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "생각" }));
+    expect(screen.getByText("속으로 한 생각")).toBeTruthy();
+  });
+});
+
+describe("QuestionItem", () => {
+  const prompts = [{ question: "어느 쪽으로 할까요?", options: [{ label: "A안", description: "빠름" }, { label: "B안", description: "정확함" }] }];
+  it("lists the question and its options", () => {
+    render(<QuestionItem prompts={prompts} answered={false} />);
+    expect(screen.getByText("어느 쪽으로 할까요?")).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByText("정확함")).toBeTruthy();
+    expect(screen.queryByText("답함")).toBeNull();
+  });
+  it("says when it has been answered", () => {
+    render(<QuestionItem prompts={prompts} answered />);
+    expect(screen.getByText("답함")).toBeTruthy();
+  });
+});

@@ -1,0 +1,114 @@
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { api, ApiError, idPath, type AgentState } from "../api";
+import { readPref, removePref, writePref } from "../prefs";
+import { useWide } from "../shell/useWide";
+import { strings } from "../strings";
+
+const t = strings.chat;
+const MAX_LINES = 8;
+
+interface Props {
+  pane: string;
+  state: AgentState | null;
+  onOpenTerminal: () => void;
+}
+
+/** Where a message to Claude is written. What is typed stays on this device until sent. */
+export function Composer({ pane, state, onOpenTerminal }: Props) {
+  const key = `draft.${pane}`;
+  const [text, setText] = useState(() => readPref(key, ""));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const wide = useWide();
+
+  // Grows with the text, from one line up to eight, then scrolls inside.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const style = getComputedStyle(el);
+    const line = parseFloat(style.lineHeight);
+    const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    el.style.height = `${Math.min(el.scrollHeight, line * MAX_LINES + padding)}px`;
+  }, [text, state]);
+
+  function change(value: string) {
+    setText(value);
+    if (value) writePref(key, value);
+    else removePref(key);
+  }
+
+  async function send() {
+    if (busy || !text.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.post(`/api/panes/${idPath(pane)}/message`, { text });
+      change("");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function key_(name: "escape" | "shift-tab") {
+    setError("");
+    try {
+      await api.post(`/api/panes/${idPath(pane)}/keys`, { key: name });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+
+  function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // On a phone Enter is a new line and the button sends. With a keyboard, Enter sends.
+    if (event.key !== "Enter" || !wide || event.shiftKey) return;
+    // While a Hangul syllable is being composed, Enter only finishes it.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    void send();
+  }
+
+  // Text pasted into a menu would be taken as an answer, so a waiting menu is answered in the terminal.
+  if (state === "question" || state === "permission") {
+    return (
+      <div className="composer waiting">
+        <span>{t.waitingNote}</span>
+        <button className="btn primary" onClick={onOpenTerminal}>
+          {t.answerInTerminal}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="composer">
+      {error && (
+        <div className="notice bad" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="composer-row">
+        <textarea
+          ref={box}
+          rows={1}
+          aria-label={t.message}
+          placeholder={t.messageHint}
+          value={text}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={onKey}
+          enterKeyHint={wide ? "send" : "enter"}
+        />
+        <button className="btn primary send" disabled={busy || !text.trim()} onClick={send}>
+          {t.send}
+        </button>
+      </div>
+      <div className="composer-keys">
+        <button onClick={() => key_("escape")}>{t.stop}</button>
+        <button onClick={() => key_("shift-tab")}>{t.mode}</button>
+      </div>
+    </div>
+  );
+}

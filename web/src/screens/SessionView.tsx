@@ -11,6 +11,7 @@ import "../session/session.css";
 
 // The terminal emulator is the heaviest part of the app; fetch it when a terminal is first shown.
 const Terminal = lazy(() => import("../session/Terminal"));
+const Conversation = lazy(() => import("../session/Conversation"));
 
 const t = strings.session;
 
@@ -115,9 +116,9 @@ export default function SessionView() {
       />
       <div className="session-body">
         {view === "chat" ? (
-          <div className="placeholder" data-testid="conversation" data-pane={pane.id}>
-            {pane.id}
-          </div>
+          <Suspense fallback={null}>
+            <Conversation key={pane.id} pane={pane.id} state={pane.agent?.state ?? null} onOpenTerminal={() => show({ view: "term" })} />
+          </Suspense>
         ) : (
           <Suspense fallback={null}>
             <Terminal key={pane.id} pane={pane.id} />

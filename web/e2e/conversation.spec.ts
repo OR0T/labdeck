@@ -1,0 +1,221 @@
+import type { Page } from "@playwright/test";
+import { writeFileSync } from "node:fs";
+import { age, append, expect, say, test, type Lab } from "./fixtures";
+
+const list = (page: Page) => page.getByTestId("conversation-list");
+const box = (page: Page) => page.getByLabel("메시지");
+const atBottom = (page: Page) => list(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 4);
+
+async function open(lab: Lab, page: Page) {
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("conversation")).toBeVisible();
+}
+
+function talk(count: number, from = 0): string[] {
+  const lines: string[] = [];
+  for (let i = from; i < from + count; i++) {
+    lines.push(say.user(`질문 ${i}`), say.assistant(`답변 ${i} 입니다.\n\n둘째 문단입니다.`));
+  }
+  return lines;
+}
+
+test("shows the latest items and sticks to the bottom", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), ...talk(40));
+  await open(lab, page);
+  await expect(page.getByText("답변 39 입니다.")).toBeVisible();
+  await expect.poll(() => atBottom(page)).toBe(true);
+});
+
+test("a new item appears live", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, ...talk(3));
+  await open(lab, page);
+  await expect(page.getByText("답변 2 입니다.")).toBeVisible();
+  append(transcript, say.user("새 질문"), say.assistant("방금 도착한 답변"));
+  await expect(page.getByText("방금 도착한 답변")).toBeVisible();
+  await expect.poll(() => atBottom(page)).toBe(true);
+});
+
+test("a tool result arriving later fills in its tool", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, say.user("목록"), say.tool("tool-1", "Bash", { command: "ls" }));
+  await open(lab, page);
+  const row = page.getByRole("button", { name: /Bash/ });
+  await expect(row.getByRole("img", { name: "실행 중" })).toBeVisible();
+  append(transcript, say.result("tool-1", "a.txt\nb.txt"));
+  await expect(row.getByRole("img", { name: "실행 중" })).toHaveCount(0);
+  await row.click();
+  await expect(page.getByText("b.txt")).toBeVisible();
+});
+
+test("scrolling up loads older items and keeps the place", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), ...talk(150));
+  await open(lab, page);
+  await expect(page.getByText("답변 149 입니다.")).toBeVisible();
+  await expect(page.getByText("질문 149", { exact: true })).toBeVisible();
+  // The first page holds the last 50 items: questions 125 to 149.
+  await list(page).evaluate((el) => (el.scrollTop = 0));
+  await expect.poll(() => list(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+  await expect(page.getByText("질문 125", { exact: true })).toBeVisible();
+  // Keep going to the very beginning.
+  await expect(async () => {
+    await list(page).evaluate((el) => (el.scrollTop = 0));
+    await expect(page.getByText("질문 0", { exact: true })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 15000 });
+});
+
+test("ten thousand items keep the page small", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  writeFileSync(transcript, talk(5000).map((l) => `${l}\n`).join(""));
+  const started = Date.now();
+  await open(lab, page);
+  await expect(page.getByText("답변 4999 입니다.")).toBeVisible();
+  expect(Date.now() - started).toBeLessThan(2500);
+  for (let round = 0; round < 8; round++) {
+    await list(page).evaluate((el) => (el.scrollTop = 0));
+    await page.waitForTimeout(250);
+  }
+  await expect(page.getByText(/^질문 48\d\d$/).first()).toBeVisible();
+  expect(await page.getByTestId("item").count()).toBeLessThanOrEqual(150);
+});
+
+test("stays put when reading older items and offers a jump to the latest", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, ...talk(40));
+  await open(lab, page);
+  await expect(page.getByText("답변 39 입니다.")).toBeVisible();
+  await list(page).evaluate((el) => (el.scrollTop = el.scrollTop - 600));
+  const jump = page.getByRole("button", { name: "최신으로" });
+  await expect(jump).toBeVisible();
+  const before = await list(page).evaluate((el) => el.scrollTop);
+  append(transcript, say.user("읽는 중에 온 질문"), say.assistant("읽는 중에 온 답변"));
+  await page.waitForTimeout(1200);
+  expect(Math.abs((await list(page).evaluate((el) => el.scrollTop)) - before)).toBeLessThan(4);
+  await jump.click();
+  await expect(page.getByText("읽는 중에 온 답변")).toBeVisible();
+  await expect(jump).toHaveCount(0);
+});
+
+test("the send button pastes the text and submits it", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0", { status: "idle" });
+  append(transcript, say.user("시작"), say.assistant("준비됐습니다."));
+  age(transcript, 60);
+  lab.tmux("send-keys", "-t", "main:0.0", "cat", "Enter");
+  await open(lab, page);
+  await box(page).fill("첫 줄입니다\n둘째 줄 with spaces");
+  await page.getByRole("button", { name: "보내기" }).click();
+  await expect(box(page)).toHaveValue("");
+  await expect.poll(() => lab.screen("main:0.0")).toContain("둘째 줄 with spaces");
+  expect(lab.screen("main:0.0")).toContain("첫 줄입니다");
+});
+
+test("enter is a new line on the phone and sends on the tablet", async ({ lab, signedIn: page }, info) => {
+  const transcript = lab.claude("main:0.0", { status: "idle" });
+  append(transcript, say.assistant("준비됐습니다."));
+  age(transcript, 60);
+  lab.tmux("send-keys", "-t", "main:0.0", "cat", "Enter");
+  await open(lab, page);
+  await box(page).click();
+  await page.keyboard.type("enter-check");
+  await page.keyboard.press("Enter");
+  if (info.project.name === "phone") {
+    await expect(box(page)).toHaveValue("enter-check\n");
+    expect(lab.screen("main:0.0")).not.toContain("enter-check");
+  } else {
+    await expect(box(page)).toHaveValue("");
+    await expect.poll(() => lab.screen("main:0.0")).toContain("enter-check");
+    await page.keyboard.type("a");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type("b");
+    await expect(box(page)).toHaveValue("a\nb");
+  }
+});
+
+test("the box grows with its text up to eight lines", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.assistant("준비됐습니다."));
+  await open(lab, page);
+  const height = () => box(page).evaluate((el) => el.getBoundingClientRect().height);
+  const one = await height();
+  await box(page).fill("1\n2\n3");
+  const three = await height();
+  expect(three).toBeGreaterThan(one + 20);
+  await box(page).fill(Array.from({ length: 30 }, (_, i) => String(i)).join("\n"));
+  const many = await height();
+  expect(many).toBeGreaterThan(three);
+  expect(many).toBeLessThan(one * 8 + 8);
+});
+
+test("a draft survives leaving and coming back, per pane", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-window", "-d", "-t", "main", "-n", "other", "/bin/sh");
+  append(lab.claude("main:0.0"), say.assistant("첫째 pane"));
+  append(lab.claude("main:other.0", { pid: 4300 }), say.assistant("둘째 pane"));
+  await open(lab, page);
+  await box(page).fill("쓰다 만 글");
+  await page.getByRole("tab", { name: /other/ }).click();
+  await expect(page.getByText("둘째 pane")).toBeVisible();
+  await expect(box(page)).toHaveValue("");
+  await page.goto(`${lab.url}/sessions`);
+  await page.goto(`${lab.url}/s/main`);
+  await page.getByRole("tab", { name: /shell/ }).click();
+  await expect(box(page)).toHaveValue("쓰다 만 글");
+});
+
+test("a waiting question replaces the box with a way to the terminal", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.user("진행"), say.question("q1", "어느 쪽으로 할까요?", ["A안", "B안"]));
+  await open(lab, page);
+  const card = page.getByTestId("item").filter({ hasText: "어느 쪽으로 할까요?" });
+  await expect(card.getByRole("listitem")).toHaveCount(2);
+  await expect(card.getByText("B안 설명")).toBeVisible();
+  await expect(box(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "터미널에서 답하기" }).click();
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  await expect(page).toHaveURL(/view=term/);
+});
+
+test("the stop and mode buttons send their keys", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.assistant("작업 중입니다."));
+  lab.tmux("send-keys", "-t", "main:0.0", "cat -v", "Enter");
+  await open(lab, page);
+  await page.getByRole("button", { name: "중단" }).click();
+  await expect.poll(() => lab.screen("main:0.0")).toContain("^[");
+  await page.getByRole("button", { name: "모드 바꾸기" }).click();
+  await expect.poll(() => lab.screen("main:0.0")).toContain("^[[Z");
+});
+
+test("sending to an agent that has gone shows why and keeps the text", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.assistant("곧 끝납니다."));
+  await open(lab, page);
+  await box(page).fill("아직 계신가요");
+  // The server refuses on its own check, whatever this browser last heard.
+  await page.route("**/api/panes/*/message", (route) =>
+    route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "agent_gone", message: "이 pane에서 Claude Code가 끝났습니다. 터미널로 확인해 주세요." }) }),
+  );
+  await page.getByRole("button", { name: "보내기" }).click();
+  await expect(page.getByRole("alert")).toContainText("끝났습니다");
+  await expect(box(page)).toHaveValue("아직 계신가요");
+});
+
+test("thinking and tools start collapsed", async ({ lab, signedIn: page }) => {
+  append(
+    lab.claude("main:0.0"),
+    say.user("고쳐 주세요"),
+    say.thinking("속으로 따져 본 내용"),
+    say.tool("tool-9", "Bash", { command: "pytest -q" }),
+    say.result("tool-9", "3 passed in 0.12s"),
+    say.assistant("고쳤습니다."),
+  );
+  await open(lab, page);
+  await expect(page.getByText("고쳤습니다.")).toBeVisible();
+  await expect(page.getByText("속으로 따져 본 내용")).toHaveCount(0);
+  await expect(page.getByText("3 passed in 0.12s")).toHaveCount(0);
+  await page.getByRole("button", { name: "생각" }).click();
+  await expect(page.getByText("속으로 따져 본 내용")).toBeVisible();
+  await page.getByRole("button", { name: /Bash/ }).click();
+  await expect(page.getByText("3 passed in 0.12s")).toBeVisible();
+});
+
+test("an empty conversation says so", async ({ lab, signedIn: page }) => {
+  lab.claude("main:0.0");
+  await open(lab, page);
+  await expect(page.getByText("아직 대화가 없습니다")).toBeVisible();
+});

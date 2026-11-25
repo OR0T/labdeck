@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import type { Item, ItemPatch } from "../api";
+import { addNewer, addOlder, emptyThread } from "./thread";
+
+const user = (id: string): Item => ({ id, ts: null, kind: "user", text: id });
+const tool = (id: string): Item => ({ id, ts: null, kind: "tool", name: "Bash", summary: "", input: {}, result: null, diff: null });
+const question = (id: string): Item => ({ id, ts: null, kind: "question", prompts: [], answered: false });
+const patch = (id: string, text = "out"): ItemPatch => ({ id, patch: true, result: { text, truncated: false, error: false }, answered: true });
+const ids = (items: Item[]) => items.map((i) => i.id);
+
+describe("thread", () => {
+  it("appends newer items and skips ones already shown", () => {
+    let thread = addNewer(emptyThread(), [user("a"), user("b")]);
+    thread = addNewer(thread, [user("b"), user("c")]);
+    expect(ids(thread.items)).toEqual(["a", "b", "c"]);
+  });
+
+  it("puts an older page in front, without repeats", () => {
+    let thread = addNewer(emptyThread(), [user("c"), user("d")]);
+    thread = addOlder(thread, [user("a"), user("b"), user("c")]);
+    expect(ids(thread.items)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("fills in a tool result that arrives later", () => {
+    let thread = addNewer(emptyThread(), [tool("t")]);
+    thread = addNewer(thread, [patch("t", "done")]);
+    expect(thread.items[0]).toMatchObject({ kind: "tool", result: { text: "done" } });
+    expect(thread.waiting.size).toBe(0);
+  });
+
+  it("marks a question answered", () => {
+    let thread = addNewer(emptyThread(), [question("q")]);
+    thread = addNewer(thread, [patch("q")]);
+    expect(thread.items[0]).toMatchObject({ kind: "question", answered: true });
+  });
+
+  it("keeps a result whose tool is on an older page until that page loads", () => {
+    let thread = addOlder(emptyThread(), [patch("t", "late"), user("z")]);
+    expect(ids(thread.items)).toEqual(["z"]);
+    expect(thread.waiting.has("t")).toBe(true);
+    thread = addOlder(thread, [user("y"), tool("t")]);
+    expect(ids(thread.items)).toEqual(["y", "t", "z"]);
+    expect(thread.items[1]).toMatchObject({ result: { text: "late" } });
+    expect(thread.waiting.size).toBe(0);
+  });
+
+  it("applies a result that comes in the same batch as its tool", () => {
+    const thread = addNewer(emptyThread(), [tool("t"), patch("t")]);
+    expect(thread.items[0]).toMatchObject({ result: { text: "out" } });
+  });
+
+  it("returns the same thread when nothing came", () => {
+    const thread = addNewer(emptyThread(), [user("a")]);
+    expect(addNewer(thread, [])).toBe(thread);
+  });
+});
