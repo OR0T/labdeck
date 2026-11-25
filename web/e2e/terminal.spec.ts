@@ -308,3 +308,47 @@ test("a split window is shown as tmux lays it out", async ({ lab, signedIn: page
   await expect(page.getByTestId("tile")).toHaveCount(2);
   await expect.poll(() => lab.tmux("display-message", "-p", "-t", "main:0", "#{window_zoomed_flag}")).toBe("0");
 });
+
+test("the warm theme colours the app and its terminal", async ({ lab, signedIn: page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(`${lab.url}/settings`);
+  await page.getByLabel("화면 테마").selectOption({ label: "따뜻하게" });
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-theme", "warm");
+  await expect(root).toHaveAttribute("data-term", "warm");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(244, 238, 227)");
+  // The browser's own bars take the page's colour.
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#f4eee3");
+  await open(lab, page);
+  await expect(root).toHaveAttribute("data-theme", "warm");
+  await expect(terminal(page)).toHaveCSS("background-color", "rgb(251, 245, 230)");
+  // The terminal can stay dark under a warm app.
+  await page.goto(`${lab.url}/settings`);
+  await page.getByLabel("터미널 테마").selectOption({ label: "어둡게" });
+  await expect(root).toHaveAttribute("data-term", "dark");
+});
+
+test("the raw design looks like the Mac's own tools and is remembered", async ({ lab, signedIn: page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(`${lab.url}/settings`);
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-design", "labdeck");
+  const button = page.getByRole("button", { name: "비밀번호 바꾸기" });
+  const rounded = await button.evaluate((element) => getComputedStyle(element).borderTopLeftRadius);
+  await page.getByLabel("디자인").selectOption({ label: "Mac 그대로" });
+  await expect(root).toHaveAttribute("data-design", "raw");
+  await expect(page.locator("body")).toHaveCSS("font-family", /^-apple-system/);
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(30, 30, 30)");
+  expect(await button.evaluate((element) => getComputedStyle(element).borderTopLeftRadius)).toBe("6px");
+  expect(rounded).not.toBe("6px");
+
+  await open(lab, page);
+  await expect(root).toHaveAttribute("data-design", "raw");
+  // Black, in the system's own fixed-width face, like a terminal window on the Mac.
+  await expect(terminal(page)).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-term"))).toMatch(/^\s*"SF Mono"/);
+  await page.goto(`${lab.url}/settings`);
+  await page.getByLabel("디자인").selectOption({ label: "labdeck" });
+  await expect(root).toHaveAttribute("data-design", "labdeck");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(15, 20, 24)");
+});

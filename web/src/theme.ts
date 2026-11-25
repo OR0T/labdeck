@@ -3,23 +3,30 @@
 import type { ITheme } from "@xterm/xterm";
 import { readPref, writePref } from "./prefs";
 
-export type Theme = "system" | "light" | "dark";
-export type TerminalTheme = "app" | "light" | "dark";
-export type Shown = "light" | "dark";
+export type Theme = "system" | "light" | "dark" | "warm";
+export type TerminalTheme = "app" | "light" | "dark" | "warm";
+export type Shown = "light" | "dark" | "warm";
+/** labdeck's own look, or one that looks like the Mac's own tools. */
+export type Design = "labdeck" | "raw";
 
 export const THEME_CHANGED = "labdeck-theme";
 
 export function shown(theme: Theme, deviceDark: boolean): Shown {
-  if (theme === "light" || theme === "dark") return theme;
+  if (theme === "light" || theme === "dark" || theme === "warm") return theme;
   return deviceDark ? "dark" : "light";
 }
 
 export function shownTerminal(terminal: TerminalTheme, app: Shown): Shown {
-  return terminal === "light" || terminal === "dark" ? terminal : app;
+  return terminal === "light" || terminal === "dark" || terminal === "warm" ? terminal : app;
+}
+
+export function shownDesign(design: Design): Design {
+  return design === "raw" ? "raw" : "labdeck";
 }
 
 export const theme = () => readPref<Theme>("theme", "system");
 export const terminalTheme = () => readPref<TerminalTheme>("terminal-theme", "app");
+export const design = () => shownDesign(readPref<Design>("design", "labdeck"));
 
 const device = () => (typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null);
 
@@ -29,10 +36,14 @@ export function applyTheme() {
   const root = document.documentElement;
   root.dataset.theme = app;
   root.dataset.term = shownTerminal(terminalTheme(), app);
+  root.dataset.design = design();
+  // The browser's own bars (and the home-screen app's status bar) take the page's colour.
+  const bg = getComputedStyle(root).getPropertyValue("--bg").trim();
+  if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
   window.dispatchEvent(new Event(THEME_CHANGED));
 }
 
-export function chooseTheme(key: "theme" | "terminal-theme", value: string) {
+export function chooseTheme(key: "theme" | "terminal-theme" | "design", value: string) {
   writePref(key, value);
   applyTheme();
 }
@@ -65,15 +76,39 @@ const LIGHT_COLOURS: ITheme = {
   selectionBackground: "#b6d7ff",
 };
 
+// Close to iTerm's default dark colours; its blue is lifted, since the original cannot be
+// read on black.
+const RAW_COLOURS: ITheme = {
+  black: "#000000",
+  red: "#c91b00",
+  green: "#00c200",
+  yellow: "#c7c400",
+  blue: "#2f6fed",
+  magenta: "#ca30c7",
+  cyan: "#00c5c7",
+  white: "#c7c7c7",
+  brightBlack: "#686868",
+  brightRed: "#ff6e67",
+  brightGreen: "#5ffa68",
+  brightYellow: "#fffc67",
+  brightBlue: "#6871ff",
+  brightMagenta: "#ff77ff",
+  brightCyan: "#60fdff",
+  brightWhite: "#ffffff",
+};
+
 /** The terminal's colours as the page shows them right now. */
 export function terminalColours(): ITheme {
   const root = document.documentElement;
   const style = getComputedStyle(root);
   const foreground = style.getPropertyValue("--term-fg").trim();
   return {
-    ...(root.dataset.term === "light" ? LIGHT_COLOURS : {}),
+    ...(root.dataset.term !== "dark" ? LIGHT_COLOURS : root.dataset.design === "raw" ? RAW_COLOURS : {}),
     background: style.getPropertyValue("--term-bg").trim(),
     foreground,
     cursor: foreground,
   };
 }
+
+/** The terminal's face as the page shows it right now. */
+export const terminalFont = () => getComputedStyle(document.documentElement).getPropertyValue("--font-term").trim();

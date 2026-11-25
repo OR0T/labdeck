@@ -57,7 +57,7 @@
   min-width: var(--tap);
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--term-key);
   color: var(--term-fg);
   font-size: 14px;
@@ -93,7 +93,7 @@
   min-height: var(--tap);
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--term-bg);
   color: var(--term-fg);
   font-size: 16px; /* below 16px iOS zooms the page when the field is focused */
@@ -113,7 +113,7 @@
   min-height: var(--tap);
   flex: none;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--term-key);
   color: var(--term-fg);
   font-size: 20px;

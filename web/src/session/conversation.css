@@ -123,7 +123,7 @@
   background: var(--term-bg);
   color: var(--term-fg);
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   overflow-x: auto;
   font-size: 13px;
   line-height: 1.5;
@@ -243,7 +243,7 @@
 .diff-body {
   margin: 0 0 6px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   font-family: var(--font-term);
   font-size: 12px;
@@ -390,7 +390,7 @@
   max-height: 40vh;
   overflow-y: auto;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .slash-list button {

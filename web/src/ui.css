@@ -91,7 +91,7 @@
   min-height: 48px;
   padding: 0 14px;
   border: 1.5px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   font-size: 16px; /* below 16px iOS zooms the page when the field is focused */
   width: 100%;
@@ -115,7 +115,7 @@
 
 .notice {
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   font-weight: 600;
   font-size: 14px;
 }
@@ -166,7 +166,7 @@
   min-height: var(--tap);
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink);
   font: inherit;

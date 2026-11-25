@@ -150,8 +150,11 @@ How Sunlight is started and where its pages are is in its description (`server/t
 
 ## Themes
 
-"설정" has a theme for the app (the device's setting, light or dark) and one for the terminal
-(the same as the app, light or dark). Both are kept per device.
+"설정" has a theme for the app (the device's setting, light, dark or warm) and one for the
+terminal (the same as the app, light, dark or warm). "디자인" chooses between labdeck's own look
+and "Mac 그대로": the system's own fonts (SF, SF Mono), small corners, plain greys and a black
+terminal with colours like iTerm's, so the app looks like the Mac tools beside it. All three are
+kept per device.
 
 ## What labdeck does to tmux
 

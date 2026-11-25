@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
-import { chooseTheme, terminalTheme, theme, type TerminalTheme, type Theme } from "../theme";
+import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
 import "./screens.css";
 
@@ -12,6 +12,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [fontSize, setFontSize] = useState(terminalFontSize);
   const [look, setLook] = useState<Theme>(theme);
+  const [shape, setShape] = useState<Design>(design);
   const [terminalLook, setTerminalLook] = useState<TerminalTheme>(terminalTheme);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -132,9 +133,25 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
               chooseTheme("theme", e.target.value);
             }}
           >
-            {(["system", "light", "dark"] as const).map((value) => (
+            {(["system", "light", "dark", "warm"] as const).map((value) => (
               <option key={value} value={value}>
                 {t.themes[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          <span style={{ fontWeight: 700 }}>{t.design}</span>
+          <select
+            value={shape}
+            onChange={(e) => {
+              setShape(e.target.value as Design);
+              chooseTheme("design", e.target.value);
+            }}
+          >
+            {(["labdeck", "raw"] as const).map((value) => (
+              <option key={value} value={value}>
+                {t.designs[value]}
               </option>
             ))}
           </select>
@@ -152,7 +169,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
               chooseTheme("terminal-theme", e.target.value);
             }}
           >
-            {(["app", "light", "dark"] as const).map((value) => (
+            {(["app", "light", "dark", "warm"] as const).map((value) => (
               <option key={value} value={value}>
                 {t.themes[value]}
               </option>

@@ -26,6 +26,9 @@
 
   --radius-group: 18px;
   --radius-pill: 999px;
+  --radius-control: 10px;
+  --radius-card: 12px;
+  --radius-panel: 14px;
   --tap: 44px;
 
   --font-ui: "Gothic A1", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
@@ -54,6 +57,80 @@
   --raised: #2a343e;
 
   color-scheme: dark;
+}
+
+:root[data-theme="warm"] {
+  --bg: #f4eee3;
+  --surface: #fbf7ef;
+  --ink: #2b2118;
+  --muted: #6f6253;
+  --line: #e6dccb;
+  --accent: #a0522d;
+  --on-accent: #ffffff;
+  --waiting: #b45309;
+  --danger: #b42318;
+  --good-bg: #e7ecd9;
+  --good-ink: #3f5220;
+  --bad-bg: #f8e1d8;
+  --bad-ink: #8a1c13;
+  --warn-bg: #f7e7c9;
+  --well: #ebe3d3;
+  --raised: #3a2e22;
+  --on-raised-muted: #d6c9b8;
+
+  color-scheme: light;
+}
+
+:root[data-term="warm"] {
+  --term-bg: #fbf5e6;
+  --term-fg: #3b3228;
+  --term-bar: #efe6d2;
+  --term-key: #fbf7ef;
+  --term-muted: #8a7b68;
+}
+
+/* The "raw" design: the system's own faces, small corners and plain greys, so the app
+   sits beside Finder, Xcode and iTerm without looking like a visitor. */
+:root[data-design="raw"] {
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-num: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+  --font-term: "SF Mono", Menlo, Monaco, ui-monospace, "Apple SD Gothic Neo", monospace;
+  --radius-group: 10px;
+  --radius-pill: 6px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-panel: 8px;
+}
+:root[data-design="raw"] body {
+  font-size: 14px;
+}
+:root[data-design="raw"][data-theme="light"] {
+  --bg: #ececec;
+  --surface: #ffffff;
+  --ink: #1d1d1f;
+  --muted: #6e6e73;
+  --line: #d9d9de;
+  --accent: #0066cc;
+  --well: #e3e3e6;
+  --raised: #2c2c2e;
+}
+:root[data-design="raw"][data-theme="dark"] {
+  --bg: #1e1e1e;
+  --surface: #2a2a2c;
+  --ink: #f2f2f7;
+  --muted: #a1a1a6;
+  --line: #3a3a3c;
+  --accent: #0a84ff;
+  --on-accent: #ffffff;
+  --well: #161617;
+  --raised: #3a3a3c;
+}
+:root[data-design="raw"][data-term="dark"] {
+  --term-bg: #000000;
+  --term-fg: #c7c7c7;
+  --term-bar: #1c1c1e;
+  --term-key: #2c2c2e;
+  --term-muted: #8e8e93;
 }
 
 :root[data-term="light"] {

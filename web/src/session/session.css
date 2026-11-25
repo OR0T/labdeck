@@ -36,7 +36,7 @@
   flex: none;
   border: 0;
   background: none;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   font-size: 20px;
   color: var(--ink);
   display: flex;

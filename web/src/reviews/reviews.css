@@ -81,7 +81,7 @@
 }
 .review-hint code {
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--term-bg);
   color: var(--term-fg);
   font-family: var(--font-term);

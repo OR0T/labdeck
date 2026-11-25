@@ -7,7 +7,7 @@ import "@fontsource/jetbrains-mono/700.css";
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import { terminalFontSize } from "../prefs";
 import { strings } from "../strings";
-import { terminalColours, THEME_CHANGED } from "../theme";
+import { terminalColours, terminalFont, THEME_CHANGED } from "../theme";
 import { bytes } from "./keys";
 import { termSocket, type TermMode } from "./termSocket";
 import { wireTyping } from "./typing";
@@ -200,7 +200,11 @@ export function PaneScreen(props: Props) {
       focus: toCapture,
     };
 
-    const recolour = () => (term.options.theme = terminalColours());
+    const recolour = () => {
+      term.options.theme = terminalColours();
+      // Another design brings another face; the same face is left alone, as setting it measures again.
+      if (term.options.fontFamily !== terminalFont()) term.options.fontFamily = terminalFont();
+    };
     window.addEventListener(THEME_CHANGED, recolour);
 
     const typed = term.onData((text) => link.send(bytes(text)));
