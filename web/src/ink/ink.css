@@ -27,7 +27,7 @@
   flex-wrap: wrap;
   gap: 4px;
   font: 14px/1.2 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", system-ui, sans-serif;
-  color: var(--ink, #1d1d1f);
+  color: var(--ink-fg, #1d1d1f);
 }
 .ink-bar .ink-group {
   display: flex;
@@ -37,7 +37,7 @@
 .ink-bar .ink-group + .ink-group {
   margin-left: 4px;
   padding-left: 6px;
-  border-left: 1px solid var(--line, rgba(60, 60, 67, 0.18));
+  border-left: 1px solid var(--ink-line, rgba(60, 60, 67, 0.18));
 }
 .ink-bar button {
   appearance: none;
@@ -62,8 +62,8 @@
   cursor: default;
 }
 .ink-bar button[aria-pressed="true"] {
-  background: var(--ink, #1d1d1f);
-  color: var(--surface, #ffffff);
+  background: var(--ink-fg, #1d1d1f);
+  color: var(--ink-bg, #ffffff);
 }
 .ink-bar button.ink-swatch,
 .ink-bar button.ink-width {
@@ -81,7 +81,7 @@
 .ink-bar .ink-width[aria-pressed="true"] {
   background: transparent;
   color: inherit;
-  box-shadow: inset 0 0 0 2px var(--ink, #1d1d1f);
+  box-shadow: inset 0 0 0 2px var(--ink-fg, #1d1d1f);
 }
 .ink-bar .ink-width i {
   width: 20px;
@@ -92,4 +92,39 @@
 .ink-bar .ink-steps button {
   font-size: 20px;
   padding: 0 8px;
+}
+
+/* Over another tool's page: the palette floats at the bottom, like a notes app's. */
+.ink-float {
+  position: fixed;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 4px 12px 4px 6px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 28px rgba(0, 0, 0, 0.16);
+  color: #1d1d1f;
+}
+.ink-float .ink-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ink-float .ink-status {
+  flex: none;
+  font: 12px/1.2 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", system-ui, sans-serif;
+  color: #6e6e73;
+  white-space: nowrap;
+}
+.ink-float .ink-status.bad {
+  color: #c4302b;
+  cursor: pointer;
 }

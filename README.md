@@ -123,17 +123,30 @@ before new notes are saved, never written over.
 ### Sunlight
 
 Translation, summaries and questions about a paper come from Sunlight, which uses the Claude
-Code or Codex signed in on the server. Build it from its source folder:
+Code or Codex signed in on the server. Build it once from its source folder:
 
 ```
 scripts/sunlight.sh ~/tools/Sunlight-rs-1.1.0-src     # --port N, --prefix DIR
 ```
 
-This puts it in `~/.local/share/labdeck/tools/sunlight` (port 8785) and prints the command to
-start it. Run the script again with a newer source folder to update; `config.ini` and `data/` are
-kept. While Sunlight runs, the reader has "Sunlight로 열기", which sends the PDF to it and opens it
-there. Sunlight has no sign-in of its own: like the review servers, anyone with an account on the
-server can reach its port.
+This puts it in `~/.local/share/labdeck/tools/sunlight` (port 8785). Run the script again with a
+newer source folder to update; `config.ini` and `data/` are kept. Sunlight has no sign-in of its
+own: like the review servers, anyone with an account on the server can reach its port.
+
+From then on it is part of the "논문" screen:
+
+- Opening the screen starts Sunlight when none is running. It keeps running when labdeck
+  restarts.
+- "Sunlight로 열기" in the reader sends the PDF and opens it there. It asks the first time,
+  because Sunlight then starts translating with your subscription. A paper that was sent is
+  marked "Sunlight" in the list and opens there directly; "원본" beside it is labdeck's own reader.
+- Opened as `labdeck.localhost`, Sunlight's pages take handwriting too, with the same palette.
+  It is the same notes file beside the PDF, so what is written in one reader shows in the other.
+  Notes on a translated page are kept apart from those on the original (`t3` beside `3`). A paper
+  put into Sunlight directly has its notes in `~/.local/share/labdeck/notes`.
+
+How Sunlight is started and where its pages are is in its description (`server/tools/sunlight.toml`,
+`[start]` and `[ink]`); copy it to `~/.config/labdeck/tools/` to change either.
 
 ## Themes
 

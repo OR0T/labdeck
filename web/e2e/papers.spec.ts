@@ -331,3 +331,134 @@ test("the library is walked by folder and searched by name", async ({ lab, signe
   await page.getByRole("searchbox", { name: "논문 찾기" }).fill("");
   await expect(page.getByTestId("paper")).toHaveText([/placement/]);
 });
+
+/** A stand-in for Sunlight whose page is built the way Sunlight builds its own. */
+function sunlightLike(): Promise<Server> {
+  const page = `<!doctype html><html><head><title>reader</title>
+<style>.page{position:relative;background:#fff;width:300px;height:400px;margin:12px}.row{display:flex}</style></head>
+<body><div id="viewer"><div id="pages"></div></div><script>
+function build() {
+  const box = document.getElementById('pages');
+  box.innerHTML = '';
+  if (!/^#\\/paper\\//.test(location.hash)) return;
+  for (let i = 0; i < 2; i++) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    for (const kind of i === 0 ? ['original', 'translated'] : ['original']) {
+      const el = document.createElement('div');
+      el.className = 'page';
+      el.dataset.page = i;
+      el.dataset.kind = kind;
+      row.appendChild(el);
+    }
+    box.appendChild(row);
+  }
+}
+window.addEventListener('hashchange', build);
+window.rebuild = build;
+build();
+</script></body></html>`;
+  const server = createServer((request, response) => {
+    if (request.method === "POST" && request.url === "/api/papers") {
+      request.resume();
+      request.on("end", () => {
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ id: "abc123" }));
+      });
+    } else if (request.url === "/api/papers/abc123") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ id: "abc123" }));
+    } else {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(page);
+    }
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+test("what is written in the reader shows over Sunlight's pages, and the other way round", async ({ lab, signedIn: page }) => {
+  const server = await sunlightLike();
+  try {
+    const pdf = shelve(lab, "paper.pdf");
+    lab.review(300, "sunlight", (server.address() as AddressInfo).port);
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/papers`);
+    await page.getByTestId("paper").click();
+    await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
+    await page.getByRole("button", { name: "펜", exact: true }).click();
+    await drag(page, [0.2, 0.2], [0.6, 0.3]);
+    await written(page, 1);
+
+    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "보내고 열기" }).click();
+    await expect(page).toHaveURL(/\/reviews\/open\?/);
+    const frame = page.frameLocator('iframe[title="Sunlight"]');
+    const first = frame.locator('.page[data-page="0"][data-kind="original"]');
+    // The stroke from labdeck's reader is on the first page here too.
+    await expect(first).toHaveAttribute("data-strokes", "1");
+    await expect(frame.locator('.page[data-page="1"]')).toHaveAttribute("data-strokes", "0");
+
+    // The same palette, floating over the tool's page; the tool chosen is the device's own.
+    await expect(frame.getByRole("toolbar", { name: "필기 도구" })).toBeVisible();
+    const across = async (target: typeof first) => {
+      const box = (await target.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.6);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.65, { steps: 4 });
+      await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.6, { steps: 4 });
+      await page.mouse.up();
+    };
+    await frame.getByRole("button", { name: "펜", exact: true }).click();
+    await across(first);
+    await expect(first).toHaveAttribute("data-strokes", "2");
+    // A translated page is another sheet: what is written there stays there.
+    const translated = frame.locator('.page[data-kind="translated"]');
+    await across(translated);
+    await expect(translated).toHaveAttribute("data-strokes", "1");
+    await expect(frame.getByRole("status")).toHaveText("저장됨");
+    const notes = JSON.parse(readFileSync(notesOf(pdf), "utf8"));
+    expect(notes.pages["1"]).toHaveLength(2);
+    expect(notes.pages["t1"]).toHaveLength(1);
+
+    // The tool builds its pages again (a zoom): the ink is drawn on the new ones.
+    await frame.locator("#pages").evaluate(() => (window as unknown as { rebuild(): void }).rebuild());
+    await expect(first).toHaveAttribute("data-strokes", "2");
+
+    // From now on the paper opens in Sunlight directly, without being sent again.
+    await page.goto(`${lab.oneSite}/papers`);
+    const row = page.getByTestId("paper");
+    await expect(row).toContainText("Sunlight");
+    await row.click();
+    await expect(page).toHaveURL(/\/reviews\/open\?/);
+    await expect(page.frameLocator('iframe[title="Sunlight"]').locator('.page[data-page="0"][data-kind="original"]')).toHaveAttribute("data-strokes", "2");
+    // And labdeck's own reader is one step away, with the same strokes.
+    await page.goto(`${lab.oneSite}/papers`);
+    await row.getByRole("link", { name: "원본" }).click();
+    await expect(page).toHaveURL(/\/papers\/view\?/);
+    await written(page, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("the papers screen starts Sunlight when none runs", async ({ lab, signedIn: page }) => {
+  const mark = join(lab.home, "started");
+  const script = join(lab.home, "fake-sunlight");
+  writeFileSync(script, `#!/bin/sh\ntouch '${mark}'\n`, { mode: 0o755 });
+  mkdirSync(join(lab.home, ".config/labdeck/tools"), { recursive: true });
+  writeFileSync(
+    join(lab.home, ".config/labdeck/tools/sunlight.toml"),
+    `name = "sunlight"\ntitle = "Sunlight"\nkind = "reader"\ncommands = ["sunlight"]\n[send]\npath = "/api/papers"\nfield = "file"\nid = "id"\nopen = "/#/paper/{id}"\n[start]\ncommand = "${script}"\n`,
+  );
+  lab.stopServer();
+  await lab.start();
+  shelve(lab, "paper.pdf");
+  await page.goto(`${lab.url}/papers`);
+  await expect(page.getByRole("status")).toHaveText("Sunlight를 시작하는 중");
+  await expect.poll(() => existsSync(mark)).toBe(true);
+  await expect(page.getByRole("link", { name: "Sunlight 열기" })).toHaveCount(0);
+  // Once it listens, the screen finds it by itself.
+  lab.review(300, "sunlight", 1);
+  await expect(page.getByRole("link", { name: "Sunlight 열기" })).toBeVisible();
+  await expect(page.getByRole("status")).toHaveCount(0);
+});

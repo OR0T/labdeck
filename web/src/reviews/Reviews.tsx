@@ -35,8 +35,8 @@ function kindOf(review: Review, item: Item | null): string {
   return review.kind;
 }
 
-export function openPath(port: number, name: string, path: string): string {
-  return `/reviews/open?${new URLSearchParams({ port: String(port), name, path })}`;
+export function openPath(port: number, name: string, path: string, from?: "papers"): string {
+  return `/reviews/open?${new URLSearchParams({ port: String(port), name, path, ...(from ? { from } : {}) })}`;
 }
 
 export default function Reviews() {

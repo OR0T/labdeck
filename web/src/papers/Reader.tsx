@@ -37,6 +37,8 @@ export default function Reader() {
   const [error, setError] = useState("");
   const [zoom, setZoom] = useState(0);
   const [reader, setReader] = useState<number | null>(null);
+  /** Sunlight has this paper already: opening it there sends nothing and starts nothing. */
+  const [known, setKnown] = useState(false);
   const [asking, setAsking] = useState(false);
   const [sending, setSending] = useState(false);
   const palette = useRef<HTMLDivElement>(null);
@@ -51,7 +53,11 @@ export default function Reader() {
     let over = false;
     book.load().catch((e) => !over && setError(e instanceof ApiError ? e.message : t.cannotOpen));
     api.get<Library>("/api/papers").then(
-      (library) => !over && setReader(library.reader),
+      (library) => {
+        if (over) return;
+        setReader(library.reader);
+        setKnown(library.papers.some((paper) => paper.path === path && paper.reader_id));
+      },
       () => undefined,
     );
     // What is not saved yet goes out when the screen is left or hidden.
@@ -69,7 +75,7 @@ export default function Reader() {
       void book.flush(true);
       book.dispose();
     };
-  }, [book]);
+  }, [book, path]);
 
   useEffect(() => {
     const bar = inkToolbar(tools, book);
@@ -90,7 +96,7 @@ export default function Reader() {
     try {
       await book.flush();
       const sent = await api.post<{ port: number; path: string }>(`/api/papers/send?path=${encodeURIComponent(path)}`);
-      navigate(openPath(sent.port, "Sunlight", sent.path));
+      navigate(openPath(sent.port, "Sunlight", sent.path, "papers"));
     } catch (e) {
       setAsking(false);
       setError(e instanceof ApiError ? e.message : t.cannotOpen);
@@ -119,7 +125,7 @@ export default function Reader() {
           )}
         </span>
         {reader && (
-          <button className="btn" onClick={() => setAsking(true)}>
+          <button className="btn" disabled={sending} onClick={() => (known ? void send() : setAsking(true))}>
             {t.send}
           </button>
         )}

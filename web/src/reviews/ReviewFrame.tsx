@@ -13,6 +13,8 @@ export default function ReviewFrame() {
   const port = Number(params.get("port"));
   const name = params.get("name") || t.port(port);
   const path = params.get("path") ?? "/";
+  // Opened from the papers screen, the way back leads there.
+  const back = params.get("from") === "papers" ? { to: "/papers", label: strings.papers.title } : { to: "/reviews", label: t.title };
   const direct = reviewUrl(window.location.hostname, port, path);
   const [reach, setReach] = useState<"checking" | "yes" | "no" | "unlisted">("checking");
   /** What the frame loads first, and the address for a new tab. */
@@ -52,8 +54,8 @@ export default function ReviewFrame() {
   return (
     <div className="review-frame">
       <header className="review-head">
-        <Link className="btn" to="/reviews">
-          {t.title}
+        <Link className="btn" to={back.to}>
+          {back.label}
         </Link>
         <h1 className="ellipsis">{name}</h1>
         {valid && (

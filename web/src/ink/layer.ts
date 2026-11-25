@@ -36,6 +36,7 @@ export class InkLayer {
   private stops: (() => void)[] = [];
   private width = 0;
   private height = 0;
+  private quietUntil = 0;
 
   constructor(
     private host: HTMLElement,
@@ -67,8 +68,11 @@ export class InkLayer {
     on("touchstart", touch, { passive: false });
     on("touchmove", touch, { passive: false });
     // While a stroke is written, the page underneath gets no mouse events of its own.
+    // Nor the click that the end of a stroke would otherwise be to it.
     const quiet = (event: Event) => {
-      if (this.writing) event.stopPropagation();
+      if (!this.writing && performance.now() > this.quietUntil) return;
+      event.stopPropagation();
+      if (event.type === "click") event.preventDefault();
     };
     for (const name of ["mousedown", "mousemove", "mouseup", "click"] as const) on(name, quiet, { capture: true });
     this.mark();
@@ -210,6 +214,7 @@ export class InkLayer {
     const now = this.writing;
     if (!now || now.pointer !== event.pointerId) return;
     this.writing = null;
+    this.quietUntil = performance.now() + 350;
     if (now.tool !== "eraser") {
       const round = (value: number, to: number) => Math.round(value * to) / to;
       const stroke: Stroke = { ...now.stroke, points: now.stroke.points.map((value) => round(value, 1e5)) };
