@@ -16,7 +16,7 @@ usage() {
 
 SOURCE=""
 PREFIX="$HOME/.local/share/labdeck/tools/sunlight"
-PORT=8780
+PORT=8785
 while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) PREFIX="${2:?--prefix needs a folder}"; shift 2 ;;

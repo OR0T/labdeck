@@ -116,7 +116,7 @@ Code or Codex signed in on the server. Build it from its source folder:
 scripts/sunlight.sh ~/tools/Sunlight-rs-1.1.0-src     # --port N, --prefix DIR
 ```
 
-This puts it in `~/.local/share/labdeck/tools/sunlight` (port 8780) and prints the command to
+This puts it in `~/.local/share/labdeck/tools/sunlight` (port 8785) and prints the command to
 start it. Run the script again with a newer source folder to update; `config.ini` and `data/` are
 kept. While Sunlight runs, the reader has "Sunlight로 열기", which sends the PDF to it and opens it
 there. Sunlight has no sign-in of its own: like the review servers, anyone with an account on the
