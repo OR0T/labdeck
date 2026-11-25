@@ -10,3 +10,18 @@ path = "/api/papers"
 field = "file"
 id = "id"
 open = "/#/paper/{id}"
+check = "/api/papers/{id}"
+
+# Started by labdeck when the papers screen opens and no Sunlight runs.
+[start]
+command = "~/.local/share/labdeck/tools/sunlight/sunlight"
+env = { SUNLIGHT_NO_BROWSER = "1" }
+
+# Handwriting over Sunlight's pages, when it is opened through labdeck.
+[ink]
+pages = "#pages .page"
+number = "page"
+first = 0
+kind = "kind"
+plain = "original"
+paper = "^#/paper/(\\w+)"

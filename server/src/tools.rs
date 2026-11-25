@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const BUILT_IN: [&str; 3] =
@@ -27,6 +27,8 @@ pub struct Tool {
     pub list: Option<List>,
     pub count: Option<Count>,
     pub send: Option<Send>,
+    pub start: Option<Start>,
+    pub ink: Option<Ink>,
 }
 
 /// One GET that tells the tool's items. The field names are dotted paths.
@@ -66,6 +68,35 @@ pub struct Send {
     /// The new item's id in the answer.
     pub id: String,
     pub open: String,
+    /// A GET that answers 2xx while the tool still has the item `{id}`.
+    pub check: Option<String>,
+}
+
+/// How labdeck starts the tool when it is wanted and not running.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Start {
+    /// The program; a leading `~/` is the home folder. It runs in its own folder.
+    pub command: String,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+}
+
+/// Where handwriting goes on the tool's own page. Read by the script the relay adds to it.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Ink {
+    /// Selects one positioned element per page, as large as the page.
+    pub pages: String,
+    /// The data attribute holding the page's index.
+    pub number: String,
+    /// The index of page one.
+    #[serde(default)]
+    pub first: i64,
+    /// The data attribute telling variants of a page apart (a translation beside the original).
+    pub kind: Option<String>,
+    /// The variant that is the PDF itself.
+    pub plain: Option<String>,
+    /// Over `location.hash`: its first group is the id of the item shown.
+    pub paper: String,
 }
 
 fn root() -> String {

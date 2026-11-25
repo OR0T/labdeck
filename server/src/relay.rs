@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::header::{CACHE_CONTROL, COOKIE, HOST, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, UPGRADE};
+use axum::http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, UPGRADE};
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -32,7 +32,8 @@ use serde_json::{json, Value};
 use crate::app::AppState;
 use crate::auth::{self, Authed};
 use crate::error::{ApiError, Body as JsonBody};
-use crate::reviews;
+use crate::tools::{Ink, Tool};
+use crate::{api, assets, papers, reviews};
 
 /// Hex characters of a pass.
 const PASS_LEN: usize = 32;
@@ -42,12 +43,19 @@ const PORTS_KEPT: i64 = 5;
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How often a joined WebSocket asks whether its device is still signed in.
 const SOCKET_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
+/// The largest page the ink script is added to, and the largest notes taken.
+const PAGE_LIMIT: usize = 4 * 1024 * 1024;
+const NOTES_LIMIT: usize = 16 * 1024 * 1024;
+/// What is added to a page of a tool that takes handwriting.
+const INK_SCRIPT: &[u8] = br#"<script type="module" src="/__labdeck/ink.js"></script>"#;
+
+/// When the running tools were looked up, and which tool listens on which port.
+type Ports = Option<(i64, Vec<(usize, u16)>)>;
 
 pub struct Relay {
     /// Passes seen so far: pass and port to the device they were made for.
     names: Mutex<HashMap<(String, u16), i64>>,
-    /// When the running tools were last looked up, and their ports.
-    ports: Mutex<Option<(i64, Vec<u16>)>>,
+    ports: Mutex<Ports>,
     client: Client<HttpConnector, Body>,
 }
 
@@ -65,25 +73,25 @@ pub fn routes() -> Router<AppState> {
     Router::new().route("/api/relay/open", post(open))
 }
 
-async fn running(state: &AppState) -> Vec<u16> {
+async fn running(state: &AppState) -> Vec<(usize, u16)> {
     let (config, tools) = (state.config.clone(), state.tools.clone());
-    let found = tokio::task::spawn_blocking(move || reviews::find(&config, &tools)).await.unwrap_or_default();
-    found.into_iter().map(|(_, port)| port).collect()
+    tokio::task::spawn_blocking(move || reviews::find(&config, &tools)).await.unwrap_or_default()
 }
 
-/// Whether a tool of the user's listens on the port, asked at most every few seconds.
-async fn is_tool(state: &AppState, port: u16) -> bool {
+/// The tool of the user's that listens on the port, asked at most every few seconds.
+async fn tool_at(state: &AppState, port: u16) -> Option<usize> {
     let now = state.clock.now();
+    let at = |ports: &[(usize, u16)]| ports.iter().find(|(_, listening)| *listening == port).map(|(tool, _)| *tool);
     {
         let kept = state.relay.ports.lock().unwrap();
         if let Some((_, ports)) = kept.as_ref().filter(|(at, _)| now - at < PORTS_KEPT) {
-            return ports.contains(&port);
+            return at(ports);
         }
     }
     let ports = running(state).await;
-    let listed = ports.contains(&port);
+    let found = at(&ports);
     *state.relay.ports.lock().unwrap() = Some((now, ports));
-    listed
+    found
 }
 
 #[derive(Deserialize)]
@@ -101,7 +109,7 @@ fn pass(state: &AppState, device: i64, port: u16) -> Option<String> {
 
 /// The name under which this device reaches one tool through the relay.
 async fn open(State(state): State<AppState>, Authed(device): Authed, JsonBody(wanted): JsonBody<Wanted>) -> Result<Json<Value>, ApiError> {
-    if !running(&state).await.contains(&wanted.port) {
+    if !running(&state).await.iter().any(|(_, port)| *port == wanted.port) {
         return Err(ApiError::not_found("이 포트에는 돌고 있는 도구가 없습니다."));
     }
     let pass = pass(&state, device.id, wanted.port).ok_or_else(ApiError::unauthorized)?;
@@ -168,15 +176,73 @@ async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Re
     let Some(device) = holder(&state, pass, port) else {
         return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.");
     };
-    if !is_tool(&state, port).await {
+    let Some(tool) = tool_at(&state, port).await.map(|tool| &state.tools[tool]) else {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
+    };
+    // labdeck's own part of the tool's page: the handwriting.
+    if let Some(rest) = request.uri().path().strip_prefix("/__labdeck/") {
+        let rest = rest.to_string();
+        return match &tool.ink {
+            Some(ink) => own(&state, tool, ink, &rest, request).await,
+            None => refused(StatusCode::NOT_FOUND, "not found"),
+        };
     }
-    forward(&state, port, device, &host, request).await
+    forward(&state, port, device, &host, request, tool.ink.is_some()).await
+}
+
+/// A plain word: letters, digits, `-` and `_`.
+fn word(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 64 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Where the notes of the tool's item are kept: beside the PDF it was sent from, or, for
+/// an item put into the tool directly, in labdeck's own folder.
+fn notes_of(state: &AppState, tool: &Tool, id: &str) -> std::path::PathBuf {
+    let sent = state.store.linked_path(&tool.name, id).ok().flatten();
+    let pdf = sent.and_then(|path| papers::resolve(&state.config.papers_dir, std::path::Path::new(&path)));
+    let name: String = tool.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    pdf.map_or_else(|| state.config.state_dir.join("notes").join(format!("{name}-{id}.notes.json")), |pdf| papers::notes_file(&pdf))
+}
+
+async fn own(state: &AppState, tool: &Tool, ink: &Ink, rest: &str, request: Request) -> Response {
+    let get = request.method() == Method::GET;
+    match rest {
+        "ink.json" if get => ([(CACHE_CONTROL, "no-cache")], Json(ink)).into_response(),
+        "notes" => {
+            let paper = request.uri().query().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("paper=")));
+            let Some(paper) = paper.filter(|paper| word(paper)) else {
+                return ApiError::bad_request("bad_paper", "paper가 올바르지 않습니다.").into_response();
+            };
+            let file = notes_of(state, tool, paper);
+            if get {
+                return api::papers::read_notes(file).await.map(|notes| ([(CACHE_CONTROL, "no-store")], notes)).into_response();
+            }
+            if request.method() != Method::PUT {
+                return refused(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+            }
+            let Ok(body) = axum::body::to_bytes(request.into_body(), NOTES_LIMIT).await else {
+                return refused(StatusCode::PAYLOAD_TOO_LARGE, "too large");
+            };
+            match serde_json::from_slice(&body) {
+                Ok(sent) => api::papers::save_notes(file, sent).await.into_response(),
+                Err(_) => ApiError::bad_request("bad_request", "요청 형식이 올바르지 않습니다.").into_response(),
+            }
+        }
+        // The script and the pieces it loads are files of the web app.
+        _ if get && (rest == "ink.js" || rest.starts_with("assets/")) => assets::file(rest).unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found")),
+        _ => refused(StatusCode::NOT_FOUND, "not found"),
+    }
+}
+
+/// The page with the ink script put before the end of its head, or at its end.
+fn with_ink(page: &[u8]) -> Vec<u8> {
+    let at = page.windows(7).position(|window| window.eq_ignore_ascii_case(b"</head>")).unwrap_or(page.len());
+    [&page[..at], INK_SCRIPT, &page[at..]].concat()
 }
 
 /// Passes the request to the tool as if it had come to the tool's own port from the
 /// tool's own page, and passes the answer back as it is.
-async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut request: Request) -> Response {
+async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut request: Request, ink: bool) -> Response {
     let own = format!("http://{host}");
     let theirs = format!("http://localhost:{port}");
     let target = format!("http://127.0.0.1:{port}{}", request.uri().path_and_query().map_or("/", |path| path.as_str()));
@@ -193,8 +259,16 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut reque
         .filter(|pair| !pair.is_empty() && !pair.starts_with("labdeck_"))
         .map(str::to_string)
         .collect();
+    // A page that gets the ink script has to come whole and readable, not from the browser's
+    // own copy and not compressed.
+    let page = ink && request.method() == Method::GET && request.headers().get(ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|accept| accept.contains("text/html"));
     let referer = request.headers().get(REFERER).and_then(|v| v.to_str().ok()).map(|referer| referer.replacen(&own, &theirs, 1));
     let headers = request.headers_mut();
+    if page {
+        for name in [ACCEPT_ENCODING, IF_NONE_MATCH, IF_MODIFIED_SINCE] {
+            headers.remove(name);
+        }
+    }
     headers.remove(COOKIE);
     if let Ok(cookies) = HeaderValue::from_str(&cookies.join("; ")) {
         if !cookies.is_empty() {
@@ -249,7 +323,19 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut reque
     }
     // The name is the pass: it must not go out as the Referer of a link to another site.
     response.headers_mut().entry(REFERRER_POLICY).or_insert(HeaderValue::from_static("same-origin"));
-    response.map(Body::new)
+    let html = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|kind| kind.starts_with("text/html"));
+    let length = response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|length| length.parse::<usize>().ok());
+    if !(page && html && response.status() == StatusCode::OK) || response.headers().contains_key(CONTENT_ENCODING) || length.is_some_and(|length| length > PAGE_LIMIT) {
+        return response.map(Body::new);
+    }
+    let (mut head, body) = response.into_parts();
+    let Ok(body) = axum::body::to_bytes(Body::new(body), PAGE_LIMIT).await else {
+        return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.");
+    };
+    let body = with_ink(&body);
+    head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
+    head.headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Response::from_parts(head, Body::from(body))
 }
 
 fn own_cookie(cookie: &str) -> bool {

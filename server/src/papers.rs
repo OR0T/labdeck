@@ -22,6 +22,9 @@ pub struct Paper {
     pub size: u64,
     pub modified: i64,
     pub notes: bool,
+    /// Its id in the reader tool, once it was handed over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reader_id: Option<String>,
 }
 
 pub fn is_pdf(path: &Path) -> bool {
@@ -51,7 +54,7 @@ fn walk(root: &Path, folder: &Path, depth: usize, found: &mut Vec<Paper>) {
             let Ok(meta) = entry.metadata() else { continue };
             let modified = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_secs() as i64);
             let folder = folder.strip_prefix(root).unwrap_or(Path::new("")).to_string_lossy().into_owned();
-            found.push(Paper { notes: notes_file(&path).is_file(), path, name, folder, size: meta.len(), modified });
+            found.push(Paper { notes: notes_file(&path).is_file(), path, name, folder, size: meta.len(), modified, reader_id: None });
         }
     }
 }
@@ -76,7 +79,7 @@ pub fn empty() -> Value {
     json!({"version": 1, "rev": 0, "pages": {}})
 }
 
-/// What is in the notes file of a PDF.
+/// What is in a notes file.
 pub enum Stored {
     None,
     Notes(Value),
@@ -85,8 +88,8 @@ pub enum Stored {
     Unreadable,
 }
 
-pub fn stored(pdf: &Path) -> Stored {
-    match std::fs::read(notes_file(pdf)) {
+pub fn stored(file: &Path) -> Stored {
+    match std::fs::read(file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::None,
         Err(_) => Stored::Unreadable,
         Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
@@ -97,26 +100,44 @@ pub fn stored(pdf: &Path) -> Stored {
 }
 
 /// The notes to show: empty when there are none or the file cannot be read.
-pub fn read_notes(pdf: &Path) -> Value {
-    match stored(pdf) {
+pub fn read_notes(file: &Path) -> Value {
+    match stored(file) {
         Stored::Notes(notes) => notes,
         _ => empty(),
     }
 }
 
 /// Moves a notes file that cannot be read out of the way, so saving does not destroy it.
-pub fn set_aside(pdf: &Path) -> std::io::Result<()> {
-    let file = notes_file(pdf);
-    std::fs::rename(&file, file.with_extension("json.bad"))
+pub fn set_aside(file: &Path) -> std::io::Result<()> {
+    std::fs::rename(file, file.with_extension("json.bad"))
 }
 
 /// Stores the pages as the next revision, through a temporary file so a reader never
 /// sees half of them.
-pub fn write_notes(pdf: &Path, rev: u64, pages: &Value, tag: &str) -> std::io::Result<()> {
-    let file = notes_file(pdf);
+pub fn write_notes(file: &Path, rev: u64, pages: &Value, tag: &str) -> std::io::Result<()> {
     let partial = file.with_extension(format!("json.{tag}.part"));
     let stored = serde_json::to_vec(&json!({"version": 1, "rev": rev, "pages": pages})).unwrap_or_default();
-    std::fs::write(&partial, stored).and_then(|()| std::fs::rename(&partial, &file)).inspect_err(|_| {
+    std::fs::write(&partial, stored).and_then(|()| std::fs::rename(&partial, file)).inspect_err(|_| {
         let _ = std::fs::remove_file(&partial);
     })
+}
+
+/// Stores `pages` as the revision after `rev`, if `rev` is still the stored one; `None` when
+/// someone else has written since. A file that cannot be read is moved aside first.
+pub fn save_notes(file: &Path, rev: u64, pages: &Value, tag: &str) -> std::io::Result<Option<u64>> {
+    let kept = stored(file);
+    let now = match &kept {
+        Stored::Notes(notes) => notes["rev"].as_u64().unwrap_or(0),
+        _ => 0,
+    };
+    if now != rev {
+        return Ok(None);
+    }
+    if matches!(kept, Stored::Unreadable) {
+        set_aside(file)?;
+    }
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    write_notes(file, rev + 1, pages, tag).map(|()| Some(rev + 1))
 }

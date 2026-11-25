@@ -26,6 +26,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/papers", get(list))
         .route("/api/papers/notes", get(notes).put(save).layer(DefaultBodyLimit::max(NOTES_LIMIT)))
         .route("/api/papers/send", post(send))
+        .route("/api/papers/reader/start", post(start))
 }
 
 #[derive(Deserialize)]
@@ -46,46 +47,46 @@ async fn paper(state: &AppState, target: Target) -> Result<PathBuf, ApiError> {
 
 async fn list(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
     let dir = state.config.papers_dir.clone();
-    let (folder, found) = blocking(tokio::task::spawn_blocking(move || papers::list(&dir)).await)?;
-    let reader = reviews::readers(state.config.clone(), state.tools.clone()).await.first().map(|(_, port)| *port);
-    Ok(Json(json!({"folder": folder, "papers": found, "reader": reader})))
+    let (folder, mut found) = blocking(tokio::task::spawn_blocking(move || papers::list(&dir)).await)?;
+    let reader = reviews::readers(state.config.clone(), state.tools.clone()).await.into_iter().next();
+    // Which of them the reader tool already has.
+    let name = reader.as_ref().map(|(tool, _)| tool.name.clone()).or_else(|| state.tools.iter().find(|tool| tool.send.is_some()).map(|tool| tool.name.clone()));
+    if let Some(sent) = name.and_then(|name| state.store.links(&name).ok()) {
+        let sent: std::collections::HashMap<String, String> = sent.into_iter().collect();
+        for paper in &mut found {
+            paper.reader_id = paper.path.to_str().and_then(|path| sent.get(path)).cloned();
+        }
+    }
+    let can_start = reader.is_none() && startable(&state).is_some();
+    Ok(Json(json!({"folder": folder, "papers": found, "reader": reader.map(|(_, port)| port), "can_start": can_start})))
 }
 
 async fn notes(State(state): State<AppState>, Authed(_): Authed, Query(target): Query<Target>) -> Result<Json<Value>, ApiError> {
     let pdf = paper(&state, target).await?;
-    Ok(Json(blocking(tokio::task::spawn_blocking(move || papers::read_notes(&pdf)).await)?))
+    read_notes(papers::notes_file(&pdf)).await
 }
 
 #[derive(Deserialize)]
-struct Notes {
+pub struct Notes {
     version: u64,
     rev: u64,
     pages: serde_json::Map<String, Value>,
 }
 
+pub async fn read_notes(file: PathBuf) -> Result<Json<Value>, ApiError> {
+    Ok(Json(blocking(tokio::task::spawn_blocking(move || papers::read_notes(&file)).await)?))
+}
+
 /// One save at a time, so two devices cannot both pass the revision check.
 static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-async fn save(State(state): State<AppState>, Authed(_): Authed, Query(target): Query<Target>, Body(sent): Body<Notes>) -> Result<Json<Value>, ApiError> {
+pub async fn save_notes(file: PathBuf, sent: Notes) -> Result<Json<Value>, ApiError> {
     if sent.version != 1 {
         return Err(ApiError::bad_request("bad_request", "요청 형식이 올바르지 않습니다."));
     }
-    let pdf = paper(&state, target).await?;
     let _one = SAVING.lock().await;
     let tag = hex::encode(rand::random::<[u8; 4]>());
-    let stored = tokio::task::spawn_blocking(move || {
-        let stored = match papers::stored(&pdf) {
-            papers::Stored::Notes(notes) => notes["rev"].as_u64().unwrap_or(0),
-            _ => 0,
-        };
-        if stored != sent.rev {
-            return Ok(None);
-        }
-        if matches!(papers::stored(&pdf), papers::Stored::Unreadable) {
-            papers::set_aside(&pdf)?;
-        }
-        papers::write_notes(&pdf, sent.rev + 1, &Value::Object(sent.pages), &tag).map(|()| Some(sent.rev + 1))
-    });
+    let stored = tokio::task::spawn_blocking(move || papers::save_notes(&file, sent.rev, &Value::Object(sent.pages), &tag));
     match blocking(stored.await)? {
         Ok(Some(rev)) => Ok(Json(json!({"rev": rev}))),
         Ok(None) => Err(ApiError::conflict("stale", "다른 기기에서 필기가 바뀌었습니다.")),
@@ -96,7 +97,61 @@ async fn save(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
     }
 }
 
-static SENDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+async fn save(State(state): State<AppState>, Authed(_): Authed, Query(target): Query<Target>, Body(sent): Body<Notes>) -> Result<Json<Value>, ApiError> {
+    let pdf = paper(&state, target).await?;
+    save_notes(papers::notes_file(&pdf), sent).await
+}
+
+/// The reader tool that labdeck could start now: none runs, and its program is there.
+fn startable(state: &AppState) -> Option<(crate::tools::Start, PathBuf)> {
+    state.tools.iter().filter(|tool| tool.send.is_some()).find_map(|tool| {
+        let start = tool.start.clone()?;
+        let command = match start.command.strip_prefix("~/") {
+            Some(rest) => crate::config::home().join(rest),
+            None => PathBuf::from(&start.command),
+        };
+        command.is_file().then_some((start, command))
+    })
+}
+
+/// When the reader was last started, so a second press while it comes up starts no second one.
+static STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const START_WAIT: Duration = Duration::from_secs(20);
+
+/// Starts the reader tool, on its own: it goes on when labdeck restarts.
+async fn start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
+    if !reviews::readers(state.config.clone(), state.tools.clone()).await.is_empty() {
+        return Ok(Json(json!({"started": false})));
+    }
+    let Some((start, command)) = startable(&state) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no_reader", "시작할 수 있는 리더가 없습니다."));
+    };
+    let mut last = STARTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if last.is_some_and(|at| at.elapsed() < START_WAIT) {
+        return Ok(Json(json!({"started": false})));
+    }
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let mut program = std::process::Command::new(&command);
+    program.envs(&start.env).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(folder) = command.parent() {
+        program.current_dir(folder);
+    }
+    // SAFETY: setsid is async-signal-safe and takes no arguments.
+    unsafe {
+        program.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = program.spawn().map_err(|_| ApiError::internal("리더를 시작하지 못했습니다."))?;
+    *last = Some(std::time::Instant::now());
+    // Waited for, so it leaves no dead process behind when it ends.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(Json(json!({"started": true})))
+}
 
 /// Hands the PDF to the running reader tool and tells where it opens there.
 async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Query<Target>) -> Result<Json<Value>, ApiError> {
@@ -105,12 +160,19 @@ async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "no_reader", "돌고 있는 리더가 없습니다."));
     };
     let Some(to) = tool.send else { return Err(ApiError::internal("리더에 보낼 수 없습니다.")) };
+    // A paper the reader was given before, and still has, is opened as it is there.
+    let path = pdf.to_string_lossy().into_owned();
+    if let (Some(check), Ok(Some(id))) = (&to.check, state.store.linked(&tool.name, &path)) {
+        if reviews::answers(port, &fill(check, &id)).await {
+            return Ok(Json(json!({"port": port, "path": fill(&to.open, &id), "sent": false})));
+        }
+    }
     let size = tokio::fs::metadata(&pdf).await.map_or(0, |meta| meta.len());
     if size > SEND_LIMIT {
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "300 MiB보다 큰 논문은 보낼 수 없습니다."));
     }
     // One at a time: a second press while the first is still going would send it twice.
-    let Ok(_one) = SENDING.try_lock() else {
+    let Ok(_one) = state.sending.try_lock() else {
         return Err(ApiError::conflict("busy", "이미 논문을 보내는 중입니다."));
     };
     let boundary = format!("labdeck-{}", hex::encode(rand::random::<[u8; 16]>()));
@@ -126,5 +188,6 @@ async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
     let Some(id) = id else {
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "reader_failed", "리더가 논문을 받지 않았습니다."));
     };
-    Ok(Json(json!({"port": port, "path": fill(&to.open, &id)})))
+    let _ = state.store.link(&tool.name, &id, &path);
+    Ok(Json(json!({"port": port, "path": fill(&to.open, &id), "sent": true})))
 }

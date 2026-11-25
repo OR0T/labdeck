@@ -145,6 +145,12 @@ async fn ask(port: u16, path: &str) -> Option<Value> {
     exchange(port, head, &[], None, &[], ASK_WAIT).await.filter(|(status, answer)| *status == 200 && !answer.is_null()).map(|(_, answer)| answer)
 }
 
+/// Whether the tool answers `path` with a 2xx status.
+pub async fn answers(port: u16, path: &str) -> bool {
+    let head = format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
+    exchange(port, head, &[], None, &[], ASK_WAIT).await.is_some_and(|(status, _)| (200..300).contains(&status))
+}
+
 /// Posts a file of `size` bytes, wrapped in `before` and `after`, to a tool and returns
 /// what it answered with a 2xx status.
 #[allow(clippy::too_many_arguments)]

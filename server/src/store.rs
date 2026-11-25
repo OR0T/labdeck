@@ -37,6 +37,12 @@ impl Store {
              CREATE TABLE IF NOT EXISTS commands (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  text TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS sent (
+                 tool TEXT NOT NULL,
+                 path TEXT NOT NULL,
+                 id TEXT NOT NULL,
+                 PRIMARY KEY (tool, path)
              );",
         )?;
         Ok(Store { conn: Mutex::new(conn) })
@@ -136,5 +142,32 @@ impl Store {
 
     pub fn delete_command(&self, id: i64) -> Result<bool> {
         Ok(self.conn().execute("DELETE FROM commands WHERE id = ?1", [id])? > 0)
+    }
+
+    /// Remembers that the file at `path` is the tool's item `id`.
+    pub fn link(&self, tool: &str, id: &str, path: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO sent (tool, path, id) VALUES (?1, ?2, ?3) ON CONFLICT(tool, path) DO UPDATE SET id = ?3",
+            params![tool, path, id],
+        )?;
+        Ok(())
+    }
+
+    /// The tool's id for the file at `path`, if it was handed over.
+    pub fn linked(&self, tool: &str, path: &str) -> Result<Option<String>> {
+        self.conn().query_row("SELECT id FROM sent WHERE tool = ?1 AND path = ?2", params![tool, path], |row| row.get(0)).optional()
+    }
+
+    /// The file that the tool's item `id` was sent from.
+    pub fn linked_path(&self, tool: &str, id: &str) -> Result<Option<String>> {
+        self.conn().query_row("SELECT path FROM sent WHERE tool = ?1 AND id = ?2", params![tool, id], |row| row.get(0)).optional()
+    }
+
+    /// Every file handed to the tool, with its id there.
+    pub fn links(&self, tool: &str) -> Result<Vec<(String, String)>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare("SELECT path, id FROM sent WHERE tool = ?1")?;
+        let rows = statement.query_map([tool], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
     }
 }

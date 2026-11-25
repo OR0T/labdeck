@@ -216,7 +216,7 @@ async fn a_paper_is_sent_to_the_running_reader() {
     assert_eq!(listed["reader"], reader);
     let sent = client.post(&send).send().await.unwrap();
     assert_eq!(sent.status(), 200);
-    assert_eq!(sent.json::<Value>().await.unwrap(), json!({"port": reader, "path": "/#/paper/ab12%2Fcd"}));
+    assert_eq!(sent.json::<Value>().await.unwrap(), json!({"port": reader, "path": "/#/paper/ab12%2Fcd", "sent": true}));
     let got = GOT.lock().unwrap().clone();
     let text = String::from_utf8_lossy(&got);
     assert!(text.contains("Content-Disposition: form-data; name=\"file\"; filename=\"내 '논문'.pdf\""), "{text}");
@@ -234,4 +234,125 @@ async fn a_reader_that_refuses_the_paper_is_reported() {
     let sent = client.post(app.url(&format!("/api/papers/send?path={}", encode(&paper)))).send().await.unwrap();
     assert_eq!(sent.status(), 502);
     assert_eq!(sent.json::<Value>().await.unwrap()["error"], "reader_failed");
+}
+
+/// A stand-in reader that knows the papers it was sent, and how many uploads it took.
+async fn knowing_reader() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let uploads = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = uploads.clone();
+    let router = Router::new()
+        .route(
+            "/api/papers",
+            post(move |_body: axum::body::Bytes| {
+                let counted = counted.clone();
+                async move {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"id": "abc123"}))
+                }
+            }),
+        )
+        .route("/api/papers/{id}", axum::routing::get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+            if id == "abc123" { Ok(Json(json!({"id": id}))) } else { Err(axum::http::StatusCode::NOT_FOUND) }
+        }));
+    (serve(router).await, uploads)
+}
+
+#[tokio::test]
+async fn a_paper_the_reader_already_has_is_not_sent_again() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("a.pdf");
+    put(&paper, PDF);
+    let (port, uploads) = knowing_reader().await;
+    running(&app, "sunlight", port);
+    let send = app.url(&format!("/api/papers/send?path={}", encode(&paper)));
+
+    let listed: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
+    assert!(listed["papers"][0].get("reader_id").is_none());
+    let first: Value = client.post(&send).send().await.unwrap().json().await.unwrap();
+    assert_eq!(first["path"], "/#/paper/abc123");
+    let listed: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(listed["papers"][0]["reader_id"], "abc123");
+
+    let second: Value = client.post(&send).send().await.unwrap().json().await.unwrap();
+    assert_eq!(second["path"], "/#/paper/abc123");
+    assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_paper_the_reader_has_lost_is_sent_again() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("a.pdf");
+    put(&paper, PDF);
+    let (port, uploads) = knowing_reader().await;
+    running(&app, "sunlight", port);
+    // Remembered under an id the reader does not know any more.
+    app.state.store.link("sunlight", "gone999", paper.to_str().unwrap()).unwrap();
+    let send = app.url(&format!("/api/papers/send?path={}", encode(&paper)));
+    let sent: Value = client.post(&send).send().await.unwrap().json().await.unwrap();
+    assert_eq!(sent["path"], "/#/paper/abc123");
+    assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(app.state.store.linked("sunlight", paper.to_str().unwrap()).unwrap().as_deref(), Some("abc123"));
+}
+
+/// A tools folder whose `sunlight` is started by a script that leaves a mark.
+fn startable(dir: &Path, mark: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let tools = dir.join("tools");
+    let script = dir.join("fake-sunlight");
+    put(&script, format!("#!/bin/sh\necho \"$SUNLIGHT_NO_BROWSER\" > '{}'\n", mark.display()).as_bytes());
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    put(
+        &tools.join("sunlight.toml"),
+        format!(
+            "name = \"sunlight\"\ntitle = \"Sunlight\"\nkind = \"reader\"\ncommands = [\"sunlight\"]\n[send]\npath = \"/api/papers\"\nfield = \"file\"\nid = \"id\"\nopen = \"/#/paper/{{id}}\"\n[start]\ncommand = \"{}\"\nenv = {{ SUNLIGHT_NO_BROWSER = \"1\" }}\n",
+            script.display()
+        )
+        .as_bytes(),
+    );
+    tools
+}
+
+#[tokio::test]
+async fn the_reader_is_started_when_asked_and_none_runs() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mark = scratch.path().join("started");
+    let tools = startable(scratch.path(), &mark);
+    let app = common::spawn_app_with(|config| config.tools_dir = tools).await;
+    let client = app.login().await;
+    assert_eq!(app.client.post(app.url("/api/papers/reader/start")).send().await.unwrap().status(), 401);
+
+    let listed: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(listed["can_start"], true);
+    assert_eq!(client.post(app.url("/api/papers/reader/start")).send().await.unwrap().status(), 200);
+    for _ in 0..50 {
+        if mark.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&mark).unwrap().trim(), "1");
+
+    // A running reader is left alone and is not offered again.
+    std::fs::remove_file(&mark).unwrap();
+    running(&app, "sunlight", 1);
+    let listed: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(listed["can_start"], false);
+    assert_eq!(client.post(app.url("/api/papers/reader/start")).send().await.unwrap().status(), 200);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!mark.exists());
+}
+
+#[tokio::test]
+async fn nothing_is_started_when_the_command_is_not_there() {
+    let scratch = tempfile::tempdir().unwrap();
+    let tools = startable(scratch.path(), &scratch.path().join("started"));
+    std::fs::remove_file(scratch.path().join("fake-sunlight")).unwrap();
+    let app = common::spawn_app_with(|config| config.tools_dir = tools).await;
+    let client = app.login().await;
+    let listed: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(listed["can_start"], false);
+    assert_eq!(client.post(app.url("/api/papers/reader/start")).send().await.unwrap().status(), 404);
 }
