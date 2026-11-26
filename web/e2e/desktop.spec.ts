@@ -141,3 +141,22 @@ test("the desktop is chosen in the settings", async ({ lab, signedIn: page }) =>
   await expect(dock(page)).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
 });
+
+test("the windows are the account's: another device finds them as they were left", async ({ lab, signedIn: page, browser }) => {
+  await desktop(lab, page);
+  await dock(page).getByRole("button", { name: "서버" }).click();
+  await expect(windows(page)).toHaveCount(2);
+  const left = await box(win(page, "서버"));
+  await expect.poll(async () => (await (await page.request.get(`${lab.url}/api/desk`)).json()).desk?.windows.length).toBe(2);
+
+  const context = await browser.newContext({ viewport: page.viewportSize()! });
+  const other = await context.newPage();
+  await lab.signIn(other);
+  await desktop(lab, other);
+  await expect(windows(other)).toHaveCount(2);
+  await expect(win(other, "서버")).toHaveAttribute("data-front", "true");
+  const found = await box(win(other, "서버"));
+  expect(Math.abs(found.x - left.x)).toBeLessThan(2);
+  expect(Math.abs(found.width - left.width)).toBeLessThan(2);
+  await context.close();
+});

@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
+import { api } from "../api";
 import { useEvents } from "../events-context";
 import { baseName } from "../files/format";
 import { HostContext } from "../host";
@@ -19,6 +20,8 @@ const HOME: Record<App, string> = { today: "/", terminal: "/sessions", files: "/
 const APPS = Object.keys(HOME) as App[];
 /** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
 const EDGE = 6;
+/** The windows go to the server this long after they last changed. */
+const SAVE_MS = 400;
 
 /** Each application's mark, drawn for labdeck: simple strokes on its own colour. */
 const MARKS: Record<App, ReactNode> = {
@@ -205,19 +208,55 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     if (area) change((now) => desk.fit(now, area));
   }, [area, change]);
-  useEffect(() => writePref("desk", state), [state]);
+
+  // The windows are the account's: what the server has replaces what this browser remembers,
+  // and every change goes back to it. Without the server the browser's own copy carries on.
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let over = false;
+    api.get<{ desk: Desk | null }>("/api/desk").then(
+      (kept) => {
+        if (over) return;
+        if (kept.desk) setState(kept.desk);
+        setLoaded(true);
+      },
+      () => !over && setLoaded(true),
+    );
+    return () => {
+      over = true;
+    };
+  }, []);
+  const unsaved = useRef<Desk | null>(null);
+  useEffect(() => {
+    writePref("desk", state);
+    if (!loaded) return;
+    unsaved.current = state;
+    const timer = setTimeout(() => save(false), SAVE_MS);
+    return () => clearTimeout(timer);
+  }, [state, loaded]);
+  useEffect(() => {
+    const left = () => save(true);
+    window.addEventListener("pagehide", left);
+    return () => window.removeEventListener("pagehide", left);
+  }, []);
+  const save = (leaving: boolean) => {
+    const now = unsaved.current;
+    if (!now) return;
+    unsaved.current = null;
+    api.put("/api/desk", { desk: now }, leaving).catch(() => undefined);
+  };
 
   // An address the page is opened at, or sent to by a notice, is a window: the one already
   // there, or a new one.
   const asked = outer.pathname + outer.search;
-  const ready = area !== null;
+  const ready = area !== null && loaded;
   useEffect(() => {
-    if (!area) return;
+    if (!area || !loaded) return;
     change((now) => {
-      const there = desk.last(now.windows, (win) => win.path === asked);
-      if (there) return desk.front(now, there.id);
       // The bare address asks for nothing in particular once there are windows.
-      return asked === "/" && now.windows.length > 0 ? now : desk.open(now, asked, area);
+      if (asked === "/" && now.windows.length > 0) return now;
+      const there = desk.last(now.windows, (win) => win.path === asked);
+      return there ? desk.front(now, there.id) : desk.open(now, asked, area);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outer.key, ready]);
@@ -249,6 +288,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       </header>
       <div className="desk-area" ref={space}>
         {area &&
+          loaded &&
           state.windows.map((win, index) => (
             <Frame key={win.id} win={win} order={index + 1} isFront={win === top} area={area} change={change}>
               <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))}>
