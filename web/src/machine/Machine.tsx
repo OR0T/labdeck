@@ -20,6 +20,7 @@ const LINE = { width: 120, height: 24 };
 interface Past {
   cpu: (number | null)[];
   memory: (number | null)[];
+  swap: (number | null)[];
 }
 
 interface PaneRef {
@@ -58,7 +59,7 @@ interface Job {
 interface Sample {
   at: number;
   cpu: { cores: number; busy: number | null; load: [number, number, number] };
-  memory: { total: number; available: number };
+  memory: { total: number; available: number; swap_total: number; swap_free: number };
   disks: { path: string; total: number; available: number }[];
   gpus: Gpu[];
   users: User[];
@@ -68,7 +69,7 @@ interface Sample {
 /** The latest sample, asked for again every second while the page can be seen, and how it went before. */
 function useSample() {
   const [sample, setSample] = useState<Sample | null>(null);
-  const [past, setPast] = useState<Past>({ cpu: [], memory: [] });
+  const [past, setPast] = useState<Past>({ cpu: [], memory: [], swap: [] });
   const [error, setError] = useState("");
   const busy = useRef<number | null>(null);
   useEffect(() => {
@@ -91,6 +92,7 @@ function useSample() {
             setPast((before) => ({
               cpu: [...before.cpu, now.cpu.busy].slice(-HISTORY),
               memory: [...before.memory, used(now.memory.total, now.memory.available)].slice(-HISTORY),
+              swap: [...before.swap, used(now.memory.swap_total, now.memory.swap_free)].slice(-HISTORY),
             }));
             setError("");
           },
@@ -200,6 +202,15 @@ export default function Machine() {
                 detail={`${fileSize(sample.memory.total - sample.memory.available)} / ${fileSize(sample.memory.total)}`}
                 history={past.memory}
               />
+              {sample.memory.swap_total > 0 && (
+                <Meter
+                  id="swap"
+                  label={t.swap}
+                  share={used(sample.memory.swap_total, sample.memory.swap_free)}
+                  detail={`${fileSize(sample.memory.swap_total - sample.memory.swap_free)} / ${fileSize(sample.memory.swap_total)}`}
+                  history={past.swap}
+                />
+              )}
               {sample.disks.map((disk) => (
                 <Meter key={disk.path} id="disk" label={disk.path} share={used(disk.total, disk.available)} detail={t.left(fileSize(disk.available))} />
               ))}

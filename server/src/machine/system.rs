@@ -45,6 +45,9 @@ pub fn load(proc_dir: &Path) -> [f64; 3] {
 pub struct Memory {
     pub total: u64,
     pub available: u64,
+    /// Zero on a machine without swap.
+    pub swap_total: u64,
+    pub swap_free: u64,
 }
 
 pub fn memory(proc_dir: &Path) -> Memory {
@@ -54,7 +57,7 @@ pub fn memory(proc_dir: &Path) -> Memory {
             .find_map(|line| line.strip_prefix(name)?.strip_prefix(':')?.split_whitespace().next()?.parse::<u64>().ok())
             .unwrap_or(0)
     };
-    Memory { total: kb("MemTotal") * 1024, available: kb("MemAvailable") * 1024 }
+    Memory { total: kb("MemTotal") * 1024, available: kb("MemAvailable") * 1024, swap_total: kb("SwapTotal") * 1024, swap_free: kb("SwapFree") * 1024 }
 }
 
 #[derive(Debug, Clone, Serialize)]

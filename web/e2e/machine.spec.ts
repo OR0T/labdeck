@@ -3,9 +3,9 @@ import { expect, test, type Lab } from "./fixtures";
 
 const KB_PER_GIB = 1024 * 1024;
 
-function machine(lab: Lab) {
+function machine(lab: Lab, swap = "") {
   lab.cpu(100, 100, 800);
-  lab.proc("meminfo", `MemTotal: ${8 * KB_PER_GIB} kB\nMemAvailable: ${2 * KB_PER_GIB} kB\n`);
+  lab.proc("meminfo", `MemTotal: ${8 * KB_PER_GIB} kB\nMemAvailable: ${2 * KB_PER_GIB} kB\n${swap}`);
   lab.proc("loadavg", "1.50 2.25 3.00 1/200 4242\n");
 }
 
@@ -18,6 +18,20 @@ function job(lab: Lab, ticks = 0) {
 }
 
 const section = (page: Page, name: string) => page.getByRole("region", { name });
+
+test("shows how much swap is used, and nothing on a machine without swap", async ({ lab, signedIn: page }) => {
+  machine(lab, `SwapTotal: ${4 * KB_PER_GIB} kB\nSwapFree: ${3 * KB_PER_GIB} kB\n`);
+  await page.goto(`${lab.url}/machine`);
+  const use = section(page, "사용량");
+  await expect(use.getByTestId("meter-swap")).toContainText("25%");
+  await expect(use.getByTestId("meter-swap")).toContainText("1.0 GB / 4.0 GB");
+  await expect(use.getByRole("progressbar", { name: "스왑" })).toHaveAttribute("aria-valuenow", "25");
+  await expect(use.getByTestId("meter-swap").getByTestId("history")).toBeVisible();
+
+  machine(lab);
+  await expect(use.getByTestId("meter-swap")).toHaveCount(0);
+  await expect(use.getByTestId("meter-memory")).toBeVisible();
+});
 
 test("shows CPU, memory, disks and GPUs", async ({ lab, signedIn: page }) => {
   machine(lab);

@@ -71,7 +71,7 @@ File names and contents are not logged.
 
 ## Server status and jobs
 
-The "서버" screen shows CPU, memory, disk (`/`, `/home` and `~/workspace`) and GPU use, totals per user, and your own jobs. A
+The "서버" screen shows CPU, memory, swap (where the machine has any), disk (`/`, `/home` and `~/workspace`) and GPU use, totals per user, and your own jobs. A
 job is one process group of yours: the commands running in tmux panes, and heavy groups outside
 them. Other users' command lines are never read.
 

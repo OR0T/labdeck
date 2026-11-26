@@ -165,6 +165,7 @@ export const strings = {
     title: "서버",
     use: "사용량",
     memory: "메모리",
+    swap: "스왑",
     gpuBusy: "사용률",
     cpuDetail: (cores: number, load: string) => `${cores}코어 · 부하 ${load}`,
     left: (size: string) => `${size} 남음`,

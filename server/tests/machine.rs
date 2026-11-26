@@ -121,10 +121,10 @@ async fn cpu_busy_is_the_share_of_non_idle_time_between_two_samples() {
 async fn memory_and_load_come_from_proc() {
     let (app, client) = app_with(|_| {}).await;
     cpu(app.proc_dir.path(), 1, 1, 1);
-    put(app.proc_dir.path(), "meminfo", "MemTotal:        1000 kB\nMemFree:           1 kB\nMemAvailable:     400 kB\n");
+    put(app.proc_dir.path(), "meminfo", "MemTotal:        1000 kB\nMemFree:           1 kB\nMemAvailable:     400 kB\nSwapCached:        7 kB\nSwapTotal:        200 kB\nSwapFree:          50 kB\n");
     put(app.proc_dir.path(), "loadavg", "1.50 2.25 3.00 1/200 4242\n");
     let sample = machine(&app, &client).await;
-    assert_eq!(sample["memory"], json!({"total": 1_024_000, "available": 409_600}));
+    assert_eq!(sample["memory"], json!({"total": 1_024_000, "available": 409_600, "swap_total": 204_800, "swap_free": 51_200}));
     assert_eq!(sample["cpu"]["load"], json!([1.5, 2.25, 3.0]));
 }
 
