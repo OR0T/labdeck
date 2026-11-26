@@ -81,6 +81,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         tools_dir: state_dir.path().join("tools"),
         papers_dir: state_dir.path().join("papers"),
         ping: labdeck::config::PING,
+        door_wait: std::time::Duration::ZERO,
     };
     adjust(&mut config);
     let instance = labdeck::config::prepare_state_dir(&config.state_dir).unwrap();

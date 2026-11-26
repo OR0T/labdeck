@@ -50,6 +50,27 @@ pub enum Opened {
     No,
 }
 
+/// The first look for the name, and the pause between looks.
+const LOOK_AFTER: Duration = Duration::from_secs(4);
+const LOOK_EVERY: Duration = Duration::from_secs(3);
+
+/// Waits until the tunnel's name can be found, at most `most`.
+///
+/// The name is published some seconds after the tunnel is up. A browser that asks before
+/// that is told there is no such name, and its resolver keeps that answer for a minute: the
+/// frame stays empty. So nothing is told to the browser until this machine finds the name.
+/// Should our own resolver have kept a "no" from a look that came too early, the longest
+/// wait is itself longer than such an answer is kept anywhere.
+async fn published(name: &str, most: Duration) {
+    let looking = async {
+        tokio::time::sleep(LOOK_AFTER).await;
+        while tokio::net::lookup_host((name, 443)).await.map_or(true, |mut found| found.next().is_none()) {
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
+    };
+    let _ = tokio::time::timeout(most, looking).await;
+}
+
 impl Doors {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(i64, u16), Door>> {
         self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -126,6 +147,7 @@ impl Doors {
                     }
                 })
                 .await;
+                published(&name, state.config.door_wait).await;
                 if let Some(door) = state.doors.lock().get_mut(&key).filter(|door| door.run == run) {
                     door.name = Some(name);
                 }

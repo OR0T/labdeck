@@ -68,7 +68,7 @@ export default function ReviewFrame() {
               }
             },
           );
-        void ask(30);
+        void ask(80);
       },
       () => setReach("unlisted"),
     );

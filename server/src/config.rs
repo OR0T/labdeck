@@ -40,6 +40,8 @@ pub struct Config {
     pub cloudflared: Option<PathBuf>,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
+    /// The longest a tool's tunnel is waited for until its name can be found.
+    pub door_wait: std::time::Duration,
 }
 
 pub const UPLOAD_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
@@ -186,6 +188,7 @@ pub fn build(given: Given, set: &Settings, home: &std::path::Path) -> Config {
         tools_dir: home.join(".config/labdeck/tools"),
         papers_dir: papers.or_else(|| from_file(&set.papers)).unwrap_or_else(|| home.join("papers")),
         ping: PING,
+        door_wait: std::time::Duration::from_secs(60),
     }
 }
 

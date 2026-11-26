@@ -54,8 +54,16 @@ async fn tool() -> u16 {
 
 /// An app whose door outside is open, a signed-in device and a running tool.
 async fn outside(dir: &Path) -> (TestApp, reqwest::Client, u16) {
+    outside_with(dir, Duration::ZERO).await
+}
+
+async fn outside_with(dir: &Path, door_wait: Duration) -> (TestApp, reqwest::Client, u16) {
     let program = stand_in(dir);
-    let app = spawn_app_with(|config| config.cloudflared = Some(program)).await;
+    let app = spawn_app_with(|config| {
+        config.cloudflared = Some(program);
+        config.door_wait = door_wait;
+    })
+    .await;
     let me = app.login().await;
     app.state.store.set_meta("totp_secret", &hex::encode(b"a key for the tests!")).unwrap();
     assert_eq!(me.post(app.url("/api/outside")).json(&json!({"on": true})).send().await.unwrap().status(), 200);
@@ -121,6 +129,21 @@ async fn outside_a_tool_gets_a_tunnel_of_its_own_that_ends_at_its_relay_name() {
     // On the machine itself nothing changes: the relay name is told and no tunnel is made.
     let local: Value = me.post(app.url("/api/relay/open")).json(&json!({"port": port})).send().await.unwrap().json().await.unwrap();
     assert!(local["name"].as_str().is_some_and(|name| host.starts_with(name)), "{local}");
+}
+
+#[tokio::test]
+async fn the_address_is_not_told_before_the_name_can_be_found() {
+    // A browser that asks for a name too early is told there is none and remembers that for
+    // a minute, showing an empty frame. So the server waits until the name is published; one
+    // that never is (the stand-in's) is told after the longest wait.
+    let dir = tempfile::tempdir().unwrap();
+    let (app, me, port) = outside_with(dir.path(), Duration::from_millis(1200)).await;
+    let asked = std::time::Instant::now();
+    assert_eq!(ask(&app, &me, port).await.1, json!({"state": "starting"}));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(ask(&app, &me, port).await.1, json!({"state": "starting"}));
+    opened(&app, &me, port).await;
+    assert!(asked.elapsed() >= Duration::from_millis(1200), "{:?}", asked.elapsed());
 }
 
 #[tokio::test]
