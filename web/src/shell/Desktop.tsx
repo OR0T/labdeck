@@ -1,0 +1,277 @@
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
+import { useEvents } from "../events-context";
+import { baseName } from "../files/format";
+import { HostContext } from "../host";
+import { readPref, writePref } from "../prefs";
+import { screenRoutes } from "../screens/routes";
+import { waitingAgent } from "../screens/Sessions";
+import { strings } from "../strings";
+import { arrive, leave } from "./motion";
+import * as desk from "./windows";
+import { appOf, type App, type Area, type Desk, type Win } from "./windows";
+import "../session/session.css";
+import "./desktop.css";
+import "./shell.css";
+
+const t = strings.desktop;
+const HOME: Record<App, string> = { today: "/", terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", settings: "/settings" };
+const APPS = Object.keys(HOME) as App[];
+/** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
+const EDGE = 6;
+
+/** Each application's mark, drawn for labdeck: simple strokes on its own colour. */
+const MARKS: Record<App, ReactNode> = {
+  today: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" />
+    </>
+  ),
+  terminal: <path d="M5 8l4 4-4 4M12 16h7" />,
+  files: <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
+  machine: <path d="M5 19V11M10 19V5M15 19v-6M20 19V8" />,
+  reviews: <path d="M4 6.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3.5v-3.5H6a2 2 0 0 1-2-2zM8.5 10.5l2.5 2.5 4.5-5" />,
+  papers: <path d="M7 3.5h7l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-9.500A1.5 1.5 0 0 1 5.500 19V5A1.5 1.5 0 0 1 7 3.5zM14 3.500V8h4M8.500 12h7M8.500 15.500h7" />,
+  settings: (
+    <>
+      <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="9" cy="12" r="2" />
+      <circle cx="17" cy="17" r="2" />
+    </>
+  ),
+};
+
+function Mark({ app }: { app: App }) {
+  return (
+    <span className="app-mark" data-app={app} aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.800" strokeLinecap="round" strokeLinejoin="round">
+        {MARKS[app]}
+      </svg>
+    </span>
+  );
+}
+
+/** What a window is called: the thing it shows, or its application. */
+function titleOf(path: string): string {
+  const [place, query = ""] = path.split("?");
+  const session = /^\/s\/([^/]+)/.exec(place)?.[1];
+  if (session) return decodeURIComponent(session);
+  const file = new URLSearchParams(query).get("path");
+  if (file && (place === "/files/view" || place === "/papers/view")) return baseName(file);
+  return t.apps[appOf(path)];
+}
+
+const iconOf = (app: App) => document.querySelector(`.dock [data-dock="${app}"]`);
+
+/** A router of the window's own, so each window is at a place of its own. */
+function Place({ path, onPath, children }: { path: string; onPath: (path: string) => void; children: ReactNode }) {
+  const start = useRef(path);
+  return (
+    // The page's own router is around the desktop; a window starts over inside it.
+    <UNSAFE_LocationContext.Provider value={null as never}>
+      <UNSAFE_RouteContext.Provider value={{ outlet: null, matches: [], isDataRoute: false }}>
+        <MemoryRouter initialEntries={[start.current]}>
+          <Told onPath={onPath} />
+          {children}
+        </MemoryRouter>
+      </UNSAFE_RouteContext.Provider>
+    </UNSAFE_LocationContext.Provider>
+  );
+}
+
+function Told({ onPath }: { onPath: (path: string) => void }) {
+  const location = useLocation();
+  const path = location.pathname + location.search;
+  useEffect(() => onPath(path), [path, onPath]);
+  return null;
+}
+
+interface FrameProps {
+  win: Win;
+  order: number;
+  isFront: boolean;
+  area: Area;
+  change: (how: (now: Desk) => Desk) => void;
+  children: ReactNode;
+}
+
+function Frame({ win, order, isFront, area, change, children }: FrameProps) {
+  const frame = useRef<HTMLElement>(null);
+  const app = appOf(win.path);
+  const title = titleOf(win.path);
+  const shown = !win.min;
+
+  // Out of its icon when it opens and when it comes back from the Dock.
+  useLayoutEffect(() => {
+    if (shown && frame.current) arrive(frame.current, iconOf(app));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown]);
+
+  /** Follows the pointer from where it went down until it is let go. */
+  const drag = (event: ReactPointerEvent, each: (dx: number, dy: number) => void, end?: (x: number, y: number) => void) => {
+    if (event.button !== 0 || (event.target as Element).closest("button")) return;
+    event.preventDefault();
+    const grip = event.currentTarget as HTMLElement;
+    grip.setPointerCapture(event.pointerId);
+    const [x0, y0] = [event.clientX, event.clientY];
+    const onMove = (moved: PointerEvent) => each(moved.clientX - x0, moved.clientY - y0);
+    const onEnd = (ended: PointerEvent) => {
+      grip.removeEventListener("pointermove", onMove);
+      grip.removeEventListener("pointerup", onEnd);
+      grip.removeEventListener("pointercancel", onEnd);
+      if (ended.type === "pointerup") end?.(ended.clientX, ended.clientY);
+    };
+    grip.addEventListener("pointermove", onMove);
+    grip.addEventListener("pointerup", onEnd);
+    grip.addEventListener("pointercancel", onEnd);
+  };
+  const move = (event: ReactPointerEvent) => {
+    if (win.full) return;
+    const { x, y } = win;
+    drag(
+      event,
+      (dx, dy) => change((now) => desk.place(now, win.id, { x: x + dx, y: y + dy }, area)),
+      (px, py) => {
+        const space = frame.current?.parentElement?.getBoundingClientRect();
+        if (!space) return;
+        if (py - space.top <= EDGE) change((now) => desk.toggleFull(now, win.id));
+        else if (px - space.left <= EDGE) change((now) => desk.snap(now, win.id, "left", area));
+        else if (space.right - px <= EDGE) change((now) => desk.snap(now, win.id, "right", area));
+      },
+    );
+  };
+  const resize = (event: ReactPointerEvent) => {
+    const { w, h } = win;
+    drag(event, (dx, dy) => change((now) => desk.place(now, win.id, { w: w + dx, h: h + dy }, area)));
+  };
+  const away = (then: (now: Desk) => Desk) => leave(frame.current, iconOf(app), () => change(then));
+
+  return (
+    <section
+      ref={frame}
+      className="win"
+      role="dialog"
+      aria-label={title}
+      data-testid="window"
+      data-front={isFront}
+      data-full={win.full}
+      hidden={!shown}
+      style={win.full ? { inset: 0, zIndex: order } : { left: win.x, top: win.y, width: win.w, height: win.h, zIndex: order }}
+      onPointerDownCapture={() => change((now) => desk.front(now, win.id))}
+    >
+      <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
+        <div className="win-lights">
+          <button className="light close" aria-label={t.close} title={t.close} onClick={() => away((now) => desk.close(now, win.id))} />
+          <button className="light min" aria-label={t.minimise} title={t.minimise} onClick={() => away((now) => desk.minimise(now, win.id))} />
+          <button className="light full" aria-label={t.full} title={t.full} onClick={() => change((now) => desk.toggleFull(now, win.id))} />
+        </div>
+        <div className="win-title ellipsis">{title}</div>
+      </header>
+      <div className="win-body shell-main">{children}</div>
+      {!win.full && <div className="win-size" aria-label={t.resize} onPointerDown={resize} />}
+    </section>
+  );
+}
+
+function Clock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return <time className="num">{now.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })}</time>;
+}
+
+/** The whole screen as a desktop: a menu bar, windows, and a Dock of applications. */
+export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
+  const host = useContext(HostContext);
+  const { snapshot } = useEvents();
+  const outer = useLocation();
+  const space = useRef<HTMLDivElement>(null);
+  const [area, setArea] = useState<Area | null>(null);
+  const [state, setState] = useState<Desk>(() => readPref<Desk>("desk", desk.EMPTY));
+  const change = useCallback((how: (now: Desk) => Desk) => setState(how), []);
+
+  useLayoutEffect(() => {
+    const element = space.current!;
+    const measure = () => setArea({ w: element.clientWidth, h: element.clientHeight });
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    if (area) change((now) => desk.fit(now, area));
+  }, [area, change]);
+  useEffect(() => writePref("desk", state), [state]);
+
+  // An address the page is opened at, or sent to by a notice, is a window: the one already
+  // there, or a new one.
+  const asked = outer.pathname + outer.search;
+  const ready = area !== null;
+  useEffect(() => {
+    if (!area) return;
+    change((now) => {
+      const there = desk.last(now.windows, (win) => win.path === asked);
+      if (there) return desk.front(now, there.id);
+      // The bare address asks for nothing in particular once there are windows.
+      return asked === "/" && now.windows.length > 0 ? now : desk.open(now, asked, area);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outer.key, ready]);
+
+  const top = desk.topmost(state);
+  // The address says what is in front, so a reload or a copied link comes back to it.
+  const shownPath = top?.path ?? "/";
+  useEffect(() => {
+    if (ready && location.pathname + location.search !== shownPath) history.replaceState(history.state, "", shownPath);
+  }, [shownPath, ready]);
+
+  const waiting = snapshot?.sessions.filter((session) => waitingAgent(session)).length ?? 0;
+  const frontApp = top ? appOf(top.path) : null;
+
+  return (
+    <div className="desk">
+      <header className="menubar" aria-label={t.menuBar}>
+        <span className="menubar-brand">{strings.appName}</span>
+        {top && <span className="menubar-app">{t.apps[appOf(top.path)]}</span>}
+        {top && <span className="menubar-title ellipsis">{titleOf(top.path) !== t.apps[appOf(top.path)] && titleOf(top.path)}</span>}
+        <span className="spacer" />
+        {waiting > 0 && (
+          <span className="menubar-waiting" title={t.waiting(waiting)} aria-label={t.waiting(waiting)}>
+            <i /> {waiting}
+          </span>
+        )}
+        {host && <span className="menubar-host ellipsis">{host}</span>}
+        <Clock />
+      </header>
+      <div className="desk-area" ref={space}>
+        {area &&
+          state.windows.map((win, index) => (
+            <Frame key={win.id} win={win} order={index + 1} isFront={win === top} area={area} change={change}>
+              <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))}>
+                <Routes>{screenRoutes(onSignedOut)}</Routes>
+              </Place>
+            </Frame>
+          ))}
+      </div>
+      <nav className="dock" aria-label={t.dock}>
+        {APPS.map((app) => (
+          <button
+            key={app}
+            aria-label={t.apps[app]}
+            title={t.apps[app]}
+            data-dock={app}
+            data-open={state.windows.some((win) => appOf(win.path) === app)}
+            data-front={frontApp === app}
+            onClick={() => area && change((now) => desk.activate(now, app, HOME[app], area))}
+          >
+            <Mark app={app} />
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}

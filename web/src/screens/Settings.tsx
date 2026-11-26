@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
+import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
 import "./screens.css";
@@ -13,6 +14,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [fontSize, setFontSize] = useState(terminalFontSize);
   const [look, setLook] = useState<Theme>(theme);
   const [shape, setShape] = useState<Design>(design);
+  const layout = useSyncExternalStore(onLayout, chosenLayout);
   const [terminalLook, setTerminalLook] = useState<TerminalTheme>(terminalTheme);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -152,6 +154,16 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
             {(["labdeck", "raw"] as const).map((value) => (
               <option key={value} value={value}>
                 {t.designs[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          <span style={{ fontWeight: 700 }}>{t.layout}</span>
+          <select aria-label={t.layout} value={layout} onChange={(e) => chooseLayout(e.target.value as Layout)}>
+            {(["classic", "desktop"] as const).map((value) => (
+              <option key={value} value={value}>
+                {t.layouts[value]}
               </option>
             ))}
           </select>

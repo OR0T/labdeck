@@ -166,6 +166,13 @@ and "Mac 그대로": the system's own fonts (SF, SF Mono), small corners, plain 
 terminal with colours like iTerm's, so the app looks like the Mac tools beside it. All three are
 kept per device.
 
+"화면 구성" on a wide screen (900 px or more) chooses "데스크톱": a menu bar, a Dock and windows.
+Every screen of the app opens in a window that is moved by its title bar, resized at its lower
+right corner, filled, put away into the Dock or closed with the three buttons, and takes half
+the screen when it is let go at the left or right edge. Each window is at a place of its own,
+so a terminal, a file and a paper stay open side by side. The windows and their places are kept
+per device, and a link to a session, a file or a paper opens its window in front.
+
 ## What labdeck does to tmux
 
 - A terminal opened in "fit" mode resizes that tmux window to the browser's size, like attaching

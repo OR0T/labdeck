@@ -1,5 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { screenRoutes } from "./screens/routes";
+import { Desktop } from "./shell/Desktop";
+import { chosenLayout, onLayout } from "./shell/layout";
 import { api, UNAUTHORIZED } from "./api";
 import { Notices } from "./notices/Notices";
 import { EventsProvider, useEvents } from "./events-context";
@@ -11,20 +14,6 @@ import { useWide } from "./shell/useWide";
 import { WideShell } from "./shell/WideShell";
 import { strings } from "./strings";
 import "./ui.css";
-
-// Each screen is fetched when first opened, so the first paint stays small.
-const Today = lazy(() => import("./screens/Today"));
-const Sessions = lazy(() => import("./screens/Sessions"));
-const SessionView = lazy(() => import("./screens/SessionView"));
-const Files = lazy(() => import("./files/Files"));
-const Machine = lazy(() => import("./machine/Machine"));
-const Reviews = lazy(() => import("./reviews/Reviews"));
-const ReviewFrame = lazy(() => import("./reviews/ReviewFrame"));
-const Papers = lazy(() => import("./papers/Papers"));
-const Reader = lazy(() => import("./papers/Reader"));
-const OpenInReader = lazy(() => import("./papers/Papers").then((m) => ({ default: m.OpenInReader })));
-const FileView = lazy(() => import("./files/FileView"));
-const Settings = lazy(() => import("./screens/Settings").then((m) => ({ default: m.Settings })));
 
 interface AuthState {
   configured: boolean;
@@ -82,28 +71,19 @@ function Gate() {
 function Signed({ onSignedOut }: { onSignedOut: () => void }) {
   const wide = useWide();
   useViewportHeight();
+  const layout = useSyncExternalStore(onLayout, chosenLayout);
   return (
     <>
       <ConnectionBanner />
       <Notices />
       <Suspense fallback={null}>
+        {wide && layout === "desktop" ? (
+          <Desktop onSignedOut={onSignedOut} />
+        ) : (
         <Routes>
-          <Route element={wide ? <WideShell /> : <PhoneShell />}>
-            <Route index element={<Today />} />
-            <Route path="sessions" element={<Sessions />} />
-            <Route path="s/:session" element={<SessionView />} />
-            <Route path="files" element={<Files />} />
-            <Route path="files/view" element={<FileView />} />
-            <Route path="machine" element={<Machine />} />
-            <Route path="reviews" element={<Reviews />} />
-            <Route path="reviews/open" element={<ReviewFrame />} />
-            <Route path="papers" element={<Papers />} />
-            <Route path="papers/view" element={<Reader />} />
-            <Route path="papers/open" element={<OpenInReader />} />
-            <Route path="settings" element={<Settings onSignedOut={onSignedOut} />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
+          <Route element={wide ? <WideShell /> : <PhoneShell />}>{screenRoutes(onSignedOut)}</Route>
         </Routes>
+        )}
       </Suspense>
     </>
   );

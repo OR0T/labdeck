@@ -1,0 +1,124 @@
+import { expect, it } from "vitest";
+import { activate, appOf, close, EMPTY, fit, front, minimise, moved, open, place, snap, toggleFull, topmost, type Desk } from "./windows";
+
+const AREA = { w: 1200, h: 800 };
+const ids = (desk: Desk) => desk.windows.map((win) => win.id);
+
+it("knows which application a place belongs to", () => {
+  expect(appOf("/")).toBe("today");
+  expect(appOf("/sessions")).toBe("terminal");
+  expect(appOf("/s/main?view=term")).toBe("terminal");
+  expect(appOf("/files/view?path=/a/settings")).toBe("files");
+  expect(appOf("/machine")).toBe("machine");
+  expect(appOf("/reviews/open?port=1")).toBe("reviews");
+  expect(appOf("/papers/view?path=x")).toBe("papers");
+  expect(appOf("/settings")).toBe("settings");
+  expect(appOf("/nowhere")).toBe("today");
+});
+
+it("opens a window in front, inside the screen, a little off the one before", () => {
+  let desk = open(EMPTY, "/sessions", AREA);
+  desk = open(desk, "/files", AREA);
+  const [first, second] = desk.windows;
+  expect(ids(desk)).toEqual([1, 2]);
+  expect(topmost(desk)?.id).toBe(2);
+  expect(second.x).toBeGreaterThan(first.x);
+  expect(second.y).toBeGreaterThan(first.y);
+  for (const win of desk.windows) {
+    expect(win.x).toBeGreaterThanOrEqual(0);
+    expect(win.x + win.w).toBeLessThanOrEqual(AREA.w);
+    expect(win.y + win.h).toBeLessThanOrEqual(AREA.h);
+    expect(win.w).toBeGreaterThanOrEqual(360);
+  }
+  // On a screen smaller than a window likes to be, it takes what there is.
+  const small = open(EMPTY, "/", { w: 300, h: 240 }).windows[0];
+  expect([small.x, small.y, small.w, small.h]).toEqual([0, 0, 300, 240]);
+});
+
+it("brings a window to the front and keeps the others in their order", () => {
+  let desk = open(open(open(EMPTY, "/", AREA), "/files", AREA), "/machine", AREA);
+  desk = front(desk, 1);
+  expect(ids(desk)).toEqual([2, 3, 1]);
+  expect(front(desk, 1)).toBe(desk);
+  expect(front(desk, 99)).toBe(desk);
+});
+
+it("closes a window, and the one behind it is in front", () => {
+  let desk = open(open(EMPTY, "/", AREA), "/files", AREA);
+  desk = close(desk, 2);
+  expect(ids(desk)).toEqual([1]);
+  expect(topmost(desk)?.id).toBe(1);
+  // A number is not used twice, so what remembers a window never meets another one.
+  expect(open(desk, "/machine", AREA).windows.at(-1)?.id).toBe(3);
+});
+
+it("puts a minimised window away, and bringing it to the front brings it back", () => {
+  let desk = open(open(EMPTY, "/", AREA), "/files", AREA);
+  desk = minimise(desk, 2);
+  expect(topmost(desk)?.id).toBe(1);
+  expect(desk.windows.find((win) => win.id === 2)?.min).toBe(true);
+  desk = front(desk, 2);
+  expect(topmost(desk)?.id).toBe(2);
+  expect(desk.windows.at(-1)?.min).toBe(false);
+});
+
+it("moves and resizes within reach: the title bar never leaves the screen", () => {
+  let desk = open(EMPTY, "/", AREA);
+  desk = place(desk, 1, { x: -5000, y: -50 }, AREA);
+  let win = desk.windows[0];
+  expect(win.y).toBe(0);
+  expect(win.x + win.w).toBeGreaterThanOrEqual(80);
+  desk = place(desk, 1, { x: 5000, y: 5000 }, AREA);
+  win = desk.windows[0];
+  expect(win.x).toBeLessThanOrEqual(AREA.w - 80);
+  expect(win.y).toBeLessThanOrEqual(AREA.h - 36);
+  desk = place(desk, 1, { w: 10, h: 10 }, AREA);
+  expect(desk.windows[0].w).toBe(360);
+  expect(desk.windows[0].h).toBe(240);
+});
+
+it("fills the screen and comes back to the size it had", () => {
+  let desk = place(open(EMPTY, "/", AREA), 1, { x: 100, y: 50, w: 500, h: 400 }, AREA);
+  desk = toggleFull(desk, 1);
+  expect(desk.windows[0].full).toBe(true);
+  desk = toggleFull(desk, 1);
+  const { x, y, w, h, full } = desk.windows[0];
+  expect([x, y, w, h, full]).toEqual([100, 50, 500, 400, false]);
+});
+
+it("takes half the screen when dropped at an edge", () => {
+  let desk = open(open(EMPTY, "/", AREA), "/files", AREA);
+  desk = snap(snap(desk, 1, "left", AREA), 2, "right", AREA);
+  const [left, right] = [desk.windows.find((win) => win.id === 1)!, desk.windows.find((win) => win.id === 2)!];
+  expect([left.x, left.y, left.w, left.h]).toEqual([0, 0, 600, 800]);
+  expect([right.x, right.y, right.w, right.h]).toEqual([600, 0, 600, 800]);
+});
+
+it("remembers where a window has gone", () => {
+  const desk = moved(open(EMPTY, "/sessions", AREA), 1, "/s/main");
+  expect(desk.windows[0].path).toBe("/s/main");
+  expect(moved(desk, 1, "/s/main")).toBe(desk);
+});
+
+it("an application's icon shows its window, or opens one", () => {
+  let desk = open(open(EMPTY, "/s/main", AREA), "/files", AREA);
+  desk = activate(desk, "terminal", "/sessions", AREA);
+  expect(ids(desk)).toEqual([2, 1]);
+  expect(desk.windows.at(-1)?.path).toBe("/s/main");
+  desk = activate(desk, "machine", "/machine", AREA);
+  expect(desk.windows.at(-1)?.path).toBe("/machine");
+  expect(desk.windows).toHaveLength(3);
+  // Pressed again while its window is in front, the window is put away.
+  desk = activate(desk, "machine", "/machine", AREA);
+  expect(desk.windows.find((win) => win.path === "/machine")?.min).toBe(true);
+  desk = activate(desk, "machine", "/machine", AREA);
+  expect(topmost(desk)?.path).toBe("/machine");
+});
+
+it("keeps every window within reach when the screen gets smaller", () => {
+  let desk = place(open(EMPTY, "/", AREA), 1, { x: 1000, y: 700, w: 400, h: 300 }, AREA);
+  desk = fit(desk, { w: 600, h: 400 });
+  const win = desk.windows[0];
+  expect(win.x).toBeLessThanOrEqual(600 - 80);
+  expect(win.y).toBeLessThanOrEqual(400 - 36);
+});

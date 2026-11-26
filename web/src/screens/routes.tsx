@@ -1,0 +1,37 @@
+import { lazy, type ReactNode } from "react";
+import { Navigate, Route } from "react-router-dom";
+
+// Each screen is fetched when first opened, so the first paint stays small.
+const Today = lazy(() => import("./Today"));
+const Sessions = lazy(() => import("./Sessions"));
+const SessionView = lazy(() => import("./SessionView"));
+const Files = lazy(() => import("../files/Files"));
+const Machine = lazy(() => import("../machine/Machine"));
+const Reviews = lazy(() => import("../reviews/Reviews"));
+const ReviewFrame = lazy(() => import("../reviews/ReviewFrame"));
+const Papers = lazy(() => import("../papers/Papers"));
+const Reader = lazy(() => import("../papers/Reader"));
+const OpenInReader = lazy(() => import("../papers/Papers").then((m) => ({ default: m.OpenInReader })));
+const FileView = lazy(() => import("../files/FileView"));
+const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
+
+/** Every screen of the app, for whatever frames them: a shell, or a window of the desktop. */
+export function screenRoutes(onSignedOut: () => void): ReactNode {
+  return (
+    <>
+      <Route index element={<Today />} />
+      <Route path="sessions" element={<Sessions />} />
+      <Route path="s/:session" element={<SessionView />} />
+      <Route path="files" element={<Files />} />
+      <Route path="files/view" element={<FileView />} />
+      <Route path="machine" element={<Machine />} />
+      <Route path="reviews" element={<Reviews />} />
+      <Route path="reviews/open" element={<ReviewFrame />} />
+      <Route path="papers" element={<Papers />} />
+      <Route path="papers/view" element={<Reader />} />
+      <Route path="papers/open" element={<OpenInReader />} />
+      <Route path="settings" element={<Settings onSignedOut={onSignedOut} />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </>
+  );
+}
