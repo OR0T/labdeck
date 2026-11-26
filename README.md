@@ -200,12 +200,21 @@ and "Mac 그대로": the system's own fonts (SF, SF Mono), small corners, plain 
 terminal with colours like iTerm's, so the app looks like the Mac tools beside it. All three are
 kept per device.
 
-"화면 구성" on a wide screen (900 px or more) chooses "데스크톱": a menu bar, a Dock and windows.
-Every screen of the app opens in a window that is moved by its title bar, resized at its lower
-right corner, filled, put away into the Dock or closed with the three buttons, and takes half
-the screen when it is let go at the left or right edge. Each window is at a place of its own,
-so a terminal, a file and a paper stay open side by side. The windows and their places are kept
-per device, and a link to a session, a file or a paper opens its window in front.
+A wide screen (900 px or more) is a desktop: a menu bar, a Dock and windows. "화면 구성" in
+"설정" goes back to the menu at the side ("기본"). Every screen of the app opens in a window that
+is moved by its title bar, resized at its lower right corner, filled, put away into the Dock or
+closed with the three buttons, and takes half the screen when it is let go at the left or right
+edge. Each window is at a place of its own, so a terminal, a file and a paper stay open side by
+side. A link to a session, a file or a paper opens its window in front.
+
+- The "창" menu does the same to the window in front, opens a second window of its application
+  and lists every window. Its keys are held with Control and Alt: N new window, W close,
+  M minimise, F fill, ← and → the halves, ↑ all windows at once, K search.
+- Search finds applications, open windows, sessions, papers and what the review tools have open.
+- The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
+- What tex-mcp, html-mcp and Sunlight have open is in the Dock beside the applications.
+- The windows, their places and what each shows are kept on the server per account, so another
+  device continues where this one stopped.
 
 ## What labdeck does to tmux
 

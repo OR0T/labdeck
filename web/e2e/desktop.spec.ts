@@ -300,3 +300,16 @@ test("what the review tools have open is in the Dock, and opens in a window of i
     server.close();
   }
 });
+
+test("a wide screen is a desktop from the start, and the side menu can be had in settings", async ({ lab, browser, viewport }) => {
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  await lab.signIn(page);
+  await page.goto(lab.url);
+  await expect(dock(page)).toBeVisible();
+  await dock(page).getByRole("button", { name: "설정" }).click();
+  await win(page, "설정").getByRole("combobox", { name: "화면 구성" }).selectOption("classic");
+  await expect(dock(page)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "검토", exact: true })).toBeVisible();
+  await context.close();
+});

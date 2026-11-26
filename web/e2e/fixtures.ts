@@ -272,6 +272,8 @@ export const test = base.extend<{ lab: Lab; signedIn: Page }>({
   },
   /** A page that is already signed in and showing the app. */
   signedIn: async ({ lab, page }, use) => {
+    // The side menu, unless a test asks for the desktop: most screens are tested in it.
+    await page.addInitScript(() => localStorage.getItem("labdeck.layout") ?? localStorage.setItem("labdeck.layout", '"classic"'));
     await lab.signIn(page);
     await page.goto(lab.url);
     await use(page);

@@ -5,7 +5,8 @@ export type Layout = "classic" | "desktop";
 
 const CHANGED = "labdeck:layout";
 
-export const chosenLayout = (): Layout => (readPref<string>("layout", "classic") === "desktop" ? "desktop" : "classic");
+/** A wide screen is a desktop unless the side menu was asked for. */
+export const chosenLayout = (): Layout => (readPref<string>("layout", "desktop") === "classic" ? "classic" : "desktop");
 
 export function chooseLayout(layout: Layout) {
   writePref("layout", layout);
