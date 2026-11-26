@@ -94,6 +94,7 @@ export default function WindowTiles({ window, onTmux }: { window: TmuxWindow; on
               <PaneScreen
                 pane={pane.id}
                 mode="tile"
+                current={pane.id === active.id}
                 handle={(handle) => {
                   screens.current.set(pane.id, handle);
                 }}

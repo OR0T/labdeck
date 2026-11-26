@@ -116,3 +116,38 @@ test("from one pane, a split shows the whole window, and a new window is followe
   const made = lab.tmux("display-message", "-p", "-t", "main", "#{pane_id}");
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", made);
 });
+
+test("the cursor blinks in the pane the keys go to, and only there", async ({ lab, signedIn: page }) => {
+  const { left, right } = await split(lab, page);
+  const cursor = (pane: string) => tile(page, pane).locator(".xterm-cursor");
+  const blinks = (pane: string) => cursor(pane).evaluate((element) => getComputedStyle(element).animationName !== "none");
+  await expect.poll(() => blinks(left)).toBe(true);
+  await expect(cursor(left)).toHaveClass(/xterm-cursor-block/);
+  expect(await blinks(right)).toBe(false);
+  await expect(cursor(right)).toHaveClass(/xterm-cursor-outline/);
+
+  // Picked with tmux's own keys, the blinking goes along.
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("q");
+  await expect(page.getByTestId("pane-number")).toHaveCount(2);
+  await page.keyboard.press("1");
+  await expect.poll(() => blinks(right)).toBe(true);
+  await expect(cursor(left)).toHaveClass(/xterm-cursor-outline/);
+  expect(await blinks(left)).toBe(false);
+
+  // Typing in the line below does not take the pane's place away.
+  await page.getByLabel("명령 입력").click();
+  await expect.poll(() => blinks(right)).toBe(true);
+
+  // A pane shown alone is the one the keys go to.
+  await page.goto(`${lab.url}/s/main?view=term`);
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
+  await expect.poll(() => page.locator(".xterm-cursor").evaluate((element) => getComputedStyle(element).animationName !== "none")).toBe(true);
+});
+
+test("the cursor stays still for someone who asked for less motion", async ({ lab, signedIn: page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { left } = await split(lab, page);
+  await expect(tile(page, left).locator(".xterm-cursor")).toHaveClass(/xterm-cursor-block/);
+  expect(await tile(page, left).locator(".xterm-cursor").evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+});

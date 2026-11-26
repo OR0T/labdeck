@@ -40,6 +40,8 @@ interface Props {
   keyArmed?: () => boolean;
   /** The screen is up and can take the keyboard. */
   onReady?: () => void;
+  /** The keys go to this pane (the default); among tiles, to one of them only. */
+  current?: boolean;
   /** The keyboard came to this screen. */
   onActive?: () => void;
   /** In tile mode: the space the whole window is fitted to. Given to one tile only. */
@@ -56,6 +58,9 @@ export function PaneScreen(props: Props) {
   const now = useRef(props);
   now.current = props;
   const leads = Boolean(props.fitTo);
+  const current = useRef<((on: boolean) => void) | null>(null);
+  const isCurrent = props.current ?? true;
+  useEffect(() => current.current?.(isCurrent), [isCurrent]);
   useImperativeHandle(props.handle, () => ({
     send: (text) => handle.current?.send(text),
     flush: () => handle.current?.flush(),
@@ -127,13 +132,15 @@ export function PaneScreen(props: Props) {
     };
     const moved = term.onCursorMove(place);
     const filled = () => capture.classList.toggle("filled", capture.value !== "");
-    const active = (on: boolean) => () => (term.options.cursorInactiveStyle = on ? "block" : "outline");
-    const lit = active(true);
-    const onFocus = () => {
-      lit();
-      now.current.onActive?.();
+    // The cursor is solid and blinks in the pane the keys go to, and is an outline elsewhere.
+    // The emulator itself never has the keyboard, so it draws its "inactive" cursor always.
+    const mark = (on: boolean) => {
+      term.options.cursorInactiveStyle = on ? "block" : "outline";
+      element.classList.toggle("current", on);
     };
-    const onBlur = active(false);
+    mark(now.current.current ?? true);
+    current.current = mark;
+    const onFocus = () => now.current.onActive?.();
     // A click, not a drag: selecting text or scrolling does not ask for the keyboard.
     const toCapture = () => {
       place();
@@ -142,7 +149,6 @@ export function PaneScreen(props: Props) {
     capture.addEventListener("input", filled);
     capture.addEventListener("compositionend", filled);
     capture.addEventListener("focus", onFocus);
-    capture.addEventListener("blur", onBlur);
     element.addEventListener("click", toCapture);
     // With a mouse there is a keyboard: typing works without a click first.
     if (mode !== "tile" && matchMedia("(pointer: fine)").matches && !document.activeElement?.matches("input, textarea")) toCapture();
@@ -188,6 +194,10 @@ export function PaneScreen(props: Props) {
         waiting = [];
         if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
         term.reset();
+        // The emulator draws a cursor only once its own field has had the keyboard, which
+        // never happens here. Leaving the alternate screen, a no-op on the normal one, is
+        // the other thing that starts it.
+        term.write("\x1b[?1047l");
         now.current.onSize?.({ cols, rows });
         tellCell();
       },
@@ -246,6 +256,7 @@ export function PaneScreen(props: Props) {
       element.removeEventListener("click", toCapture);
       typing.dispose();
       handle.current = null;
+      current.current = null;
       link.close();
       term.dispose();
     };

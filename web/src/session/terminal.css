@@ -222,3 +222,15 @@
   font: 700 clamp(40px, 12vmin, 96px) / 1 var(--font-term);
   cursor: pointer;
 }
+
+/* Where the keys go: the cursor blinks there, as in a terminal that has the keyboard. */
+@keyframes term-cursor {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .term-host.current .xterm-cursor {
+    animation: term-cursor 1.1s steps(1, end) infinite;
+  }
+}
