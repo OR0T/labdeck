@@ -68,3 +68,30 @@ test("outside, before an app is added, the page says where to add one", async ({
   await expect(page.getByRole("button", { name: "로그인" })).toBeDisabled();
   await expect(page.getByLabel("인증 코드")).toHaveCount(0);
 });
+
+test("the door outside opens once an app is added, shows its address, and closes", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/settings`);
+  const door = page.getByRole("group", { name: "밖에서 접속" });
+  await expect(door).toContainText("닫혀 있습니다");
+  await door.getByRole("button", { name: "밖에서 열기" }).click();
+  await expect(door.getByRole("alert")).toContainText("먼저 인증 앱을 등록");
+
+  const group = page.getByRole("group", { name: "인증 앱" });
+  await group.getByRole("button", { name: "인증 앱 등록" }).click();
+  const secret = (await group.getByTestId("totp-secret").innerText()).replace(/\s/g, "");
+  await group.getByLabel("앱에 보이는 6자리").fill(appCode(secret));
+  await group.getByRole("button", { name: "확인" }).click();
+  await expect(group).toContainText("등록되어 있습니다");
+
+  await door.getByRole("button", { name: "밖에서 열기" }).click();
+  await expect(door.getByRole("alert")).toHaveCount(0);
+  await expect(door.getByRole("link", { name: "https://made-up-for-tests.trycloudflare.com" })).toBeVisible();
+  await expect(door).toContainText("열려 있습니다");
+  // It is still open, with the same address, when the screen is opened again.
+  await page.reload();
+  await expect(door.getByRole("link", { name: "https://made-up-for-tests.trycloudflare.com" })).toBeVisible();
+
+  await door.getByRole("button", { name: "닫기" }).click();
+  await expect(door).toContainText("닫혀 있습니다");
+  await expect(door.getByRole("link")).toHaveCount(0);
+});

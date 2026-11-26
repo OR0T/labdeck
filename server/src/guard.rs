@@ -30,8 +30,15 @@ frame-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; frame-ances
 
 /// Whether the request came in under the name the server has outside, through the tunnel.
 pub fn outside(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
-    let host = headers.get(HOST).and_then(|v| v.to_str().ok());
-    state.config.public_host.as_deref().is_some_and(|name| host == Some(name))
+    name(state, headers).is_some()
+}
+
+/// That name, if the request came under it: the one set for good, or the one a tunnel
+/// started from the settings was given.
+fn name(state: &AppState, headers: &axum::http::HeaderMap) -> Option<String> {
+    let host = headers.get(HOST).and_then(|v| v.to_str().ok())?;
+    let known = state.config.public_host.clone().or_else(|| state.outside.name())?;
+    (known == host).then_some(known)
 }
 
 fn forbidden() -> Response {
@@ -45,7 +52,8 @@ pub async fn check(State(state): State<AppState>, request: Request, next: Next) 
     let hosts = [format!("localhost:{port}"), format!("127.0.0.1:{port}"), format!("labdeck.localhost:{port}")];
     let host = request.headers().get(HOST).and_then(|v| v.to_str().ok());
     // The tunnel hands on the name that was asked for, and outside it is always https.
-    let public = state.config.public_host.as_deref().filter(|_| outside(&state, request.headers()));
+    let public = name(&state, request.headers());
+    let public = public.as_deref();
     if public.is_none() && !host.is_some_and(|h| hosts.iter().any(|allowed| allowed == h)) {
         return forbidden();
     }

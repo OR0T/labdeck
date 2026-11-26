@@ -67,7 +67,7 @@ export class Lab {
         "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir,
       ],
       // Its own home, so the file browser never starts in the real one.
-      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi(), LABDECK_AGY: "" } },
+      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi(), LABDECK_AGY: "", LABDECK_CLOUDFLARED: this.fakeTunnel() } },
     );
     for (let attempt = 0; attempt < 100; attempt++) {
       try {
@@ -110,6 +110,13 @@ export class Lab {
   }
 
   /** A stand-in for nvidia-smi that prints the files next to it; with empty files the machine has no GPU. */
+  /** A stand-in for cloudflared: says the name it was given, and stays until it is stopped. */
+  private fakeTunnel(): string {
+    const script = join(this.dir, "cloudflared");
+    writeFileSync(script, "#!/bin/sh\nsleep 0.3\necho 'INF |  https://made-up-for-tests.trycloudflare.com  |' >&2\nexec sleep 1000\n", { mode: 0o755 });
+    return script;
+  }
+
   private fakeSmi(): string {
     const dir = join(this.dir, "smi");
     const script = join(dir, "nvidia-smi");

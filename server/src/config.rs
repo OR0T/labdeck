@@ -30,6 +30,8 @@ pub struct Config {
     /// The name the server is reached under from outside, through a tunnel that ends on this
     /// machine (`labdeck.example.com`). None: only this machine's own names are answered.
     pub public_host: Option<String>,
+    /// `cloudflared`, started for an address outside when the owner asks for one.
+    pub cloudflared: Option<PathBuf>,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
 }
@@ -55,6 +57,16 @@ pub fn find_agy() -> Option<PathBuf> {
     }
     let dirs = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&dirs).chain([home().join(".local/bin")]).map(|dir| dir.join("agy")).find(|path| path.is_file())
+}
+
+/// `LABDECK_CLOUDFLARED` if set (empty means none), else the first `cloudflared` on `PATH`,
+/// else `~/.local/bin/cloudflared`.
+pub fn find_cloudflared() -> Option<PathBuf> {
+    if let Some(given) = std::env::var_os("LABDECK_CLOUDFLARED") {
+        return (!given.is_empty()).then(|| PathBuf::from(given));
+    }
+    let dirs = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&dirs).chain([home().join(".local/bin")]).map(|dir| dir.join("cloudflared")).find(|path| path.is_file())
 }
 
 /// The system disk, where everyone's home lives, and the user's own work folder (often a disk

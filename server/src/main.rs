@@ -95,6 +95,7 @@ impl ServeArgs {
             upload_limit: config::UPLOAD_LIMIT,
             nvidia_smi: config::find_nvidia_smi(),
             agy: config::find_agy(),
+            cloudflared: config::find_cloudflared(),
             public_host: self.public_host.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_ascii_lowercase),
             gpu_wait: config::GPU_WAIT,
             disks: config::default_disks(),
@@ -122,13 +123,18 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Status { port, state_dir } => {
-            match labdeck::supervise::status(&state_dir.unwrap_or_else(config::default_state_dir), port) {
+            let state_dir = state_dir.unwrap_or_else(config::default_state_dir);
+            match labdeck::supervise::status(&state_dir, port) {
                 Some(Some(pid)) => println!("running on port {port} (pid {pid})"),
                 Some(None) => println!("running on port {port}"),
                 None => {
                     println!("not running on port {port}");
                     return ExitCode::FAILURE;
                 }
+            }
+            // The door outside, while it is open: its address is new every time.
+            if let Ok(address) = std::fs::read_to_string(labdeck::outside::note(&state_dir)) {
+                println!("outside  {}", address.trim());
             }
             Ok(())
         }

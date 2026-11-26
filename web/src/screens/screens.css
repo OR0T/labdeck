@@ -187,3 +187,14 @@
   -webkit-user-select: all;
   overflow-wrap: anywhere;
 }
+.outside-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.outside-address a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}

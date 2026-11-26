@@ -41,49 +41,35 @@ requests under any other host name are refused, except the one outside name you 
 
 ## From outside, without a VPN
 
-labdeck keeps listening on `127.0.0.1` only. To reach it from anywhere, a Cloudflare Tunnel that
-ends on the server carries one host name of yours to that port, over https. You need a Cloudflare
-account with a domain on it.
+labdeck keeps listening on `127.0.0.1` only. To reach it from anywhere, it starts a Cloudflare
+quick tunnel on request: `cloudflared` asks Cloudflare for an address of its own under
+`trycloudflare.com` and carries requests for it to labdeck's port, over https. No Cloudflare
+account and no domain are needed. The address is new every time the door is opened.
 
-1. Add an authenticator app first: open labdeck the usual way (`localhost`), "설정", "인증 앱 등록",
-   scan the code and enter the six digits. Outside, sign-in asks for the password and the app's
-   code, and is refused altogether until an app is added.
-2. Tell labdeck its outside name: `scripts/install.sh --public-host labdeck.example.com` (with
-   `--cron` if you use it; the name goes into the crontab line). Without this, requests under
-   any name but `localhost` are refused.
-3. Put [`cloudflared`](https://github.com/cloudflare/cloudflared/releases) in `~/.local/bin`, then:
+1. Put [`cloudflared`](https://github.com/cloudflare/cloudflared/releases) in `~/.local/bin`
+   (or set `LABDECK_CLOUDFLARED=/path/to/cloudflared`) and restart labdeck.
+2. Open labdeck the usual way (`localhost`), "설정", "인증 앱 등록": scan the code with an
+   authenticator app and enter the six digits. Outside, sign-in asks for the password and the
+   app's code, and the door does not open before an app is added.
+3. "밖에서 열기" in the settings. A few seconds later the address is shown there; `labdeck status`
+   on the server prints it too. "닫기" closes the door at once.
 
-   ```
-   cloudflared tunnel login
-   cloudflared tunnel create labdeck
-   cloudflared tunnel route dns labdeck labdeck.example.com
-   ```
+What to know:
 
-   and write `~/.cloudflared/config.yml` (the credentials file is the one `create` printed):
-
-   ```
-   tunnel: labdeck
-   credentials-file: /home/you/.cloudflared/<tunnel id>.json
-   ingress:
-     - hostname: labdeck.example.com
-       service: http://127.0.0.1:8770
-     - service: http_status:404
-   ```
-
-4. Run it, in a tmux window or from cron: `cloudflared tunnel run labdeck`. Open
-   `https://labdeck.example.com`. Stopping `cloudflared` closes the outside door; `localhost`
-   keeps working either way.
-
-What is different outside:
-
-- Wrong sign-ins are counted apart from those on the machine: five a minute and twenty an hour
-  for everyone outside together, so guessing there cannot lock you out on `localhost`.
-- A code works once. A phone that is lost: `labdeck setup-code` on the server sets a new password
-  and takes the app off; add one again before signing in from outside.
+- The door is closed whenever labdeck starts. After a restart or a reboot it has to be opened
+  again from `localhost`, and the address is another one.
+- Wrong sign-ins from outside are counted apart from those on the machine: five a minute and
+  twenty an hour for everyone outside together, so guessing there cannot lock you out on
+  `localhost`. A code works once.
+- A phone that is lost: `labdeck setup-code` on the server sets a new password and takes the
+  app off; add one again before opening the door.
 - The review tools and Sunlight are on ports of their own, which the tunnel does not carry; they
   open over `localhost` only for now.
-- Anyone who can open the address reaches the sign-in page. A Cloudflare Access policy on the
-  host name puts Cloudflare's own sign-in in front of it, if you want a second door.
+- Cloudflare gives quick tunnels no promise of staying up. With a domain on a Cloudflare account
+  the address can be one that does not change: run a named tunnel yourself
+  (`cloudflared tunnel create`, `route dns`, a `config.yml` whose `ingress` sends your host name
+  to `http://127.0.0.1:8770`) and install with `scripts/install.sh --public-host labdeck.example.com`.
+  labdeck then answers under that name and has no door to open.
 
 Check first that your institution allows a tunnel out of its network.
 
@@ -94,7 +80,7 @@ Check first that your institution allows a tunnel out of its network.
 | `labdeck supervise` | run the server and restart it if it stops; this is what the install script starts |
 | `labdeck serve` | run the server in the foreground |
 | `labdeck stop` | stop the supervisor and the server |
-| `labdeck status` | say whether this installation answers on the port |
+| `labdeck status` | say whether this installation answers on the port, and the address outside while that door is open |
 | `labdeck setup-code` | print a one-time code for setting the password |
 
 State (password hash, signed-in devices, saved commands) is in `~/.local/share/labdeck`. The log

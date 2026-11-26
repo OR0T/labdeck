@@ -5,7 +5,7 @@ import { strings } from "../strings";
 import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
-import { Authenticator } from "./Authenticator";
+import { Authenticator, Outside } from "./Authenticator";
 import "./screens.css";
 
 const t = strings.settings;
@@ -126,6 +126,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
       </form>
 
       <Authenticator />
+      <Outside />
 
       <p className="group-label">{t.look}</p>
       <div className="group">

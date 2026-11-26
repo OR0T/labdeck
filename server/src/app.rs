@@ -32,6 +32,8 @@ pub struct AppState {
     pub tools: Arc<Vec<crate::tools::Tool>>,
     pub relay: Arc<crate::relay::Relay>,
     pub usage: Arc<crate::usage::Agy>,
+    /// The tunnel to an address outside, while the owner has one open.
+    pub outside: Arc<crate::outside::Outside>,
     /// Held while a paper is on its way to the reader tool: one at a time.
     pub sending: Arc<tokio::sync::Mutex<()>>,
     /// Bumped whenever a device is signed out, so its open sockets find out at once.
@@ -40,6 +42,8 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: Config, instance: String, clock: Arc<dyn Clock>) -> Result<AppState, String> {
+        // A server that was killed could not take its note of the address away.
+        let _ = std::fs::remove_file(crate::outside::note(&config.state_dir));
         let store = Store::open(&config.state_dir).map_err(|e| format!("cannot open the database: {e}"))?;
         let tmux = Tmux { bin: config.tmux.clone(), socket: config.tmux_socket.clone() };
         Ok(AppState {
@@ -48,6 +52,7 @@ impl AppState {
             reviews: Arc::default(),
             relay: Arc::default(),
             usage: Arc::default(),
+            outside: Arc::default(),
             sending: Arc::default(),
             tools: Arc::new(crate::tools::load(&config.tools_dir)),
             sign_outs: tokio::sync::watch::Sender::new(0),
@@ -78,6 +83,7 @@ pub fn build(state: AppState) -> Router {
         .merge(api::commands::routes())
         .merge(api::files::routes())
         .merge(api::machine::routes())
+        .merge(api::outside::routes())
         .merge(api::papers::routes())
         .merge(api::reviews::routes())
         .merge(crate::relay::routes())

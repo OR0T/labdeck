@@ -9,6 +9,7 @@ pub mod events;
 pub mod guard;
 pub mod live;
 pub mod machine;
+pub mod outside;
 pub mod papers;
 pub mod relay;
 pub mod reviews;
