@@ -69,6 +69,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         pods_dir: Some(state_dir.path().join("pods")),
         pods_name: "cloud".into(),
         home: state_dir.path().to_path_buf(),
+        account: state_dir.path().to_path_buf(),
         upload_limit: labdeck::config::UPLOAD_LIMIT,
         nvidia_smi: None,
         agy: None,

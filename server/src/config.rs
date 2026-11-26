@@ -15,6 +15,8 @@ pub struct Config {
     pub pods_name: String,
     /// Where the file browser starts.
     pub home: PathBuf,
+    /// The account's own home, where the AI tools keep what they record.
+    pub account: PathBuf,
     /// The largest file that may be uploaded into a folder, in bytes.
     pub upload_limit: u64,
     /// The `nvidia-smi` to ask about GPUs, if the machine has one.
@@ -170,6 +172,7 @@ pub fn build(given: Given, set: &Settings, home: &std::path::Path) -> Config {
         pods_name: set.pods.as_ref().and_then(|pods| pods.name.clone()).unwrap_or_else(|| "pods".into()),
         pods_dir: given.pods_dir.or_else(|| set.pods.as_ref().map(|pods| path(&pods.dir, home))),
         home: from_file(&set.home).unwrap_or_else(|| home.to_path_buf()),
+        account: home.to_path_buf(),
         upload_limit: UPLOAD_LIMIT,
         nvidia_smi: find_nvidia_smi(set.nvidia_smi.as_deref()),
         agy: find_agy(set.agy.as_deref()),

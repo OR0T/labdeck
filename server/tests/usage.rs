@@ -205,3 +205,67 @@ async fn an_antigravity_that_fails_keeps_the_last_answer_and_says_so() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(usage(&app, &client).await[0]["failed"], false);
 }
+
+/// What Claude Code hands its status line command.
+fn status_input(now: i64, five: f64) -> Value {
+    json!({
+        "session_id": "secret-session", "cwd": "/secret/dir", "model": {"display_name": "Opus"},
+        "rate_limits": {"five_hour": {"used_percentage": five, "resets_at": now + 3600}, "seven_day": {"used_percentage": 12.0, "resets_at": now + 90000}},
+    })
+}
+
+#[tokio::test]
+async fn claude_use_is_what_labdecks_own_status_line_was_told() {
+    let (app, client) = app_with(|_| {}).await;
+    let now = app.clock.now();
+    assert!(labdeck::usage::record_claude(app.state_dir.path(), &status_input(now, 37.5), now - 20));
+    let tools = usage(&app, &client).await;
+    assert_eq!(
+        tools,
+        vec![json!({
+            "name": "Claude Code", "plan": "", "at": now - 20, "failed": false,
+            "windows": [{"window": "5h", "used": 37.5, "resets_at": now + 3600}, {"window": "7d", "used": 12.0, "resets_at": now + 90000}],
+        })]
+    );
+    // Only the numbers are kept.
+    let kept = std::fs::read_to_string(app.state_dir.path().join("claude-usage.json")).unwrap();
+    assert!(!kept.contains("secret") && !kept.contains("Opus"), "{kept}");
+
+    // An account without limits (an API key) tells none: what is kept stays.
+    assert!(!labdeck::usage::record_claude(app.state_dir.path(), &json!({"model": {"display_name": "Opus"}}), now));
+    assert_eq!(usage(&app, &client).await[0]["at"], now - 20);
+}
+
+#[tokio::test]
+async fn the_newer_of_two_records_of_claude_is_shown() {
+    let (app, client) = app_with(|_| {}).await;
+    let now = app.clock.now();
+    let other = json!({"current": "a", "accounts": {"a": {"plan": "Max", "five_hour": {"pct": 80.0, "resets_at": now + 100, "t": now - 50}}}});
+    put(app.state_dir.path(), ".cache/xu/claude-usage.json", &other.to_string());
+    labdeck::usage::record_claude(app.state_dir.path(), &status_input(now, 10.0), now - 500);
+    assert_eq!(usage(&app, &client).await[0]["windows"][0]["used"], 80.0);
+    labdeck::usage::record_claude(app.state_dir.path(), &status_input(now, 11.0), now - 5);
+    assert_eq!(usage(&app, &client).await[0]["windows"][0]["used"], 11.0);
+}
+
+#[test]
+fn the_status_line_command_records_and_passes_the_line_of_another_command_on() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_labdeck"))
+            .arg("claude-status").arg("--state-dir").arg(dir.path()).args(args)
+            .env("HOME", dir.path())
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+            .spawn().unwrap();
+        child.stdin.take().unwrap().write_all(status_input(1_800_000_000, 42.0).to_string().as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run(&[]).trim(), "Opus · 5h 42% · 7d 12%");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("claude-usage.json")).unwrap()).unwrap();
+    assert_eq!(kept["five_hour"]["used"], 42.0);
+    // A status line the user already had still gets the same input and keeps its place.
+    assert_eq!(run(&["--", "sh", "-c", "grep -c secret-session; echo mine"]), "1\nmine\n");
+}

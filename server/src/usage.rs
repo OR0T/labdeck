@@ -1,5 +1,5 @@
 //! How much of the user's AI subscriptions is used, read from where the tools leave it:
-//! Claude Code's limits as `xu-claude-status` records them, Codex's from its newest
+//! Claude Code's limits as its status line command was told them, Codex's from its newest
 //! conversation, Antigravity's from `agy /usage`. Only the numbers are taken: no account
 //! names, no session names, nothing that was said.
 
@@ -72,7 +72,57 @@ fn iso(text: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
-pub fn claude(home: &Path, now: i64) -> Option<Tool> {
+/// Where labdeck's own status line command keeps what Claude Code told it.
+fn claude_file(state_dir: &Path) -> PathBuf {
+    state_dir.join("claude-usage.json")
+}
+
+/// Keeps the limits out of what Claude Code hands a status line command, and nothing else of
+/// it. False when it told none, as with an API key: what was kept before stays.
+pub fn record_claude(state_dir: &Path, input: &Value, now: i64) -> bool {
+    let limits = &input["rate_limits"];
+    let mut kept = serde_json::Map::new();
+    for key in ["five_hour", "seven_day"] {
+        if let Some(used) = limits[key]["used_percentage"].as_f64() {
+            kept.insert(key.into(), serde_json::json!({"used": used, "resets_at": whole(&limits[key]["resets_at"])}));
+        }
+    }
+    if kept.is_empty() {
+        return false;
+    }
+    kept.insert("at".into(), now.into());
+    let file = claude_file(state_dir);
+    let partial = file.with_extension("json.part");
+    std::fs::write(&partial, Value::Object(kept).to_string()).and_then(|()| std::fs::rename(&partial, &file)).is_ok()
+}
+
+/// The line labdeck's status line command shows when no other command is given: `5h 42% · 7d 12%`.
+pub fn claude_line(input: &Value) -> String {
+    let model = input["model"]["display_name"].as_str().map(str::to_string);
+    let windows = [("5h", "five_hour"), ("7d", "seven_day")].into_iter().filter_map(|(tag, key)| Some(format!("{tag} {:.0}%", input["rate_limits"][key]["used_percentage"].as_f64()?)));
+    model.into_iter().chain(windows).collect::<Vec<_>>().join(" · ")
+}
+
+fn claude_own(state_dir: &Path, now: i64) -> Option<Tool> {
+    let kept = json(&claude_file(state_dir))?;
+    let windows: Vec<Window> = [("5h", "five_hour"), ("7d", "seven_day")]
+        .into_iter()
+        .filter_map(|(tag, key)| Some(window(tag, kept[key]["used"].as_f64()?, whole(&kept[key]["resets_at"]), now)))
+        .collect();
+    (!windows.is_empty()).then(|| Tool { name: "Claude Code".into(), plan: String::new(), at: kept["at"].as_i64().unwrap_or(0), failed: false, windows })
+}
+
+/// Claude Code's limits: what labdeck's own status line command kept, or what another
+/// recorder (`~/.cache/xu/claude-usage.json`) kept, whichever is newer.
+pub fn claude(state_dir: &Path, home: &Path, now: i64) -> Option<Tool> {
+    let (own, other) = (claude_own(state_dir, now), claude_other(home, now));
+    match (own, other) {
+        (Some(own), Some(other)) => Some(if own.at >= other.at { own } else { other }),
+        (own, other) => own.or(other),
+    }
+}
+
+fn claude_other(home: &Path, now: i64) -> Option<Tool> {
     let state = json(&home.join(".cache/xu/claude-usage.json"))?;
     let account = &state["accounts"][state["current"].as_str()?];
     let windows: Vec<Window> = [("5h", "five_hour"), ("7d", "seven_day")]
@@ -230,7 +280,7 @@ fn short(name: &str) -> &str {
 /// Antigravity's groups, from the newer of xu's answer and our own. When neither is new
 /// the program is asked in the background and the answer shows the next time.
 pub fn antigravity(state: &AppState, now: i64) -> Vec<Tool> {
-    let kept = kept(&state.config.home);
+    let kept = kept(&state.config.account);
     let mut asked = state.usage.0.lock().unwrap();
     let best = match (kept, asked.got.clone()) {
         (Some(theirs), Some(ours)) => Some(if theirs.0 >= ours.0 { theirs } else { ours }),

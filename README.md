@@ -138,11 +138,14 @@ them. Other users' command lines are never read.
   of the machine's CPU, memory and GPU memory. Set `LABDECK_NVIDIA_SMI=/path/to/nvidia-smi` if it is not on `PATH`, or to an
   empty value to leave GPUs out.
 - "AI 사용량" shows how much of your Claude Code, Codex and Antigravity (Gemini) limits is used,
-  per five hours and per week, with the time until each resets. The numbers are read where they
-  are already kept: Claude Code's from `~/.cache/xu/claude-usage.json` (run
-  `xu-claude-status --install` once so Claude Code records them), Codex's from its newest
-  conversation under `~/.codex`, Antigravity's from `agy /usage`, asked at most every five minutes
-  while the screen is open and only when `xu` has no newer answer. A tool you do not use has no
+  per five hours and per week, with the time until each resets. The numbers are read where the
+  tools themselves tell them. Claude Code hands its limits to its status line command, so
+  make labdeck that command once, in `~/.claude/settings.json`:
+  `"statusLine": {"type": "command", "command": "labdeck claude-status"}`. To keep a status
+  line you already have, put its command after `--` (`labdeck claude-status -- your-command`):
+  it gets the same input and its line is the one shown. Codex's limits are read from its
+  newest conversation under `~/.codex`, with nothing to set up. Antigravity's come from
+  `agy /usage`, asked at most every five minutes while the screen is open. A tool you do not use has no
   row. Set `LABDECK_AGY=/path/to/agy`, or to an empty value to never ask it. Account names and
   what was said in a conversation are not read out.
 - Shared cloud pods are shown when the settings name a folder for them (`[pods] dir`, and

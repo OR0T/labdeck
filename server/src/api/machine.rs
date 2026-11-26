@@ -25,8 +25,8 @@ async fn sample(State(state): State<AppState>, Authed(_): Authed) -> Json<Value>
 /// How much of the user's AI subscriptions is used.
 async fn usage(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {
     let now = state.clock.now();
-    let home = state.config.home.clone();
-    let read = tokio::task::spawn_blocking(move || [crate::usage::claude(&home, now), crate::usage::codex(&home, now)]);
+    let (home, kept) = (state.config.account.clone(), state.config.state_dir.clone());
+    let read = tokio::task::spawn_blocking(move || [crate::usage::claude(&kept, &home, now), crate::usage::codex(&home, now)]);
     let mut tools: Vec<crate::usage::Tool> = read.await.map(|found| found.into_iter().flatten().collect()).unwrap_or_default();
     tools.extend(crate::usage::antigravity(&state, now));
     Json(json!({"tools": tools}))

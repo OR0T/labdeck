@@ -61,6 +61,15 @@ enum Command {
     },
     /// Print the settings the server would run with, and the file they are read from
     Config(ServeArgs),
+    /// For Claude Code's `statusLine`: keeps the limits it is told, so the server screen can
+    /// show them. With a command after `--`, that command gets the same input and its line is
+    /// shown; without one a short line of its own is.
+    ClaudeStatus {
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        #[arg(last = true)]
+        then: Vec<std::ffi::OsString>,
+    },
     /// Print a one-time code for setting or resetting the password
     SetupCode {
         #[arg(long)]
@@ -161,6 +170,10 @@ fn main() -> ExitCode {
             }
             Ok(())
         }
+        Command::ClaudeStatus { state_dir, then } => {
+            claude_status(&state_dir.unwrap_or_else(config::default_state_dir), &then);
+            Ok(())
+        }
         Command::SetupCode { state_dir } => setup_code(state_dir.unwrap_or_else(config::default_state_dir)),
     };
     match result {
@@ -195,6 +208,29 @@ fn check_tmux(config: &Config) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// A status line must never fail or stay silent because of labdeck, so nothing here is an error.
+fn claude_status(state_dir: &std::path::Path, then: &[std::ffi::OsString]) {
+    use std::io::{Read, Write};
+    let mut input = Vec::new();
+    let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
+    let told: serde_json::Value = serde_json::from_slice(&input).unwrap_or_default();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    if state_dir.is_dir() {
+        labdeck::usage::record_claude(state_dir, &told, now);
+    }
+    let Some((program, args)) = then.split_first() else {
+        println!("{}", labdeck::usage::claude_line(&told));
+        return;
+    };
+    let child = std::process::Command::new(program).args(args).stdin(std::process::Stdio::piped()).spawn();
+    if let Ok(mut child) = child {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(&input);
+        }
+        let _ = child.wait();
+    }
 }
 
 fn setup_code(state_dir: PathBuf) -> Result<(), String> {
