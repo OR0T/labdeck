@@ -1,6 +1,17 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { strings } from "../strings";
+import { Mark } from "./marks";
+import type { App } from "./windows";
 import "./shell.css";
+
+const TABS: [string, App, string][] = [
+  ["/", "today", strings.nav.today],
+  ["/sessions", "terminal", strings.nav.sessions],
+  ["/files", "files", strings.nav.files],
+  ["/machine", "machine", strings.nav.machine],
+  ["/reviews", "reviews", strings.nav.reviews],
+  ["/papers", "papers", strings.nav.papers],
+];
 
 export function PhoneShell() {
   // Inside a session the whole screen belongs to it; the way out is its back button.
@@ -13,14 +24,12 @@ export function PhoneShell() {
       </main>
       {!inSession && (
         <nav className="tabbar" aria-label={strings.nav.label}>
-          <NavLink to="/" end>
-            {strings.nav.today}
-          </NavLink>
-          <NavLink to="/sessions">{strings.nav.sessions}</NavLink>
-          <NavLink to="/files">{strings.nav.files}</NavLink>
-          <NavLink to="/machine">{strings.nav.machine}</NavLink>
-          <NavLink to="/reviews">{strings.nav.reviews}</NavLink>
-          <NavLink to="/papers">{strings.nav.papers}</NavLink>
+          {TABS.map(([to, app, name]) => (
+            <NavLink key={to} to={to} end={to === "/"}>
+              <Mark app={app} />
+              {name}
+            </NavLink>
+          ))}
         </nav>
       )}
     </div>
