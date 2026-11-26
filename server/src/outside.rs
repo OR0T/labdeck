@@ -57,7 +57,7 @@ impl Inner {
 }
 
 /// The tunnel's name in a line `cloudflared` printed, if it tells one.
-fn name_in(line: &str) -> Option<&str> {
+pub(crate) fn name_in(line: &str) -> Option<&str> {
     line.split("https://").skip(1).find_map(|rest| {
         let end = rest.find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')).unwrap_or(rest.len());
         let name = &rest[..end];

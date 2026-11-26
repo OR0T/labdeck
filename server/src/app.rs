@@ -34,6 +34,8 @@ pub struct AppState {
     pub usage: Arc<crate::usage::Agy>,
     /// The tunnel to an address outside, while the owner has one open.
     pub outside: Arc<crate::outside::Outside>,
+    /// The tunnels tools have outside, one for each that a device opened there.
+    pub doors: Arc<crate::doors::Doors>,
     /// Held while a paper is on its way to the reader tool: one at a time.
     pub sending: Arc<tokio::sync::Mutex<()>>,
     /// Bumped whenever a device is signed out, so its open sockets find out at once.
@@ -41,6 +43,11 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Whether the server has a name outside right now: one set for good, or the open door's.
+    pub fn reached_from_outside(&self) -> bool {
+        self.config.public_host.is_some() || self.outside.name().is_some()
+    }
+
     pub fn new(config: Config, instance: String, clock: Arc<dyn Clock>) -> Result<AppState, String> {
         // A server that was killed could not take its note of the address away.
         let _ = std::fs::remove_file(crate::outside::note(&config.state_dir));
@@ -53,6 +60,7 @@ impl AppState {
             relay: Arc::default(),
             usage: Arc::default(),
             outside: Arc::default(),
+            doors: Arc::default(),
             sending: Arc::default(),
             tools: Arc::new(crate::tools::load(&config.tools_dir)),
             sign_outs: tokio::sync::watch::Sender::new(0),

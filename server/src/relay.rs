@@ -108,7 +108,7 @@ fn pass(state: &AppState, device: i64, port: u16) -> Option<String> {
 }
 
 /// The name under which this device reaches one tool through the relay.
-async fn open(State(state): State<AppState>, Authed(device): Authed, JsonBody(wanted): JsonBody<Wanted>) -> Result<Json<Value>, ApiError> {
+async fn open(State(state): State<AppState>, Authed(device): Authed, headers: axum::http::HeaderMap, JsonBody(wanted): JsonBody<Wanted>) -> Result<Json<Value>, ApiError> {
     if !running(&state).await.iter().any(|(_, port)| *port == wanted.port) {
         return Err(ApiError::not_found("이 포트에는 돌고 있는 도구가 없습니다."));
     }
@@ -118,7 +118,20 @@ async fn open(State(state): State<AppState>, Authed(device): Authed, JsonBody(wa
         return Err(ApiError::not_found("이 포트의 도구가 응답하지 않습니다."));
     }
     let pass = pass(&state, device.id, wanted.port).ok_or_else(ApiError::unauthorized)?;
-    Ok(Json(json!({"name": format!("p{}-{pass}", wanted.port)})))
+    let name = format!("p{}-{pass}", wanted.port);
+    if !crate::guard::outside(&state, &headers) {
+        return Ok(Json(json!({"name": name})));
+    }
+    // Outside there is no such name: the tool gets a tunnel that ends at it.
+    let Some(program) = &state.config.cloudflared else {
+        return Err(ApiError::new(StatusCode::CONFLICT, "no_cloudflared", "서버에 cloudflared가 없어 밖에서는 이 도구를 열 수 없습니다."));
+    };
+    let host = format!("{name}.labdeck.localhost:{}", state.config.port);
+    match crate::doors::Doors::open(&state, program, device.id, wanted.port, &host) {
+        crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"}))),
+        crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url}))),
+        crate::doors::Opened::No => Err(ApiError::new(StatusCode::CONFLICT, "no_tunnel", "도구를 밖에서 여는 터널을 시작하지 못했습니다. 열어 둔 도구를 닫고 다시 해 보세요.")),
+    }
 }
 
 /// The device a pass belongs to, if it is signed in. Asked without counting as use of any
@@ -174,13 +187,16 @@ pub async fn route(State(state): State<AppState>, request: Request, next: Next) 
 
 async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Request) -> Response {
     // A page of another site must not act through the relay.
-    let origin = request.headers().get(ORIGIN).and_then(|v| v.to_str().ok());
-    if origin.is_some_and(|origin| origin != format!("http://{host}")) || from_elsewhere(&request) {
-        return refused(StatusCode::FORBIDDEN, "forbidden");
-    }
     let Some(device) = holder(&state, pass, port) else {
         return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.");
     };
+    // A page of another site must not act through the relay. Outside, the tool's pages have
+    // the name of its tunnel.
+    let outside = state.doors.origin(device, port);
+    let origin = request.headers().get(ORIGIN).and_then(|v| v.to_str().ok());
+    if origin.is_some_and(|origin| origin != format!("http://{host}") && Some(origin) != outside.as_deref()) || from_elsewhere(&request) {
+        return refused(StatusCode::FORBIDDEN, "forbidden");
+    }
     let Some(tool) = tool_at(&state, port).await.map(|tool| &state.tools[tool]) else {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
     };
@@ -192,7 +208,7 @@ async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Re
             None => refused(StatusCode::NOT_FOUND, "not found"),
         };
     }
-    forward(&state, port, device, &host, request, tool.ink.is_some()).await
+    forward(&state, port, device, &host, outside.as_deref(), request, tool.ink.is_some()).await
 }
 
 /// A plain word: letters, digits, `-` and `_`.
@@ -253,7 +269,7 @@ fn with_ink(page: &[u8]) -> Vec<u8> {
 
 /// Passes the request to the tool as if it had come to the tool's own port from the
 /// tool's own page, and passes the answer back as it is.
-async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut request: Request, ink: bool) -> Response {
+async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: Option<&str>, mut request: Request, ink: bool) -> Response {
     let own = format!("http://{host}");
     let theirs = format!("http://localhost:{port}");
     let target = format!("http://127.0.0.1:{port}{}", request.uri().path_and_query().map_or("/", |path| path.as_str()));
@@ -273,7 +289,7 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, mut reque
     // A page that gets the ink script has to come whole and readable, not from the browser's
     // own copy and not compressed.
     let page = ink && request.method() == Method::GET && request.headers().get(ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|accept| accept.contains("text/html"));
-    let referer = request.headers().get(REFERER).and_then(|v| v.to_str().ok()).map(|referer| referer.replacen(&own, &theirs, 1));
+    let referer = request.headers().get(REFERER).and_then(|v| v.to_str().ok()).map(|referer| referer.replacen(outside.filter(|outside| referer.starts_with(outside)).unwrap_or(&own), &theirs, 1));
     let headers = request.headers_mut();
     if page {
         for name in [ACCEPT_ENCODING, IF_NONE_MATCH, IF_MODIFIED_SINCE] {

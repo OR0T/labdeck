@@ -4,6 +4,7 @@ pub mod assets;
 pub mod auth;
 pub mod claude;
 pub mod config;
+pub mod doors;
 pub mod error;
 pub mod events;
 pub mod guard;

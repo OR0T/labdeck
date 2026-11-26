@@ -28,6 +28,24 @@ export function relayBase(name: string, appPort: string): string {
   return `http://${name}.${RELAY_HOST}:${appPort}`;
 }
 
+/** What the server answers when a tool is asked for. */
+export interface Opened {
+  /** On the machine itself: the tool's relay name. */
+  name?: string;
+  /** Outside: whether the tool's own tunnel is up, and its address. */
+  state?: string;
+  url?: string;
+}
+
+/** Where the tool's page is, "wait" while its tunnel is coming up, null when the answer is of no use here. */
+export function toolAddress(opened: Opened, hostname: string, appPort: string, path: string): string | null {
+  const rest = path.startsWith("/") ? path : "/";
+  if (opened.name) return relays(hostname) ? `${relayBase(opened.name, appPort)}${rest}` : null;
+  if (opened.state === "starting") return "wait";
+  if (opened.state === "on" && opened.url && /^https:\/\/[a-z0-9.-]+$/.test(opened.url)) return `${opened.url}${rest}`;
+  return null;
+}
+
 /** The last two parts of a folder, enough to tell projects apart on a narrow screen. */
 export function shortFolder(path: string | null): string {
   if (!path) return "";

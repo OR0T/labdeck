@@ -19,12 +19,11 @@ connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://1
 frame-src 'self' http://localhost:* http://127.0.0.1:* http://*.localhost:*; img-src 'self' data: blob:; font-src 'self' data:; \
 frame-ancestors 'none'";
 
-/// Outside there is the page itself and nothing beside it: the tools on other ports are not
-/// carried by the tunnel.
+/// Outside there is the page itself, and a tool in a frame under the tunnel it is given.
 fn outside_csp(name: &str) -> String {
     format!(
         "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://{name}; \
-frame-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'"
+frame-src 'self' https://*.trycloudflare.com; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'"
     )
 }
 

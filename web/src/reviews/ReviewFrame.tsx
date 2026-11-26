@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
-import { api } from "../api";
-import { RELAY_HOST, relayBase, relays, reviewUrl } from "./address";
+import { api, ApiError } from "../api";
+import { RELAY_HOST, reviewUrl, toolAddress, type Opened } from "./address";
 import "./reviews.css";
 
 const t = strings.reviews;
@@ -16,7 +16,10 @@ export default function ReviewFrame() {
   // Opened from the papers screen, the way back leads there.
   const back = params.get("from") === "papers" ? { to: "/papers", label: strings.papers.title } : { to: "/reviews", label: t.title };
   const direct = reviewUrl(window.location.hostname, port, path);
-  const [reach, setReach] = useState<"checking" | "yes" | "no" | "unlisted">("checking");
+  const [reach, setReach] = useState<"checking" | "opening" | "yes" | "no" | "failed" | "unlisted">("checking");
+  const [why, setWhy] = useState("");
+  /** Counts the checks, so an answer for an earlier one is dropped. */
+  const round = useRef(0);
   /** What the frame loads first, and the address for a new tab. */
   const [shown, setShown] = useState({ frame: direct, url: direct });
 
@@ -26,6 +29,7 @@ export default function ReviewFrame() {
   // and nothing more has to be forwarded. Opened under another name, the tool's own port
   // is used, which has to be forwarded then; an answer of any kind means it is.
   const check = useCallback(() => {
+    const mine = ++round.current;
     setReach("checking");
     const straight = () =>
       fetch(direct, { mode: "no-cors", cache: "no-store" }).then(
@@ -38,17 +42,41 @@ export default function ReviewFrame() {
     api.get<{ port: number }[]>("/api/reviews").then(
       (listed) => {
         if (!listed.some((review) => review.port === port)) return setReach("unlisted");
-        if (!relays(window.location.hostname)) return void straight();
-        api.post<{ name: string }>("/api/relay/open", { port }).then(({ name }) => {
-          const url = `${relayBase(name, window.location.port)}${path.startsWith("/") ? path : "/"}`;
-          setShown({ frame: url, url });
-          setReach("yes");
-        }, straight);
+        // Outside, the server starts a tunnel for the tool and is asked until it is up.
+        const ask = (left: number) =>
+          api.post<Opened>("/api/relay/open", { port }).then(
+            (opened) => {
+              if (mine !== round.current) return;
+              const url = toolAddress(opened, window.location.hostname, window.location.port, path);
+              if (url === "wait" && left > 0) {
+                setReach("opening");
+                setTimeout(() => mine === round.current && ask(left - 1), 1500);
+              } else if (url && url !== "wait") {
+                setShown({ frame: url, url });
+                setReach("yes");
+              } else {
+                void straight();
+              }
+            },
+            (error) => {
+              if (mine !== round.current) return;
+              if (error instanceof ApiError && error.status === 409) {
+                setWhy(error.message);
+                setReach("failed");
+              } else {
+                void straight();
+              }
+            },
+          );
+        void ask(30);
       },
       () => setReach("unlisted"),
     );
   }, [direct, path, port]);
-  useEffect(check, [check]);
+  useEffect(() => {
+    check();
+    return () => void round.current++;
+  }, [check]);
 
   const valid = reach !== "unlisted";
   return (
@@ -65,6 +93,19 @@ export default function ReviewFrame() {
         )}
       </header>
       {reach === "yes" && <iframe title={name} src={shown.frame} allow="clipboard-read; clipboard-write; fullscreen" />}
+      {reach === "opening" && (
+        <div className="review-hint" role="status">
+          <p>{t.opening}</p>
+        </div>
+      )}
+      {reach === "failed" && (
+        <div className="review-hint" role="alert">
+          <p>{why}</p>
+          <button className="btn primary" onClick={check}>
+            {t.again}
+          </button>
+        </div>
+      )}
       {reach === "unlisted" && (
         <div className="review-hint" role="alert">
           <p>{t.unlisted}</p>

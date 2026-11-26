@@ -87,8 +87,15 @@ What to know:
   `localhost`. A code works once.
 - A phone that is lost: `labdeck setup-code` on the server sets a new password and takes the
   app off; add one again before opening the door.
-- The review tools and Sunlight are on ports of their own, which the tunnel does not carry; they
-  open over `localhost` only for now.
+- The review tools and Sunlight open outside as well. The first tunnel carries only the app's
+  own name, so a tool opened from outside gets a quick tunnel of its own, started when it is
+  opened (a few seconds) and handed to labdeck's port under the tool's relay name. Its pages
+  stay another origin than the app, as on `localhost`. Know what this means: that address is
+  the pass. Whoever has it reaches that one tool as you, without the password and the code,
+  for as long as the tunnel is up. It is a new random name every time, is told only to your
+  signed-in device, goes over https and is not sent on as a Referer. The tunnel ends after
+  thirty minutes without use, when the device is signed out and when the door is closed; at
+  most four are up at once.
 - Cloudflare gives quick tunnels no promise of staying up. With a domain on a Cloudflare account
   the address can be one that does not change: run a named tunnel yourself
   (`cloudflared tunnel create`, `route dns`, a `config.yml` whose `ingress` sends your host name

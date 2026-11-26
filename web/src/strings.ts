@@ -216,6 +216,7 @@ export const strings = {
     forward: (port: number) => `이 기기에서 포트 ${port}에 닿지 않습니다. 이 포트도 전달해야 열 수 있습니다.`,
     orOnePort: "아래 주소로 접속하면 이 포트를 전달하지 않아도 됩니다.",
     again: "다시 확인",
+    opening: "밖에서 여는 길을 만드는 중입니다. 몇 초 걸립니다.",
     unlisted: "이 포트에는 돌고 있는 검토 서버가 없습니다.",
     unreachable: "검토 서버 목록을 받지 못했습니다. 연결을 확인해 주세요.",
   },

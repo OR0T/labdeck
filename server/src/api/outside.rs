@@ -38,6 +38,7 @@ fn cannot(code: &'static str, message: &'static str) -> ApiError {
 async fn turn(State(state): State<AppState>, Authed(_): Authed, Body(body): Body<Turn>) -> Result<Json<Value>, ApiError> {
     if !body.on {
         state.outside.close();
+        state.doors.close_all();
         return Ok(report(&state));
     }
     if state.config.public_host.is_some() {
