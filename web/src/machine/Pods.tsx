@@ -32,9 +32,10 @@ const share = (used: number, total: number) => (total > 0 ? Math.min(1, used / t
 /** The cloud pods the lab shares, as the lab's monitor last scanned them. Nothing where there is no monitor. */
 export function Pods() {
   const [pods, setPods] = useState<Pod[]>([]);
+  const [title, setTitle] = useState("");
   useEffect(() => {
     let over = false;
-    const ask = () => document.visibilityState === "visible" && void api.get<{ pods: Pod[] }>("/api/pods").then((found) => !over && setPods(found.pods), () => undefined);
+    const ask = () => document.visibilityState === "visible" && void api.get<{ name: string; pods: Pod[] }>("/api/pods").then((found) => !over && (setPods(found.pods), setTitle(found.name)), () => undefined);
     ask();
     const timer = setInterval(ask, EVERY_MS);
     return () => {
@@ -48,9 +49,9 @@ export function Pods() {
       {pods.map((pod) => {
         const gpuTotal = pod.gpus.reduce((sum, gpu) => sum + gpu.total, 0);
         return (
-          <section aria-label={t.pod(pod.name)} key={pod.name}>
+          <section aria-label={t.pod(title, pod.name)} key={pod.name}>
             <p className="group-label">
-              {t.pod(pod.name)}
+              {t.pod(title, pod.name)}
               {(!pod.connected || now - pod.at > OLD) && (
                 <span className="pod-note">
                   {!pod.connected && t.podOff}

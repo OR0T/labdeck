@@ -9,8 +9,10 @@ pub struct Config {
     pub claude_dir: PathBuf,
     /// Where process information is read from; `/proc` except in tests.
     pub proc_dir: PathBuf,
-    /// Where the lab's monitor leaves what it scanned of the cloud pods (`pod*.json`).
-    pub pods_dir: PathBuf,
+    /// Where a monitor leaves what it scanned of shared cloud pods (`pod*.json`), if there is one.
+    pub pods_dir: Option<PathBuf>,
+    /// What the pods are called on the server screen.
+    pub pods_name: String,
     /// Where the file browser starts.
     pub home: PathBuf,
     /// The largest file that may be uploaded into a folder, in bytes.
@@ -45,16 +47,16 @@ pub const GPU_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 pub const SAMPLE_GAP: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// `LABDECK_NVIDIA_SMI` if set (empty means none), else the first `nvidia-smi` on `PATH`.
-pub fn find_nvidia_smi() -> Option<PathBuf> {
-    if let Some(given) = std::env::var_os("LABDECK_NVIDIA_SMI") {
+pub fn find_nvidia_smi(set: Option<&str>) -> Option<PathBuf> {
+    if let Some(given) = std::env::var_os("LABDECK_NVIDIA_SMI").or_else(|| set.map(Into::into)) {
         return (!given.is_empty()).then(|| PathBuf::from(given));
     }
     std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join("nvidia-smi")).find(|path| path.is_file())
 }
 
 /// `LABDECK_AGY` if set (empty means none), else the first `agy` on `PATH`, else `~/.local/bin/agy`.
-pub fn find_agy() -> Option<PathBuf> {
-    if let Some(given) = std::env::var_os("LABDECK_AGY") {
+pub fn find_agy(set: Option<&str>) -> Option<PathBuf> {
+    if let Some(given) = std::env::var_os("LABDECK_AGY").or_else(|| set.map(Into::into)) {
         return (!given.is_empty()).then(|| PathBuf::from(given));
     }
     let dirs = std::env::var_os("PATH").unwrap_or_default();
@@ -63,19 +65,14 @@ pub fn find_agy() -> Option<PathBuf> {
 
 /// `LABDECK_CLOUDFLARED` if set (empty means none), else the first `cloudflared` on `PATH`,
 /// else `~/.local/bin/cloudflared`.
-pub fn find_cloudflared() -> Option<PathBuf> {
-    if let Some(given) = std::env::var_os("LABDECK_CLOUDFLARED") {
+pub fn find_cloudflared(set: Option<&str>) -> Option<PathBuf> {
+    if let Some(given) = std::env::var_os("LABDECK_CLOUDFLARED").or_else(|| set.map(Into::into)) {
         return (!given.is_empty()).then(|| PathBuf::from(given));
     }
     let dirs = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&dirs).chain([home().join(".local/bin")]).map(|dir| dir.join("cloudflared")).find(|path| path.is_file())
 }
 
-/// The system disk, where everyone's home lives, and the user's own work folder (often a disk
-/// of its own). One on the same file system as an earlier one is not shown twice.
-pub fn default_disks() -> Vec<PathBuf> {
-    vec![PathBuf::from("/"), PathBuf::from("/home"), home().join("workspace")]
-}
 
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
@@ -85,18 +82,108 @@ pub fn default_state_dir() -> PathBuf {
     home().join(".local/share/labdeck")
 }
 
-/// `~/.config/labdeck/tools`
-pub fn default_tools_dir() -> PathBuf {
-    home().join(".config/labdeck/tools")
+/// `~/.config/labdeck/config.toml`, or the file `LABDECK_CONFIG` names.
+pub fn settings_file() -> PathBuf {
+    std::env::var_os("LABDECK_CONFIG").filter(|given| !given.is_empty()).map_or_else(|| home().join(".config/labdeck/config.toml"), PathBuf::from)
 }
 
-/// `LABDECK_PAPERS` if set, else `~/papers`.
-pub fn default_papers_dir() -> PathBuf {
-    std::env::var_os("LABDECK_PAPERS").filter(|given| !given.is_empty()).map_or_else(|| home().join("papers"), PathBuf::from)
+/// What one installation differs in, as its owner wrote it down. Every key may be left out.
+#[derive(serde::Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub port: Option<u16>,
+    pub tmux: Option<String>,
+    /// Where the file browser starts.
+    pub home: Option<String>,
+    /// The folder of the paper library.
+    pub papers: Option<String>,
+    /// Folders whose file systems the server screen reports.
+    pub disks: Option<Vec<String>>,
+    pub public_host: Option<String>,
+    /// Programs asked for numbers; an empty value means never.
+    pub nvidia_smi: Option<String>,
+    pub agy: Option<String>,
+    pub cloudflared: Option<String>,
+    pub pods: Option<PodSettings>,
 }
 
-pub fn default_claude_dir() -> PathBuf {
-    home().join(".claude")
+#[derive(serde::Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PodSettings {
+    pub dir: String,
+    pub name: Option<String>,
+}
+
+impl Settings {
+    pub fn parse(text: &str) -> Result<Settings, String> {
+        toml::from_str(text).map_err(|error| error.to_string())
+    }
+
+    /// The file's settings; none where there is no file. A file that cannot be understood is
+    /// an error rather than a server that quietly runs with other settings than were written.
+    pub fn load(file: &std::path::Path) -> Result<Settings, String> {
+        match std::fs::read_to_string(file) {
+            Ok(text) => Settings::parse(&text).map_err(|error| format!("{}: {error}", file.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+            Err(error) => Err(format!("{}: {error}", file.display())),
+        }
+    }
+}
+
+/// What the command line gave, which comes before the file.
+#[derive(Default, Clone)]
+pub struct Given {
+    pub port: Option<u16>,
+    pub tmux: Option<PathBuf>,
+    pub tmux_socket: Option<String>,
+    pub state_dir: Option<PathBuf>,
+    pub claude_dir: Option<PathBuf>,
+    pub proc_dir: Option<PathBuf>,
+    pub pods_dir: Option<PathBuf>,
+    pub public_host: Option<String>,
+}
+
+pub const PORT: u16 = 8770;
+
+/// A path as written in the file: `~` is the account's home.
+fn path(written: &str, home: &std::path::Path) -> PathBuf {
+    match written.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(written),
+    }
+}
+
+/// The settings the server runs with: the command line first, then the environment, then the
+/// file, then what suits an account that set nothing.
+pub fn build(given: Given, set: &Settings, home: &std::path::Path) -> Config {
+    let from_file = |written: &Option<String>| written.as_deref().map(|written| path(written, home));
+    let papers = std::env::var_os("LABDECK_PAPERS").filter(|given| !given.is_empty()).map(PathBuf::from);
+    let public_host = given.public_host.or_else(|| set.public_host.clone());
+    Config {
+        port: given.port.or(set.port).unwrap_or(PORT),
+        tmux: given.tmux.or_else(|| from_file(&set.tmux)).unwrap_or_else(|| PathBuf::from("tmux")),
+        tmux_socket: given.tmux_socket,
+        state_dir: given.state_dir.unwrap_or_else(|| home.join(".local/share/labdeck")),
+        claude_dir: given.claude_dir.unwrap_or_else(|| home.join(".claude")),
+        proc_dir: given.proc_dir.unwrap_or_else(|| PathBuf::from("/proc")),
+        pods_name: set.pods.as_ref().and_then(|pods| pods.name.clone()).unwrap_or_else(|| "pods".into()),
+        pods_dir: given.pods_dir.or_else(|| set.pods.as_ref().map(|pods| path(&pods.dir, home))),
+        home: from_file(&set.home).unwrap_or_else(|| home.to_path_buf()),
+        upload_limit: UPLOAD_LIMIT,
+        nvidia_smi: find_nvidia_smi(set.nvidia_smi.as_deref()),
+        agy: find_agy(set.agy.as_deref()),
+        cloudflared: find_cloudflared(set.cloudflared.as_deref()),
+        public_host: public_host.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_ascii_lowercase),
+        gpu_wait: GPU_WAIT,
+        // The system disk and the account's own; one on the file system of an earlier one is
+        // not shown twice.
+        disks: set.disks.as_ref().map_or_else(|| vec![PathBuf::from("/"), home.to_path_buf()], |disks| disks.iter().map(|disk| path(disk, home)).collect()),
+        sample_gap: SAMPLE_GAP,
+        tools_dir: home.join(".config/labdeck/tools"),
+        papers_dir: papers.or_else(|| from_file(&set.papers)).unwrap_or_else(|| home.join("papers")),
+        ping: PING,
+    }
 }
 
 /// Creates the state directory (owner-only) and returns this installation's id.

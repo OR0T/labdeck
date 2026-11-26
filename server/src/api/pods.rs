@@ -20,9 +20,11 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn pods(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {
-    let dir = state.config.pods_dir.clone();
-    let pods = tokio::task::spawn_blocking(move || read(&dir)).await.unwrap_or_default();
-    Json(json!({"pods": pods}))
+    let pods = match state.config.pods_dir.clone() {
+        Some(dir) => tokio::task::spawn_blocking(move || read(&dir)).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    Json(json!({"name": state.config.pods_name, "pods": pods}))
 }
 
 fn read(dir: &std::path::Path) -> Vec<Value> {

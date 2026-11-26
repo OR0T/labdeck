@@ -142,13 +142,6 @@ async fn disks_report_each_file_system_once() {
     assert!(found[0]["available"].as_u64().unwrap() <= found[0]["total"].as_u64().unwrap());
 }
 
-#[test]
-fn the_disks_shown_are_the_system_the_homes_and_the_work_folder() {
-    let home = std::env::var("HOME").unwrap();
-    let shown: Vec<String> = labdeck::config::default_disks().iter().map(|path| path.display().to_string()).collect();
-    assert_eq!(shown, ["/".to_string(), "/home".to_string(), format!("{home}/workspace")]);
-}
-
 #[tokio::test]
 async fn gpus_come_from_nvidia_smi_and_odd_values_are_left_empty() {
     let dir = tempfile::tempdir().unwrap();

@@ -250,7 +250,7 @@ test("shows the cloud pods as the lab's monitor scanned them", async ({ lab, sig
   machine(lab);
   await page.goto(`${lab.url}/machine`);
   await expect(section(page, "사용량")).toBeVisible();
-  await expect(page.getByRole("region", { name: /cloud/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /^pods · / })).toHaveCount(0);
 
   const GIB = 1024 ** 3;
   lab.pod("pod1.json", {
@@ -266,7 +266,7 @@ test("shows the cloud pods as the lab's monitor scanned them", async ({ lab, sig
   });
   lab.pod("pod2.json", { pod: "pod-2-0", connected: false, err: "timeout", frame: null, scanned_at: Date.now() / 1000 - 3600 });
 
-  const pod = page.getByRole("region", { name: "cloud · pod-1-0" });
+  const pod = page.getByRole("region", { name: "pods · pod-1-0" });
   await expect(pod.getByTestId("meter-pod-cpu")).toContainText("25%");
   await expect(pod.getByTestId("meter-pod-cpu")).toContainText("30 / 120코어");
   await expect(pod.getByTestId("meter-pod-memory")).toContainText("200 GB / 800 GB");
@@ -279,5 +279,5 @@ test("shows the cloud pods as the lab's monitor scanned them", async ({ lab, sig
   await expect(pod.getByTestId("pod-user").first()).toContainText("kim");
   await expect(pod).not.toContainText("secret");
   // A pod that could not be reached says so, with how old that is.
-  await expect(page.getByRole("region", { name: "cloud · pod-2-0" })).toContainText("연결되지 않음");
+  await expect(page.getByRole("region", { name: "pods · pod-2-0" })).toContainText("연결되지 않음");
 });

@@ -15,21 +15,22 @@ struct Cli {
 
 #[derive(clap::Args, Clone)]
 struct ServeArgs {
-    #[arg(long, default_value_t = 8770)]
-    port: u16,
+    /// Port to listen on (8770 unless the settings file names another)
+    #[arg(long)]
+    port: Option<u16>,
     /// tmux executable to use
-    #[arg(long, env = "LABDECK_TMUX", default_value = "tmux")]
-    tmux: PathBuf,
+    #[arg(long, env = "LABDECK_TMUX")]
+    tmux: Option<PathBuf>,
     #[arg(long, hide = true)]
     tmux_socket: Option<String>,
     #[arg(long)]
     state_dir: Option<PathBuf>,
     #[arg(long)]
     claude_dir: Option<PathBuf>,
-    #[arg(long, hide = true, default_value = "/proc")]
-    proc_dir: PathBuf,
-    #[arg(long, hide = true, default_value = "/var/cache/pods")]
-    pods_dir: PathBuf,
+    #[arg(long, hide = true)]
+    proc_dir: Option<PathBuf>,
+    #[arg(long, hide = true)]
+    pods_dir: Option<PathBuf>,
     /// The name this server has outside, when a tunnel brings it here (labdeck.example.com)
     #[arg(long, env = "LABDECK_PUBLIC_HOST")]
     public_host: Option<String>,
@@ -53,11 +54,13 @@ enum Command {
     },
     /// Say whether this installation's server answers on the port
     Status {
-        #[arg(long, default_value_t = 8770)]
-        port: u16,
+        #[arg(long)]
+        port: Option<u16>,
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
+    /// Print the settings the server would run with, and the file they are read from
+    Config(ServeArgs),
     /// Print a one-time code for setting or resetting the password
     SetupCode {
         #[arg(long)]
@@ -68,59 +71,73 @@ enum Command {
 impl ServeArgs {
     /// The same options as command-line arguments, for the supervisor to pass on.
     fn to_args(&self) -> Vec<std::ffi::OsString> {
-        let mut args: Vec<std::ffi::OsString> = vec!["--port".into(), self.port.to_string().into(), "--tmux".into(), self.tmux.clone().into()];
+        let mut args: Vec<std::ffi::OsString> = Vec::new();
+        if let Some(port) = self.port {
+            args.extend(["--port".into(), port.to_string().into()]);
+        }
+        let paths = [("--tmux", &self.tmux), ("--state-dir", &self.state_dir), ("--claude-dir", &self.claude_dir), ("--proc-dir", &self.proc_dir), ("--pods-dir", &self.pods_dir)];
+        for (name, path) in paths {
+            if let Some(path) = path {
+                args.extend([name.into(), path.into()]);
+            }
+        }
         if let Some(socket) = &self.tmux_socket {
             args.extend(["--tmux-socket".into(), socket.into()]);
         }
-        if let Some(dir) = &self.state_dir {
-            args.extend(["--state-dir".into(), dir.into()]);
-        }
-        if let Some(dir) = &self.claude_dir {
-            args.extend(["--claude-dir".into(), dir.into()]);
-        }
-        args.extend(["--proc-dir".into(), self.proc_dir.clone().into()]);
-        args.extend(["--pods-dir".into(), self.pods_dir.clone().into()]);
         if let Some(name) = &self.public_host {
             args.extend(["--public-host".into(), name.into()]);
         }
         args
     }
 
-    fn config(&self) -> Config {
-        Config {
+    /// The command line over the settings file over the defaults.
+    fn config(&self) -> Result<Config, String> {
+        let settings = config::Settings::load(&config::settings_file())?;
+        let given = config::Given {
             port: self.port,
             tmux: self.tmux.clone(),
             tmux_socket: self.tmux_socket.clone(),
-            state_dir: self.state_dir.clone().unwrap_or_else(config::default_state_dir),
-            claude_dir: self.claude_dir.clone().unwrap_or_else(config::default_claude_dir),
+            state_dir: self.state_dir.clone(),
+            claude_dir: self.claude_dir.clone(),
             proc_dir: self.proc_dir.clone(),
             pods_dir: self.pods_dir.clone(),
-            home: config::home(),
-            upload_limit: config::UPLOAD_LIMIT,
-            nvidia_smi: config::find_nvidia_smi(),
-            agy: config::find_agy(),
-            cloudflared: config::find_cloudflared(),
-            public_host: self.public_host.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_ascii_lowercase),
-            gpu_wait: config::GPU_WAIT,
-            disks: config::default_disks(),
-            sample_gap: config::SAMPLE_GAP,
-            tools_dir: config::default_tools_dir(),
-            papers_dir: config::default_papers_dir(),
-            ping: config::PING,
-        }
+            public_host: self.public_host.clone(),
+        };
+        Ok(config::build(given, &settings, &config::home()))
+    }
+}
+
+/// The settings as the server reads them, one a line, with nothing secret among them.
+fn print_config(config: &Config) {
+    let file = config::settings_file();
+    println!("settings file  {}{}", file.display(), if file.is_file() { "" } else { " (none; defaults are used)" });
+    let optional = |path: &Option<PathBuf>| path.as_ref().map_or("none".to_string(), |path| path.display().to_string());
+    println!("port           {}", config.port);
+    println!("tmux           {}", config.tmux.display());
+    println!("home           {}", config.home.display());
+    println!("papers         {}", config.papers_dir.display());
+    println!("disks          {}", config.disks.iter().map(|disk| disk.display().to_string()).collect::<Vec<_>>().join(", "));
+    println!("tools          {}", config.tools_dir.display());
+    println!("state          {}", config.state_dir.display());
+    println!("public host    {}", config.public_host.as_deref().unwrap_or("none"));
+    println!("nvidia-smi     {}", optional(&config.nvidia_smi));
+    println!("agy            {}", optional(&config.agy));
+    println!("cloudflared    {}", optional(&config.cloudflared));
+    match &config.pods_dir {
+        Some(dir) => println!("pods           {} ({})", dir.display(), config.pods_name),
+        None => println!("pods           none"),
     }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
-        Command::Serve(args) => serve(args.config()),
-        Command::Supervise { serve, log_file } => {
-            let config = serve.config();
-            check_tmux(&config).and_then(|()| {
-                labdeck::supervise::run(serve.to_args(), &config.state_dir, &log_file.unwrap_or_else(config::default_log_file))
-            })
-        }
+        Command::Serve(args) => args.config().and_then(serve),
+        Command::Config(args) => args.config().map(|config| print_config(&config)),
+        Command::Supervise { serve, log_file } => serve.config().and_then(|config| {
+            check_tmux(&config)?;
+            labdeck::supervise::run(serve.to_args(), &config.state_dir, &log_file.unwrap_or_else(config::default_log_file))
+        }),
         Command::Stop { state_dir } => {
             let stopped = labdeck::supervise::stop(&state_dir.unwrap_or_else(config::default_state_dir));
             println!("{}", if stopped { "stopped" } else { "not running" });
@@ -128,6 +145,8 @@ fn main() -> ExitCode {
         }
         Command::Status { port, state_dir } => {
             let state_dir = state_dir.unwrap_or_else(config::default_state_dir);
+            // Asked without a port, the one the server would take is meant.
+            let port = port.or_else(|| config::Settings::load(&config::settings_file()).ok()?.port).unwrap_or(config::PORT);
             match labdeck::supervise::status(&state_dir, port) {
                 Some(Some(pid)) => println!("running on port {port} (pid {pid})"),
                 Some(None) => println!("running on port {port}"),

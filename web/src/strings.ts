@@ -230,7 +230,7 @@ export const strings = {
     usageOld: (age: string) => `${age} 전 값`,
     usageFailed: "새 값을 받지 못함",
     gpuBusy: "사용률",
-    pod: (name: string) => `cloud · ${name}`,
+    pod: (group: string, name: string) => `${group} · ${name}`,
     podOff: "연결되지 않음",
     podOld: (age: string) => `${age} 전`,
     podCores: (used: string, total: string) => `${used} / ${total}코어`,

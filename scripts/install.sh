@@ -3,7 +3,7 @@
 #
 #   scripts/install.sh [--port N] [--prefix DIR] [--public-host NAME] [--cron] [--no-start]
 #
-#   --port N      port to listen on (default 8770)
+#   --port N      port to listen on (default: `port` in the settings file, else 8770)
 #   --public-host NAME  also answer under this name, for a tunnel from outside (see README)
 #   --prefix DIR  install to DIR/bin instead of ~/.local/bin
 #   --cron        also add the start-on-reboot line to your crontab
@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PORT=8770
+PORT=""
 PREFIX="$HOME/.local"
 CRON=0
 START=1
@@ -44,8 +44,20 @@ install -m 755 target/release/labdeck "$DEST.new"
 mv -f "$DEST.new" "$DEST"
 echo "installed $DEST"
 
+# The settings of this installation, for its owner to fill in. One that exists is left alone.
+SETTINGS="${LABDECK_CONFIG:-$HOME/.config/labdeck/config.toml}"
+if [ ! -e "$SETTINGS" ]; then
+  mkdir -p "$(dirname "$SETTINGS")"
+  cp config.example.toml "$SETTINGS"
+  echo "wrote $SETTINGS (every line is a comment; edit it to change a setting)"
+fi
+
 ARGS="supervise"
-[ "$PORT" = 8770 ] || ARGS="supervise --port $PORT"
+STATUS="status"
+if [ -n "$PORT" ]; then
+  ARGS="supervise --port $PORT"
+  STATUS="status --port $PORT"
+fi
 if [ -n "$PUBLIC" ]; then
   [[ "$PUBLIC" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || { echo "--public-host takes a host name such as labdeck.example.com" >&2; exit 2; }
   ARGS="$ARGS --public-host $PUBLIC"
@@ -56,11 +68,11 @@ if [ "$START" = 1 ]; then
   # shellcheck disable=SC2086
   LABDECK_TMUX="$TMUX_BIN" setsid nohup "$DEST" $ARGS >/dev/null 2>&1 &
   for _ in $(seq 100); do
-    "$DEST" status --port "$PORT" >/dev/null 2>&1 && break
+    "$DEST" $STATUS >/dev/null 2>&1 && break
     sleep 0.1
   done
-  if "$DEST" status --port "$PORT"; then
-    echo "open http://localhost:$PORT (forward the port over SSH from another machine)"
+  if "$DEST" $STATUS; then
+    echo "open http://localhost:<that port> (forward the port over SSH from another machine)"
     echo "first sign-in: run '$DEST setup-code' and enter the code on that page"
   else
     echo "labdeck did not start; see ~/.local/state/labdeck/labdeck.log" >&2

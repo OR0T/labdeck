@@ -18,11 +18,35 @@ scripts/install.sh            # build, copy to ~/.local/bin/labdeck, start
 scripts/install.sh --cron     # the same, and start after every reboot
 ```
 
-`--port N` picks another port (default 8770), `--prefix DIR` another install location, and
+`--port N` picks another port (default: the settings file's, else 8770), `--prefix DIR` another install location, and
 `--no-start` only builds and copies. Without `--cron` the script prints the crontab line and
 changes nothing.
 
 If your tmux is not the first one on `PATH`, set `LABDECK_TMUX=/path/to/tmux`.
+
+## Settings
+
+What differs from one account or machine to the next is in one file,
+`~/.config/labdeck/config.toml`. The installer puts [`config.example.toml`](config.example.toml)
+there the first time, with every line a comment; a file that exists is never touched.
+
+```toml
+port = 8770
+home = "~"                    # where the file browser starts
+papers = "~/papers"           # the paper library
+disks = ["/", "~"]            # folders whose disks the server screen reports
+```
+
+The example file lists the rest (tmux, the name outside, the programs asked for GPU and AI
+numbers, shared cloud pods). `labdeck config` prints what the server runs with and where it
+read it from; restart labdeck after a change. A command-line option comes before an
+environment variable (`LABDECK_TMUX`, `LABDECK_PAPERS`, `LABDECK_NVIDIA_SMI`, `LABDECK_AGY`,
+`LABDECK_CLOUDFLARED`, `LABDECK_PUBLIC_HOST`), which comes before the file. A file with a
+misspelt key stops the server with the line named, so it never runs with other settings
+than were written. `LABDECK_CONFIG=/path/to/file` reads another file.
+
+Nothing in labdeck names a user, a home folder or a host: the state is in
+`~/.local/share/labdeck`, tool descriptions of your own in `~/.config/labdeck/tools`.
 
 ## First sign-in
 
@@ -105,7 +129,7 @@ File names and contents are not logged.
 
 ## Server status and jobs
 
-The "서버" screen shows CPU, memory, swap (where the machine has any), disk (`/`, `/home` and `~/workspace`) and GPU use, totals per user, and your own jobs. A
+The "서버" screen shows CPU, memory, swap (where the machine has any), disk (`/` and your home, or the folders `disks` names in the settings) and GPU use, totals per user, and your own jobs. A
 job is one process group of yours: the commands running in tmux panes, and heavy groups outside
 them. Other users' command lines are never read.
 
@@ -114,17 +138,18 @@ them. Other users' command lines are never read.
   of the machine's CPU, memory and GPU memory. Set `LABDECK_NVIDIA_SMI=/path/to/nvidia-smi` if it is not on `PATH`, or to an
   empty value to leave GPUs out.
 - "AI 사용량" shows how much of your Claude Code, Codex and Antigravity (Gemini) limits is used,
-  per five hours and per week, with the time until each resets. The numbers are read where the
-  lab's `xu` reads them: Claude Code's from `~/.cache/xu/claude-usage.json` (run
+  per five hours and per week, with the time until each resets. The numbers are read where they
+  are already kept: Claude Code's from `~/.cache/xu/claude-usage.json` (run
   `xu-claude-status --install` once so Claude Code records them), Codex's from its newest
   conversation under `~/.codex`, Antigravity's from `agy /usage`, asked at most every five minutes
   while the screen is open and only when `xu` has no newer answer. A tool you do not use has no
   row. Set `LABDECK_AGY=/path/to/agy`, or to an empty value to never ask it. Account names and
   what was said in a conversation are not read out.
-- "cloud" shows the lab's cloud pods: CPU, memory, every GPU (use, memory, temperature and
-  whose jobs are on it) and each user's part. labdeck measures nothing there itself; it reads
-  what the lab's `xu` scanner leaves in `/var/cache/pods/pod*.json`, and a pod the scanner could
-  not reach says so. Command lines in those files are not passed on.
+- Shared cloud pods are shown when the settings name a folder for them (`[pods] dir`, and
+  `name` for the heading): CPU, memory, every GPU (use, memory, temperature and whose jobs are
+  on it) and each user's part. labdeck measures nothing there itself; it reads the `pod*.json`
+  files a monitor of your own leaves in that folder, and a pod the monitor could not reach says
+  so. Command lines in those files are not passed on. Without the setting there is no such part.
 - "알림" on a job tells you, while the app is open, when that job has ended.
 - Jobs are not stopped from the app; use the pane's terminal.
 
@@ -260,3 +285,18 @@ Claude Code files. They do not read `~/.claude` or touch your tmux sessions. On 
 Playwright is pinned to 1.58, the last version with a Chromium build for it.
 
 Measurements and how to repeat them are in `docs/perf/`.
+
+## Credits
+
+labdeck puts other people's tools on one screen and owes its shape to them.
+
+- [tmux-mobile](https://github.com/q-mini/tmux-mobile) by q-mini: tmux from a phone, the idea
+  labdeck started from. No code of it is in this repository.
+- [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and
+  [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web) by MiiKiyoshi (MIT): the paper and
+  slide review servers labdeck lists and opens. They run as their own programs; labdeck talks
+  to them over HTTP.
+- Sunlight: the paper reader labdeck sends PDFs to. It is its author's program and is not
+  part of this repository; `scripts/sunlight.sh` builds it from a source folder you have.
+
+Problems with one of these tools belong with its own project.
