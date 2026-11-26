@@ -1,3 +1,4 @@
+import { warm } from "../reviews/warm";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
 import { api } from "../api";
@@ -310,7 +311,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const [reviews, setReviews] = useState<Review[]>([]);
   useEffect(() => {
     let over = false;
-    const ask = () => document.visibilityState === "visible" && void api.get<Review[]>("/api/reviews").then((found) => !over && setReviews(found), () => undefined);
+    const ask = () => document.visibilityState === "visible" && void api.get<Review[]>("/api/reviews").then((found) => !over && (warm(found.map((review) => review.port)), setReviews(found)), () => undefined);
     ask();
     const timer = setInterval(ask, TOOLS_EVERY_MS);
     return () => {

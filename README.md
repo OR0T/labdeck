@@ -96,6 +96,8 @@ What to know:
   signed-in device, goes over https and is not sent on as a Referer. The tunnel ends after
   thirty minutes without use, when the device is signed out and when the door is closed; at
   most four are up at once.
+  A tunnel takes ten seconds or more to come up, so it is asked for as soon as the tool is
+  listed (the "검토" screen, or the Dock on a wide screen) and is there when the tool is opened.
 - Cloudflare gives quick tunnels no promise of staying up. With a domain on a Cloudflare account
   the address can be one that does not change: run a named tunnel yourself
   (`cloudflared tunnel create`, `route dns`, a `config.yml` whose `ingress` sends your host name

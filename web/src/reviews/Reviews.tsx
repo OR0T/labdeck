@@ -1,3 +1,4 @@
+import { warm } from "./warm";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -54,6 +55,7 @@ export default function Reviews() {
         .then(
           (found) => {
             if (over) return;
+            warm(found.map((review) => review.port));
             setReviews(found);
             setError("");
           },
