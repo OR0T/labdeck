@@ -342,3 +342,23 @@ test("a window that fills the screen has it to itself: the Dock goes and comes b
   await page.keyboard.press("Control+Alt+KeyF");
   await expect(dock(page)).toBeInViewport();
 });
+
+test("a handle at the bottom brings the Dock of a filled screen up, where no pointer is felt", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const screen = page.viewportSize()!;
+  await win(page, "터미널").getByRole("button", { name: "전체 화면" }).click();
+  await expect(dock(page)).not.toBeInViewport();
+  // Over a tool's own page, or under a finger, the app hears of no pointer at the edge: the
+  // handle is there to be touched.
+  const handle = page.getByRole("button", { name: "Dock 보이기" });
+  await expect(handle).toBeInViewport();
+  await page.mouse.move(screen.width / 2, screen.height / 2);
+  await handle.evaluate((button: HTMLElement) => button.click());
+  await expect(dock(page)).toBeInViewport();
+  await expect(dock(page).getByRole("button", { name: "서버" })).toBeVisible();
+  // Left alone, it goes again.
+  await expect(dock(page)).not.toBeInViewport({ timeout: 8000 });
+  // With the window no longer filling the screen there is nothing to bring up.
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(handle).toHaveCount(0);
+});

@@ -34,6 +34,8 @@ const TOOLS_MOST = 6;
 /** Under a window that fills the screen the Dock comes up this close to the bottom edge, and stays within this. */
 const DOCK_EDGE = 8;
 const DOCK_REACH = 110;
+/** How long the Dock stays after its handle was touched and nothing is on it. */
+const DOCK_STAYS_MS = 4000;
 /** What stands on the icon of a document, so that it tells which tool has it. */
 const TOOL_MARKS: Record<string, string> = { "tex-mcp": "TeX", "html-mcp": "HTML", sunlight: "Sun" };
 /** The windows go to the server this long after they last changed. */
@@ -367,6 +369,13 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       window.removeEventListener("pointerdown", near);
     };
   }, [immersed]);
+  // Brought up by its handle, it has no pointer to follow away: left alone, it goes again.
+  const onDock = useRef(false);
+  useEffect(() => {
+    if (!peek) return;
+    const timer = setInterval(() => !onDock.current && setPeek(false), DOCK_STAYS_MS);
+    return () => clearInterval(timer);
+  }, [peek]);
 
   const [menu, setMenu] = useState("");
   const menuOf = (name: string) => ({ name, open: menu === name, follow: menu !== "" && menu !== name, onOpen: (open: boolean) => setMenu(open ? name : "") });
@@ -449,7 +458,12 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           ))}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
-      <nav className="dock" aria-label={t.dock}>
+      {immersed && !peek && (
+        <button className="dock-handle" aria-label={t.showDock} onPointerEnter={() => setPeek(true)} onClick={() => setPeek(true)}>
+          <span />
+        </button>
+      )}
+      <nav className="dock" aria-label={t.dock} onPointerEnter={() => (onDock.current = true)} onPointerLeave={() => (onDock.current = false)}>
         {APPS.map((app) => (
           <button
             key={app}

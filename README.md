@@ -255,7 +255,8 @@ side. A link to a session, a file or a paper opens its window in front.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
 - What tex-mcp, html-mcp and Sunlight have open is in the Dock beside the applications.
 - The Dock names each application under its mark. While a window is in "전체 화면" the Dock is
-  out of sight and comes back when the pointer or a finger reaches the bottom edge.
+  out of sight; the bar left at the bottom edge brings it up when it is touched or the
+  pointer reaches it, and it goes again when it is left alone.
 - The windows, their places and what each shows are kept on the server per account, so another
   device continues where this one stopped.
 

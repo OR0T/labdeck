@@ -7,6 +7,7 @@ export const strings = {
   desktop: {
     menuBar: "메뉴 막대",
     dock: "Dock",
+    showDock: "Dock 보이기",
     apps: { terminal: "터미널", files: "파일", machine: "서버", reviews: "검토", papers: "논문", settings: "설정" },
     close: "닫기",
     minimise: "최소화",

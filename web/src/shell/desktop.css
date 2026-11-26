@@ -480,6 +480,34 @@
   transform: translate(-50%, calc(100% + 30px));
   transition: transform 260ms cubic-bezier(0.2, 0.9, 0.25, 1);
 }
+/* What is left of the Dock while a window has the screen: a place to touch at the bottom
+   edge, above whatever the window shows (a tool's own page takes the pointer for itself). */
+.dock-handle {
+  position: absolute;
+  /* Only the middle, so what the window has along its bottom can still be touched. */
+  left: 50%;
+  width: 220px;
+  transform: translateX(-50%);
+  bottom: 0;
+  z-index: 240;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.dock-handle span {
+  width: 120px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--muted);
+  opacity: 0.55;
+}
+.dock-handle:hover span {
+  opacity: 0.9;
+}
 .desk[data-immersed="true"][data-peek="true"] .dock {
   transform: translate(-50%, 0);
 }
