@@ -6,6 +6,9 @@ const t = strings.terminal;
 interface Props {
   ctrl: boolean;
   onCtrl: () => void;
+  /** tmux waits for the key after its prefix. */
+  prefix: boolean;
+  onPrefix: () => void;
   onText: (text: string) => void;
   onArrow: (arrow: Arrow) => void;
 }
@@ -18,7 +21,7 @@ const ARROWS: [Arrow, string, string][] = [
 ];
 
 /** The keys a phone keyboard does not have. */
-export function KeyRow({ ctrl, onCtrl, onText, onArrow }: Props) {
+export function KeyRow({ ctrl, onCtrl, prefix, onPrefix, onText, onArrow }: Props) {
   // preventDefault on pointer down keeps the focus (and the phone keyboard) where it was.
   const keep = { onPointerDown: (event: React.PointerEvent) => event.preventDefault() };
   return (
@@ -31,6 +34,9 @@ export function KeyRow({ ctrl, onCtrl, onText, onArrow }: Props) {
       </button>
       <button {...keep} aria-pressed={ctrl} onClick={onCtrl}>
         Ctrl
+      </button>
+      <button {...keep} className="word" aria-label={t.tmuxKey} title={t.tmuxKey} aria-pressed={prefix} onClick={onPrefix}>
+        tmux
       </button>
       {ARROWS.map(([arrow, glyph, label]) => (
         <button {...keep} key={arrow} aria-label={label} onClick={() => onArrow(arrow)}>

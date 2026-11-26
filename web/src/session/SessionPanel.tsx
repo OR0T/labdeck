@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError, idPath, type Pane, type Snapshot, type TmuxWindow } from "../api";
 import { useEvents } from "../events-context";
 import { readPref, removePref, writePref } from "../prefs";
 import { PaneRows } from "./PaneRows";
+import { askNumbers } from "./useTmuxKeys";
 import { pick, showsWhole, type Wanted } from "./select";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
@@ -18,6 +19,8 @@ const WindowTiles = lazy(() => import("./WindowTiles"));
 const Conversation = lazy(() => import("./Conversation"));
 
 const t = strings.session;
+/** How long after a tmux key the column follows what tmux shows in front. */
+const FOLLOW_MS = 2500;
 
 type Asking =
   | { kind: "session-menu" }
@@ -72,6 +75,18 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
       ? showsWhole(choice.window, target, readPref<Wanted>(prefKey, {}), wide)
       : false;
 
+  // After a tmux key ran a command, the column goes where tmux itself is now: the session's
+  // active window, whole when it is split.
+  const follow = useRef(0);
+  const front = session?.windows.find((w) => w.active);
+  const frontId = front?.id;
+  const frontSplit = (front?.panes.length ?? 0) > 1;
+  useEffect(() => {
+    if (!frontId || Date.now() > follow.current) return;
+    if (frontId !== windowId || frontSplit !== whole) onChange({ session: name, window: frontId, pane: undefined, view: frontSplit ? "whole" : "term" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot]);
+
   useEffect(() => {
     if (!windowId || !paneId || isBeside) return;
     // What a split window showed is remembered only while looking at a split window.
@@ -108,6 +123,15 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
     });
   }
 
+  /** A tmux key did something this column has to follow. */
+  const onTmux = (did: "ran" | "panes") => {
+    if (beside?.native) return;
+    if (did === "ran") follow.current = Date.now() + FOLLOW_MS;
+    else if (!whole && split) {
+      askNumbers();
+      show({ p: undefined, view: "whole" });
+    }
+  };
   const onPick = (w: TmuxWindow, p?: Pane) => show({ w: w.id, p: p?.id, view: undefined });
   const close = () => {
     setAsking(null);
@@ -169,7 +193,7 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
       <div className="session-body">
         {whole ? (
           <Suspense fallback={null}>
-            <WindowTiles key={window.id} window={window} />
+            <WindowTiles key={window.id} window={window} onTmux={onTmux} />
           </Suspense>
         ) : view === "chat" ? (
           <Suspense fallback={null}>
@@ -178,7 +202,7 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
         ) : (
           <Suspense fallback={null}>
             {beside?.native && <div className="native-note">{t.nativeNote}</div>}
-            <Terminal key={pane.id} pane={pane.id} mode={beside?.native ? "native" : undefined} />
+            <Terminal key={pane.id} pane={pane.id} mode={beside?.native ? "native" : undefined} onTmux={onTmux} />
           </Suspense>
         )}
       </div>

@@ -6,6 +6,10 @@ let sent: string[];
 let direct: boolean;
 let ctrl: boolean;
 let typing: Typing;
+/** What the screen takes for itself: named keys it was offered, and whether it waits for one. */
+let offered: string[];
+let takes: (name: string) => boolean;
+let waiting: boolean;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -14,7 +18,15 @@ beforeEach(() => {
   sent = [];
   direct = true;
   ctrl = false;
+  offered = [];
+  takes = () => false;
+  waiting = false;
   typing = wireTyping(field, {
+    key: (name) => {
+      offered.push(name);
+      return takes(name);
+    },
+    armed: () => waiting,
     direct: () => direct,
     send: (text) => sent.push(text),
     ctrl: () => ctrl,
@@ -228,4 +240,35 @@ it("sends Alt with a key as Escape and the key", () => {
   key("Backspace", { altKey: true });
   key("ArrowLeft", { altKey: true });
   expect(sent).toEqual(["\x1bb", "\x1b\x7f", "\x1bb"]);
+});
+
+it("offers every key to the screen first, and sends nothing of one it takes", () => {
+  takes = (name) => name === "C-b" || name === "%";
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB", ctrlKey: true, bubbles: true, cancelable: true }));
+  const split = new KeyboardEvent("keydown", { key: "%", code: "Digit5", shiftKey: true, bubbles: true, cancelable: true });
+  field.dispatchEvent(split);
+  expect(split.defaultPrevented).toBe(true);
+  expect(offered).toEqual(["C-b", "%"]);
+  expect(sent).toEqual([]);
+  // A key it does not take is typed as ever.
+  type("a");
+  expect(sent).toEqual(["a"]);
+});
+
+it("gives the screen a character from a keyboard that tells no keys, while it waits for one", () => {
+  waiting = true;
+  takes = () => true;
+  // An on-screen keyboard: no usable key event, only the text.
+  field.value = "%";
+  field.dispatchEvent(new InputEvent("input", { data: "%", inputType: "insertText", bubbles: true }));
+  expect(offered).toEqual(["%"]);
+  expect(field.value).toBe("");
+  expect(sent).toEqual([]);
+});
+
+it("does not offer a key while a syllable is being composed", () => {
+  takes = () => true;
+  field.dispatchEvent(new CompositionEvent("compositionstart"));
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "q", code: "KeyQ", isComposing: true, bubbles: true }));
+  expect(offered).toEqual([]);
 });

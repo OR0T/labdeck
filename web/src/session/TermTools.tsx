@@ -5,6 +5,7 @@ import { arrowSequence, type Arrow } from "./keys";
 import type { PaneHandle } from "./PaneScreen";
 import { SavedCommands } from "./SavedCommands";
 import { wireTyping, type Typing } from "./typing";
+import type { TmuxKeys } from "./useTmuxKeys";
 
 const t = strings.terminal;
 
@@ -13,19 +14,21 @@ interface Props {
   screen: () => PaneHandle | null;
   ctrl: boolean;
   onCtrl: (armed: boolean) => void;
+  /** tmux's prefix keys: every key is offered to them first. */
+  tmux: TmuxKeys;
   /** Buttons that belong to the screen above, shown at the end of the line. */
   children?: ReactNode;
 }
 
 /** The keys a touch keyboard lacks, saved commands, and a line to write a command in. */
-export function TermTools({ screen, ctrl, onCtrl, children }: Props) {
+export function TermTools({ screen, ctrl, onCtrl, tmux, children }: Props) {
   const [saving, setSaving] = useState(false);
   // Pagers, editors and menus want one key at a time, which a line sent with Enter cannot give.
   const [direct, setDirect] = useState(false);
   const line = useRef<HTMLInputElement>(null);
   const typing = useRef<Typing | null>(null);
-  const now = useRef({ ctrl, direct, screen, onCtrl });
-  now.current = { ctrl, direct, screen, onCtrl };
+  const now = useRef({ ctrl, direct, screen, onCtrl, tmux });
+  now.current = { ctrl, direct, screen, onCtrl, tmux };
 
   useEffect(() => {
     const wired = wireTyping(line.current!, {
@@ -35,6 +38,8 @@ export function TermTools({ screen, ctrl, onCtrl, children }: Props) {
       ctrlUsed: () => now.current.onCtrl(false),
       applicationCursor: () => now.current.screen()?.applicationCursor() ?? false,
       bracketedPaste: () => false,
+      key: (name) => now.current.tmux.keys.key(name),
+      armed: () => now.current.tmux.keys.armed(),
     });
     typing.current = wired;
     return () => wired.dispose();
@@ -51,7 +56,7 @@ export function TermTools({ screen, ctrl, onCtrl, children }: Props) {
   return (
     <div className="term-tools">
       <SavedCommands saving={saving} draft={line.current?.value ?? ""} onSavingDone={() => setSaving(false)} onRun={(text) => press(`${text}\r`)} />
-      <KeyRow ctrl={ctrl} onCtrl={() => onCtrl(!ctrl)} onText={press} onArrow={onArrow} />
+      <KeyRow ctrl={ctrl} onCtrl={() => onCtrl(!ctrl)} prefix={tmux.armed} onPrefix={() => tmux.keys.arm()} onText={press} onArrow={onArrow} />
       <div className="term-line">
         <input
           className="num"

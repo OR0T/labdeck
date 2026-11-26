@@ -35,6 +35,11 @@ interface Props {
   ctrlUsed: () => void;
   onSize?: (size: { cols: number; rows: number } | null) => void;
   onClosed?: (closed: boolean) => void;
+  /** Offered every key by its tmux name first; true when it was taken (tmux's prefix keys). */
+  onKey?: (name: string) => boolean;
+  keyArmed?: () => boolean;
+  /** The screen is up and can take the keyboard. */
+  onReady?: () => void;
   /** The keyboard came to this screen. */
   onActive?: () => void;
   /** In tile mode: the space the whole window is fitted to. Given to one tile only. */
@@ -109,6 +114,8 @@ export function PaneScreen(props: Props) {
       ctrlUsed: () => now.current.ctrlUsed(),
       applicationCursor: () => term.modes.applicationCursorKeysMode,
       bracketedPaste: () => term.modes.bracketedPasteMode,
+      key: (name) => now.current.onKey?.(name) ?? false,
+      armed: () => now.current.keyArmed?.() ?? false,
     });
     const place = () => {
       const screen = term.element!.querySelector<HTMLElement>(".xterm-screen");
@@ -199,6 +206,7 @@ export function PaneScreen(props: Props) {
       applicationCursor: () => term.modes.applicationCursorKeysMode,
       focus: toCapture,
     };
+    now.current.onReady?.();
 
     const recolour = () => {
       term.options.theme = terminalColours();

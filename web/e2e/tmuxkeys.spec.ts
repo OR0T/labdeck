@@ -1,0 +1,118 @@
+import type { Page } from "@playwright/test";
+import { expect, test, type Lab } from "./fixtures";
+
+const tiles = (page: Page) => page.getByTestId("tile");
+const tile = (page: Page, pane: string) => page.locator(`[data-testid="tile"][data-pane="${pane}"]`);
+const panes = (lab: Lab) => lab.tmux("list-panes", "-t", "main:0", "-F", "#{pane_id}").split("\n");
+const activePane = (lab: Lab) => lab.tmux("display-message", "-p", "-t", "main:0", "#{pane_id}");
+const mark = (page: Page) => page.getByTestId("tmux-mark");
+
+/** A window of two panes side by side, shown whole, with the keyboard in the left one. */
+async function split(lab: Lab, page: Page) {
+  lab.tmux("split-window", "-h", "-d", "-t", "main:0", "/bin/sh");
+  const [left, right] = panes(lab);
+  await page.goto(`${lab.url}/s/main?view=whole`);
+  await expect(tiles(page)).toHaveCount(2);
+  await tile(page, left).locator(".xterm-screen").click();
+  await expect(tile(page, left)).toHaveAttribute("data-active", "true");
+  return { left, right };
+}
+
+test("tmux's own keys split the window, and the new pane has the keyboard", async ({ lab, signedIn: page }) => {
+  const { left, right } = await split(lab, page);
+  await page.keyboard.press("Control+b");
+  await expect(mark(page)).toContainText("tmux");
+  await page.keyboard.press('"');
+  await expect(tiles(page)).toHaveCount(3);
+  await expect(mark(page)).toHaveCount(0);
+  // Nothing of the two keys was typed into the pane.
+  expect(lab.screen(left)).not.toContain('"');
+
+  const made = panes(lab).find((id) => id !== left && id !== right)!;
+  await expect(tile(page, made)).toHaveAttribute("data-active", "true");
+  await page.keyboard.type("echo new-$((5+5))");
+  await page.keyboard.press("Enter");
+  await expect(tile(page, made)).toContainText("new-10");
+
+  // Escape calls the prefix off, and the next key is typed as usual.
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("Escape");
+  await expect(mark(page)).toHaveCount(0);
+  await page.keyboard.type("echo x-$((6+6))");
+  await page.keyboard.press("Enter");
+  await expect(tile(page, made)).toContainText("x-12");
+  await expect(tiles(page)).toHaveCount(3);
+});
+
+test("the prefix and q put a number on every pane, and a digit or a tap picks one", async ({ lab, signedIn: page }) => {
+  const { left, right } = await split(lab, page);
+  const numbers = page.getByTestId("pane-number");
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("q");
+  await expect(numbers).toHaveCount(2);
+  await expect(tile(page, right).getByTestId("pane-number")).toHaveText("1");
+  await page.keyboard.press("1");
+  await expect(numbers).toHaveCount(0);
+  await expect(tile(page, right)).toHaveAttribute("data-active", "true");
+  await expect.poll(() => activePane(lab)).toBe(right);
+  // The digit picked a pane and was not typed.
+  await page.keyboard.type("echo in-right-$((1+2))");
+  await page.keyboard.press("Enter");
+  await expect(tile(page, right)).toContainText("in-right-3");
+  expect(lab.screen(right)).not.toContain("1echo");
+
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("q");
+  await tile(page, left).getByTestId("pane-number").click();
+  await expect(tile(page, left)).toHaveAttribute("data-active", "true");
+  await expect.poll(() => activePane(lab)).toBe(left);
+
+  // Left alone, the numbers go away by themselves.
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("q");
+  await expect(numbers).toHaveCount(2);
+  await expect(numbers).toHaveCount(0, { timeout: 6000 });
+});
+
+test("closing a pane asks first, and the session list is tmux's detach", async ({ lab, signedIn: page }) => {
+  const { left, right } = await split(lab, page);
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("x");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("kill-pane");
+  expect(panes(lab)).toHaveLength(2);
+  await dialog.getByRole("button", { name: "실행" }).click();
+  await expect.poll(() => panes(lab)).toEqual([right]);
+  expect(left).not.toBe(right);
+
+  await page.goto(`${lab.url}/s/main?view=term`);
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
+  await page.locator(".xterm-screen").click();
+  // What needs a screen of tmux's own says so and changes nothing.
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("[");
+  await expect(mark(page)).toContainText("copy-mode");
+  expect(lab.tmux("display-message", "-p", "-t", "main:0", "#{pane_in_mode}")).toBe("0");
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("d");
+  await expect(page).toHaveURL(/\/sessions$/);
+});
+
+test("from one pane, a split shows the whole window, and a new window is followed", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/s/main?view=term`);
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
+  // Without a hardware keyboard: the button, then the character from the line below.
+  await page.getByRole("button", { name: "tmux 단축키" }).click();
+  await expect(mark(page)).toContainText("tmux");
+  await page.getByLabel("명령 입력").pressSequentially("%");
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(page.getByLabel("명령 입력")).toHaveValue("");
+
+  await tiles(page).first().locator(".xterm-screen").click();
+  await page.keyboard.press("Control+b");
+  await page.keyboard.press("c");
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  await expect.poll(() => lab.tmux("list-windows", "-t", "main", "-F", "#{window_active}")).toBe("0\n1");
+  const made = lab.tmux("display-message", "-p", "-t", "main", "#{pane_id}");
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", made);
+});

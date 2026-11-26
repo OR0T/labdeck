@@ -10,6 +10,7 @@ use crate::auth::Authed;
 use crate::error::{ApiError, Body};
 use crate::tmux::ids::{PaneId, SessionId, WindowId};
 use crate::tmux::list::{self, Snapshot};
+use crate::tmux::prefix::{self, Kind};
 use crate::tmux::{ops, TmuxError};
 
 pub fn routes() -> Router<AppState> {
@@ -19,6 +20,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tmux/sessions/{session}", delete(delete_session))
         .route("/api/tmux/sessions/{session}/windows", post(create_window))
         .route("/api/tmux/windows/{window}", patch(rename_window).delete(delete_window))
+        .route("/api/tmux/prefix", get(prefix_keys))
+        .route("/api/panes/{pane}/prefix", post(prefix))
+        .route("/api/panes/{pane}/select", post(select))
 }
 
 pub fn tmux_error(error: TmuxError) -> ApiError {
@@ -126,5 +130,47 @@ async fn delete_window(
 ) -> Result<StatusCode, ApiError> {
     ops::kill_window(&state.tmux, &window).await.map_err(tmux_error)?;
     state.hub.refresh();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn prefix_keys(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({"keys": prefix::keys(&state.tmux).await.map_err(tmux_error)?})))
+}
+
+#[derive(Deserialize)]
+struct Pressed {
+    key: String,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+/// A key pressed after the prefix: what the user's own table binds it to decides what happens.
+async fn prefix(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>, Body(pressed): Body<Pressed>) -> Result<Json<Value>, ApiError> {
+    // Asked first so a pane that is gone is told as such, whatever the key.
+    ops::pane_path(&state.tmux, &pane).await.map_err(tmux_error)?;
+    let table = state.tmux.run(&["list-keys", "-T", "prefix"]).await.map_err(tmux_error)?;
+    let answer = |did: &str, command: &str, repeat: bool| Ok(Json(json!({"did": did, "command": command, "repeat": repeat})));
+    let Some(binding) = prefix::find(&table, &pressed.key) else {
+        return answer("unbound", "", false);
+    };
+    let name = binding.command.split_whitespace().next().unwrap_or_default();
+    match prefix::kind(&binding.command) {
+        Kind::Panes => answer("panes", name, false),
+        Kind::Leave => answer("leave", name, false),
+        Kind::Unsupported => answer("unsupported", name, false),
+        Kind::Confirm(command) if !pressed.confirmed => answer("confirm", &command, false),
+        Kind::Confirm(command) => {
+            prefix::run(&state.tmux, &pane, &command).await.map_err(tmux_error)?;
+            answer("ran", &command, false)
+        }
+        Kind::Run => {
+            prefix::run(&state.tmux, &pane, &binding.command).await.map_err(tmux_error)?;
+            answer("ran", &binding.command, binding.repeat)
+        }
+    }
+}
+
+async fn select(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>) -> Result<StatusCode, ApiError> {
+    prefix::select(&state.tmux, &pane).await.map_err(tmux_error)?;
     Ok(StatusCode::NO_CONTENT)
 }

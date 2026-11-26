@@ -4,6 +4,7 @@ pub mod control;
 pub mod ids;
 pub mod list;
 pub mod ops;
+pub mod prefix;
 
 use std::path::PathBuf;
 use std::process::Stdio;

@@ -1,14 +1,20 @@
-import { useRef, useState } from "react";
-import type { TmuxWindow } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, idPath, type Pane, type TmuxWindow } from "../api";
+import { strings } from "../strings";
 import { PaneScreen, type PaneHandle } from "./PaneScreen";
 import { TermTools } from "./TermTools";
+import { numbersWanted, useTmuxKeys } from "./useTmuxKeys";
 import "./terminal.css";
+
+const t = strings.terminal;
+/** How long the pane numbers stay when nothing is picked. */
+const NUMBERS_MS = 3000;
 
 /**
  * A split window as tmux lays it out: every pane at its own place and size, the window
  * resized to the space here. The keys below go to the pane that was touched last.
  */
-export default function WindowTiles({ window }: { window: TmuxWindow }) {
+export default function WindowTiles({ window, onTmux }: { window: TmuxWindow; onTmux?: (did: "ran" | "panes") => void }) {
   const space = useRef<HTMLDivElement>(null);
   const screens = useRef(new Map<string, PaneHandle | null>());
   const [cell, setCell] = useState<{ w: number; h: number } | null>(null);
@@ -23,6 +29,52 @@ export default function WindowTiles({ window }: { window: TmuxWindow }) {
   // One pane sizes the window for all of them.
   const lead = panes[0].id;
   // Until a cell has been measured the panes are placed by their share of the window.
+
+  // The numbers tmux shows after its prefix and q, drawn here; picking one is tmux's select-pane.
+  const [numbers, setNumbers] = useState(numbersWanted);
+  // After tmux ran a command the keyboard goes where tmux's own active pane is.
+  const follow = useRef(false);
+  /** The pane that gets the keyboard as soon as its screen is up: one tmux has just made. */
+  const awaited = useRef<string | null>(null);
+  const tmux = useTmuxKeys(
+    () => active.id,
+    (did) => {
+      if (did === "panes") setNumbers(true);
+      else {
+        follow.current = true;
+        setPicked(null);
+      }
+      onTmux?.(did);
+    },
+  );
+  useEffect(() => {
+    if (!numbers) return;
+    const timer = setTimeout(() => setNumbers(false), NUMBERS_MS);
+    return () => clearTimeout(timer);
+  }, [numbers]);
+  useEffect(() => {
+    if (!follow.current) return;
+    follow.current = false;
+    awaited.current = active.id;
+    screens.current.get(active.id)?.focus();
+  }, [active.id]);
+  const choose = (pane: Pane) => {
+    setNumbers(false);
+    setPicked(pane.id);
+    screens.current.get(pane.id)?.focus();
+    void api.post(`/api/panes/${idPath(pane.id)}/select`).catch(() => undefined);
+  };
+  const showing = useRef({ numbers, panes, choose });
+  showing.current = { numbers, panes, choose };
+  /** While the numbers show, a digit picks its pane and any other key puts them away. */
+  const onKey = (name: string) => {
+    const now = showing.current;
+    if (!now.numbers) return tmux.keys.key(name);
+    const pane = now.panes.find((one) => String(one.index) === name);
+    if (pane) now.choose(pane);
+    else setNumbers(false);
+    return true;
+  };
   const place = (cells: number, of: number, size: number | undefined) => (size ? `${cells * size}px` : `${(cells / Math.max(of, 1)) * 100}%`);
 
   return (
@@ -47,15 +99,29 @@ export default function WindowTiles({ window }: { window: TmuxWindow }) {
                 }}
                 ctrl={() => armed.current}
                 ctrlUsed={() => setCtrl(false)}
-                onActive={() => setPicked(pane.id)}
+                onActive={() => {
+                  awaited.current = null;
+                  setPicked(pane.id);
+                }}
+                onReady={() => {
+                  if (awaited.current === pane.id) screens.current.get(pane.id)?.focus();
+                }}
+                onKey={onKey}
+                keyArmed={() => showing.current.numbers || tmux.keys.armed()}
                 fitTo={pane.id === lead ? () => space.current : undefined}
                 onCell={pane.id === lead ? (w, h) => setCell((old) => (old && old.w === w && old.h === h ? old : { w, h })) : undefined}
               />
+              {numbers && (
+                <button className="pane-number" data-testid="pane-number" aria-label={t.paneNumber(pane.index)} onClick={() => choose(pane)}>
+                  {pane.index}
+                </button>
+              )}
             </div>
           ))}
         </div>
+        {tmux.mark}
       </div>
-      <TermTools screen={() => screens.current.get(active.id) ?? null} ctrl={ctrl} onCtrl={setCtrl} />
+      <TermTools screen={() => screens.current.get(active.id) ?? null} ctrl={ctrl} onCtrl={setCtrl} tmux={{ ...tmux, keys: { ...tmux.keys, key: onKey, armed: () => showing.current.numbers || tmux.keys.armed() } }} />
     </div>
   );
 }

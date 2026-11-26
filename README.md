@@ -175,7 +175,18 @@ kept per device.
   afterwards. A zoom you made yourself in tmux is left alone.
 - Typing on the terminal, or in the line below it, goes through a text field of labdeck's own,
   so Hangul arrives as whole syllables.
-- It never changes tmux options and never ends a session unless you delete it in the app.
+- tmux's prefix keys work on the terminal as in an attached one: `prefix %` and `prefix "` split,
+  `prefix c` makes a window, `prefix o` and the arrows move, and so on for whatever your own
+  `prefix` table binds, read from tmux when the key is pressed. The "tmux" button in the key row
+  is the prefix for a keyboard without Ctrl. A command runs on the pane the keys go to, and the
+  screen then follows tmux's own active window and pane.
+  - `prefix q` puts a number on every pane; a digit or a tap picks one.
+  - `prefix d`, `prefix w` and `prefix s` go to the session list.
+  - A binding that asks first (`prefix x`, `prefix &`) asks in a dialog.
+  - Copy mode, the command prompt and tmux's menus need a terminal of tmux's own; labdeck says
+    so and does nothing.
+- It never changes tmux options and never ends a session unless you delete it in the app or
+  with a tmux key of your own.
 
 ## Development
 

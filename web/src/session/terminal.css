@@ -189,3 +189,36 @@
   border-color: var(--accent);
   z-index: 1;
 }
+
+/* tmux waits for the key after its prefix, or says what it made of one. */
+.tmux-mark {
+  position: absolute;
+  z-index: 8;
+  top: 10px;
+  right: 14px;
+  max-width: calc(100% - 28px);
+  padding: 5px 10px;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.tiles,
+.term-scroll {
+  position: relative;
+}
+/* The number tmux shows on a pane after its prefix and q. */
+.pane-number {
+  position: absolute;
+  z-index: 7;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: color-mix(in srgb, var(--term-bg) 55%, transparent);
+  color: var(--accent);
+  font: 700 clamp(40px, 12vmin, 96px) / 1 var(--font-term);
+  cursor: pointer;
+}

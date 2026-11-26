@@ -8,6 +8,7 @@
 // until the next key shows it is finished.
 
 import { arrowSequence, ctrlByte, held, type Arrow } from "./keys";
+import { tmuxKey } from "./prefix";
 
 export interface TypingHost {
   /** Each key leaves at once (true), or the line waits for Enter (false). */
@@ -18,6 +19,10 @@ export interface TypingHost {
   ctrlUsed(): void;
   applicationCursor(): boolean;
   bracketedPaste(): boolean;
+  /** Offered every key by its tmux name before it is typed; true when the screen took it. */
+  key?(name: string): boolean;
+  /** The screen waits for one key (after tmux's prefix), also from a keyboard that tells none. */
+  armed?(): boolean;
 }
 
 export interface Typing {
@@ -106,6 +111,11 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: 
       return;
     }
     if (key.metaKey) return;
+    const name = host.key ? tmuxKey(key) : null;
+    if (name && host.key!(name)) {
+      key.preventDefault();
+      return;
+    }
     const direct = host.direct();
     const empty = field.value === "";
     const say = (text: string) => {
@@ -178,6 +188,12 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: 
   const onInput = (event: Event) => {
     const input = event as InputEvent;
     if (composing || input.isComposing) return;
+    // The key after tmux's prefix, from a keyboard that sent no usable key event.
+    if (host.armed?.() && input.data && [...input.data].length === 1 && field.value.endsWith(input.data)) {
+      field.value = field.value.slice(0, -input.data.length);
+      host.key?.(input.data === " " ? "Space" : input.data);
+      return;
+    }
     // The armed Ctrl button, for a keyboard that sent no usable key event.
     if (host.ctrl() && input.data?.length === 1 && field.value.endsWith(input.data) && ctrlByte(input.data) !== null) {
       field.value = field.value.slice(0, -1);

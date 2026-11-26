@@ -109,6 +109,13 @@ export const strings = {
     right: "오른쪽",
     closed: "이 pane은 닫혔습니다.",
     connecting: "터미널에 연결하는 중…",
+    tmuxKey: "tmux 단축키",
+    tmuxArmed: "tmux: 다음 키를 누르세요",
+    tmuxNoScreen: (command: string) => `labdeck에는 tmux의 ${command} 화면이 없습니다.`,
+    tmuxUnbound: (key: string) => `tmux에 ${key} 단축키가 없습니다.`,
+    tmuxConfirm: (command: string) => `${command} 명령을 실행할까요?`,
+    tmuxRun: "실행",
+    paneNumber: (index: number) => `pane ${index} 고르기`,
   },
   chat: {
     thinking: "생각",
