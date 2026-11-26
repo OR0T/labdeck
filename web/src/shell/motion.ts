@@ -32,5 +32,11 @@ export function arrive(element: Element, from: Element | null) {
 export function leave(element: Element | null, into: Element | null, done: () => void) {
   if (still() || !element || !into || !element.animate) return done();
   const gone = element.animate(between(element, into).reverse(), { duration: DURATION.quick, easing: LEAVE, fill: "forwards" });
-  gone.finished.then(done, done);
+  // Its last frame holds until `done` has taken the element away, and is then let go of:
+  // an element that comes back later must not still be shrunk and clear.
+  const end = () => {
+    done();
+    requestAnimationFrame(() => gone.cancel());
+  };
+  gone.finished.then(end, done);
 }

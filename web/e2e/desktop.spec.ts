@@ -41,8 +41,8 @@ test("applications open in windows, and the one touched last is in front", async
   await expect(dock(page).getByRole("button", { name: "서버" })).toHaveAttribute("data-open", "true");
   await expect(dock(page).getByRole("button", { name: "파일" })).toHaveAttribute("data-open", "false");
 
-  // What shows of the window behind is enough to take hold of it.
-  await win(page, "터미널").click({ position: { x: 10, y: 120 } });
+  // The window behind comes forward by its icon.
+  await dock(page).getByRole("button", { name: "터미널" }).click();
   await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
   await expect(win(page, "서버")).toHaveAttribute("data-front", "false");
   await expect(bar(page)).toContainText("터미널");
@@ -74,31 +74,32 @@ test("a window is a place of its own: a terminal in one, files in another", asyn
 test("a window is moved, resized, filled, put away and closed", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const today = win(page, "터미널");
-  const before = await box(today);
-  const title = today.locator(".win-title");
-  const grip = (await title.boundingBox())!;
+  // It opens with the whole space; taken by its corner it is a window among others.
+  const whole = await box(today);
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  expect([Math.round(whole.width), Math.round(whole.height)]).toEqual([Math.round(area.width), Math.round(area.height)]);
+  const corner = (await today.locator(".win-size").boundingBox())!;
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + corner.width / 2 - 300, corner.y + corner.height / 2 - 200, { steps: 5 });
+  await page.mouse.up();
+  const sized = (await today.boundingBox())!;
+  expect(Math.round(sized.width - whole.width)).toBe(-300);
+  expect(Math.round(sized.height - whole.height)).toBe(-200);
+
+  const grip = (await today.locator(".win-title").boundingBox())!;
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
   await page.mouse.move(grip.x + grip.width / 2 + 120, grip.y + grip.height / 2 + 60, { steps: 5 });
   await page.mouse.up();
   const moved = (await today.boundingBox())!;
-  expect(Math.round(moved.x - before.x)).toBe(120);
-  expect(Math.round(moved.y - before.y)).toBe(60);
-  expect(Math.round(moved.width)).toBe(Math.round(before.width));
-
-  const corner = (await today.locator(".win-size").boundingBox())!;
-  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(corner.x + corner.width / 2 - 100, corner.y + corner.height / 2 - 80, { steps: 5 });
-  await page.mouse.up();
-  const sized = (await today.boundingBox())!;
-  expect(Math.round(sized.width - moved.width)).toBe(-100);
-  expect(Math.round(sized.height - moved.height)).toBe(-80);
+  expect(Math.round(moved.x - sized.x)).toBe(120);
+  expect(Math.round(moved.y - sized.y)).toBe(60);
+  expect(Math.round(moved.width)).toBe(Math.round(sized.width));
 
   await today.getByRole("button", { name: "전체 화면" }).click();
   await expect(today).toHaveAttribute("data-full", "true");
-  const area = (await page.locator(".desk-area").boundingBox())!;
-  await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(area.width));
+  await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(page.viewportSize()!.width);
   await today.getByRole("button", { name: "전체 화면" }).click();
   await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(sized.width));
 

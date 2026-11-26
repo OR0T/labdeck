@@ -36,7 +36,6 @@ export const MIN_H = 240;
 /** What must stay on the screen so a window can be taken hold of. */
 const GRIP_W = 80;
 const GRIP_H = 36;
-const STEP = 28;
 
 const PREFIXES: [string, App][] = [["/sessions", "terminal"], ["/s/", "terminal"], ["/files", "files"], ["/machine", "machine"], ["/reviews", "reviews"], ["/papers", "papers"], ["/settings", "settings"]];
 
@@ -60,13 +59,9 @@ function within(win: Win, area: Area): Win {
 
 const change = (desk: Desk, id: number, how: (win: Win) => Win): Desk => ({ ...desk, windows: desk.windows.map((win) => (win.id === id ? how(win) : win)) });
 
+/** A new window has the whole space: one thing at a time, until it is made smaller by hand. */
 export function open(desk: Desk, path: string, area: Area): Desk {
-  const w = clamp(Math.round(area.w * 0.62), Math.min(MIN_W, area.w), area.w);
-  const h = clamp(Math.round(area.h * 0.74), Math.min(MIN_H, area.h), area.h);
-  const shift = (desk.windows.length % 6) * STEP;
-  const x = clamp(Math.round((area.w - w) / 2 - 2 * STEP) + shift, 0, area.w - w);
-  const y = clamp(Math.round((area.h - h) / 3) + shift, 0, area.h - h);
-  return { windows: [...desk.windows, { id: desk.next, path, x, y, w, h, min: false, full: false }], next: desk.next + 1 };
+  return { windows: [...desk.windows, { id: desk.next, path, x: 0, y: 0, w: area.w, h: area.h, min: false, full: false }], next: desk.next + 1 };
 }
 
 export function front(desk: Desk, id: number): Desk {
@@ -100,7 +95,11 @@ export function activate(desk: Desk, app: App, home: string, area: Area): Desk {
   return topmost(desk) === own ? minimise(desk, own.id) : front(desk, own.id);
 }
 
-export const fit = (desk: Desk, area: Area): Desk => ({ ...desk, windows: desk.windows.map((win) => within(win, area)) });
+/** The space changed: every window stays within reach, and one that had all of `was` has all of it again. */
+export const fit = (desk: Desk, area: Area, was?: Area): Desk => ({
+  ...desk,
+  windows: desk.windows.map((win) => within(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area)),
+});
 
 export interface Spot {
   x: number;

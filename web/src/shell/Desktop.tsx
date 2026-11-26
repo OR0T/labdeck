@@ -99,10 +99,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, children }: Fr
 
   // Out of its icon when it opens and when it comes back from the Dock.
   useLayoutEffect(() => {
-    if (!shown || !frame.current) return;
-    // Going into the Dock ended with the window shrunk and clear, and that stays on it.
-    for (const left of frame.current.getAnimations?.() ?? []) left.cancel();
-    arrive(frame.current, iconOf(app));
+    if (shown && frame.current) arrive(frame.current, iconOf(app));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
 
@@ -204,8 +201,12 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     watch.observe(element);
     return () => watch.disconnect();
   }, []);
+  const areaWas = useRef<Area | undefined>(undefined);
   useEffect(() => {
-    if (area) change((now) => desk.fit(now, area));
+    if (!area) return;
+    const was = areaWas.current;
+    areaWas.current = area;
+    change((now) => desk.fit(now, area, was));
   }, [area, change]);
 
   // The windows are the account's: what the server has replaces what this browser remembers,

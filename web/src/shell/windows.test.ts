@@ -16,23 +16,25 @@ it("knows which application a place belongs to", () => {
   expect(appOf("/nowhere")).toBe("terminal");
 });
 
-it("opens a window in front, inside the screen, a little off the one before", () => {
+it("opens a window in front, with the whole space to itself", () => {
   let desk = open(EMPTY, "/sessions", AREA);
   desk = open(desk, "/files", AREA);
-  const [first, second] = desk.windows;
   expect(ids(desk)).toEqual([1, 2]);
   expect(topmost(desk)?.id).toBe(2);
-  expect(second.x).toBeGreaterThan(first.x);
-  expect(second.y).toBeGreaterThan(first.y);
-  for (const win of desk.windows) {
-    expect(win.x).toBeGreaterThanOrEqual(0);
-    expect(win.x + win.w).toBeLessThanOrEqual(AREA.w);
-    expect(win.y + win.h).toBeLessThanOrEqual(AREA.h);
-    expect(win.w).toBeGreaterThanOrEqual(360);
-  }
-  // On a screen smaller than a window likes to be, it takes what there is.
-  const small = open(EMPTY, "/", { w: 300, h: 240 }).windows[0];
-  expect([small.x, small.y, small.w, small.h]).toEqual([0, 0, 300, 240]);
+  for (const win of desk.windows) expect([win.x, win.y, win.w, win.h, win.full]).toEqual([0, 0, AREA.w, AREA.h, false]);
+});
+
+it("a window that had the whole space keeps having it when the space changes", () => {
+  let desk = open(open(EMPTY, "/sessions", AREA), "/files", AREA);
+  desk = place(desk, 2, { x: 100, y: 50, w: 500, h: 400 }, AREA);
+  const wider = { w: 1600, h: 900 };
+  desk = fit(desk, wider, AREA);
+  const [whole, placed] = desk.windows;
+  expect([whole.x, whole.y, whole.w, whole.h]).toEqual([0, 0, 1600, 900]);
+  expect([placed.x, placed.y, placed.w, placed.h]).toEqual([100, 50, 500, 400]);
+  // Smaller again, and without knowing what the space was before.
+  expect(fit(desk, AREA, wider).windows[0].w).toBe(AREA.w);
+  expect(fit(desk, { w: 800, h: 500 }).windows[0].w).toBe(800);
 });
 
 it("brings a window to the front and keeps the others in their order", () => {
