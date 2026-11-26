@@ -121,6 +121,10 @@ them. Other users' command lines are never read.
   while the screen is open and only when `xu` has no newer answer. A tool you do not use has no
   row. Set `LABDECK_AGY=/path/to/agy`, or to an empty value to never ask it. Account names and
   what was said in a conversation are not read out.
+- "cloud" shows the lab's cloud pods: CPU, memory, every GPU (use, memory, temperature and
+  whose jobs are on it) and each user's part. labdeck measures nothing there itself; it reads
+  what the lab's `xu` scanner leaves in `/var/cache/pods/pod*.json`, and a pod the scanner could
+  not reach says so. Command lines in those files are not passed on.
 - "알림" on a job tells you, while the app is open, when that job has ended.
 - Jobs are not stopped from the app; use the pane's terminal.
 
@@ -202,7 +206,7 @@ kept per device.
 
 A wide screen (900 px or more) is a desktop: a menu bar, a Dock and windows. "화면 구성" in
 "설정" goes back to the menu at the side ("기본"). Every screen of the app opens in a window that
-is moved by its title bar, resized at its lower right corner, filled, put away into the Dock or
+fills the space at first and is moved by its title bar, resized at its lower right corner, filled, put away into the Dock or
 closed with the three buttons, and takes half the screen when it is let go at the left or right
 edge. Each window is at a place of its own, so a terminal, a file and a paper stay open side by
 side. A link to a session, a file or a paper opens its window in front.
@@ -213,6 +217,8 @@ side. A link to a session, a file or a paper opens its window in front.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
 - What tex-mcp, html-mcp and Sunlight have open is in the Dock beside the applications.
+- The Dock names each application under its mark. While a window is in "전체 화면" the Dock is
+  out of sight and comes back when the pointer or a finger reaches the bottom edge.
 - The windows, their places and what each shows are kept on the server per account, so another
   device continues where this one stopped.
 

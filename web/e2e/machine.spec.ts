@@ -245,3 +245,39 @@ test("each user has bars for CPU, memory and GPU memory", async ({ lab, signedIn
   await expect(mine.getByRole("progressbar", { name: "CPU" })).toHaveAttribute("aria-valuenow", "0");
   await expect(mine.getByRole("progressbar")).toHaveCount(2, { timeout: 1000 });
 });
+
+test("shows the cloud pods as the lab's monitor scanned them", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용량")).toBeVisible();
+  await expect(page.getByRole("region", { name: /cloud/ })).toHaveCount(0);
+
+  const GIB = 1024 ** 3;
+  lab.pod("pod1.json", {
+    pod: "pod-1-0", connected: true, err: null, scanned_at: Date.now() / 1000,
+    frame: {
+      cpu_used: 30, cpu_quota: 120, mem_used: 200 * GIB, mem_max: 800 * GIB,
+      gpus: [
+        { i: 0, util: 97, used: 120 * GIB, total: 150 * GIB, temp: 61, owners: [["kim", 1, 1]] },
+        { i: 1, util: 0, used: 0, total: 150 * GIB, temp: 30, owners: [] },
+      ],
+      users: { kim: { cpu: 12.5, mem: 20 * GIB, gpu_mem: 120 * GIB, gpus: [0], top: "python secret.py" }, lee: { cpu: 3, mem: 2 * GIB, gpu_mem: 0, gpus: [] } },
+    },
+  });
+  lab.pod("pod2.json", { pod: "pod-2-0", connected: false, err: "timeout", frame: null, scanned_at: Date.now() / 1000 - 3600 });
+
+  const pod = page.getByRole("region", { name: "cloud · pod-1-0" });
+  await expect(pod.getByTestId("meter-pod-cpu")).toContainText("25%");
+  await expect(pod.getByTestId("meter-pod-cpu")).toContainText("30 / 120코어");
+  await expect(pod.getByTestId("meter-pod-memory")).toContainText("200 GB / 800 GB");
+  const gpus = pod.getByTestId("pod-gpu");
+  await expect(gpus).toHaveCount(2);
+  await expect(gpus.first()).toContainText("97%");
+  await expect(gpus.first()).toContainText("120 / 150 GB");
+  await expect(gpus.first()).toContainText("kim");
+  await expect(gpus.first()).toContainText("61°C");
+  await expect(pod.getByTestId("pod-user").first()).toContainText("kim");
+  await expect(pod).not.toContainText("secret");
+  // A pod that could not be reached says so, with how old that is.
+  await expect(page.getByRole("region", { name: "cloud · pod-2-0" })).toContainText("연결되지 않음");
+});

@@ -187,3 +187,42 @@
   background: var(--accent);
   color: var(--on-accent);
 }
+
+/* A cloud pod: one line per GPU, so eight of them stay in sight. */
+.pod-gpu {
+  display: grid;
+  grid-template-columns: 4.2em minmax(3.5em, 0.6fr) minmax(7.5em, 1.2fr) 3em minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 9px 16px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.pod-gpu + .pod-gpu {
+  border-top: 1px solid var(--line);
+}
+.pod-owners {
+  color: var(--muted);
+  text-align: right;
+}
+.pod-owners:empty {
+  display: none;
+}
+/* On a narrow screen who has the GPU goes under its numbers. */
+@media (max-width: 600px) {
+  .pod-gpu {
+    grid-template-columns: 4.2em minmax(3.5em, 0.6fr) minmax(7.5em, 1.2fr) 3em;
+  }
+  .pod-owners {
+    grid-column: 2 / -1;
+    text-align: left;
+  }
+}
+.pod-note {
+  margin-left: 8px;
+  font-weight: 500;
+  color: var(--muted);
+}
+section > .group + .group {
+  margin-top: 10px;
+}

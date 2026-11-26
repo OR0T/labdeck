@@ -85,6 +85,7 @@ pub fn build(state: AppState) -> Router {
         .merge(api::machine::routes())
         .merge(api::outside::routes())
         .merge(api::desk::routes())
+        .merge(api::pods::routes())
         .merge(api::papers::routes())
         .merge(api::reviews::routes())
         .merge(crate::relay::routes())

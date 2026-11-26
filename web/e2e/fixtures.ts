@@ -64,7 +64,7 @@ export class Lab {
       BINARY,
       [
         "serve", "--port", String(this.port), "--tmux", TMUX, "--tmux-socket", this.socket,
-        "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir,
+        "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir, "--pods-dir", join(this.dir, "pods"),
       ],
       // Its own home, so the file browser never starts in the real one.
       { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi(), LABDECK_AGY: "", LABDECK_CLOUDFLARED: this.fakeTunnel() } },
@@ -136,6 +136,12 @@ export class Lab {
   }
 
   /** Writes a file of the made-up home folder. */
+  /** What the lab's monitor last scanned of a cloud pod. */
+  pod(file: string, scan: unknown) {
+    mkdirSync(join(this.dir, "pods"), { recursive: true });
+    writeFileSync(join(this.dir, "pods", file), JSON.stringify(scan));
+  }
+
   inHome(name: string, text: string) {
     mkdirSync(dirname(join(this.home, name)), { recursive: true });
     writeFileSync(join(this.home, name), text);

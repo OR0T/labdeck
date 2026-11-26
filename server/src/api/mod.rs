@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod commands;
 pub mod desk;
+pub mod pods;
 pub mod files;
 pub mod machine;
 pub mod outside;

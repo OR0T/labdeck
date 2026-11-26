@@ -7,6 +7,7 @@ import { unwatch, watch, watched } from "../notices/jobs";
 import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { cores, lasted, percent, points, ranked, used } from "./format";
+import { Pods } from "./Pods";
 import { useUsage } from "./usage";
 import "../screens/screens.css";
 import "./machine.css";
@@ -125,7 +126,7 @@ function useSample() {
   return { sample, past, error };
 }
 
-function Meter({ id, label, share, detail, history }: { id: string; label: string; share: number | null; detail: string; history?: (number | null)[] }) {
+export function Meter({ id, label, share, detail, history }: { id: string; label: string; share: number | null; detail: string; history?: (number | null)[] }) {
   const line = history ? points(history, LINE.width, LINE.height) : "";
   const value = share === null ? undefined : Math.round(share * 100);
   return (
@@ -149,7 +150,7 @@ function Meter({ id, label, share, detail, history }: { id: string; label: strin
 }
 
 /** A number with a thin bar under it: one user's part of the whole machine. */
-function Part({ label, share, text }: { label: string; share: number; text: string }) {
+export function Part({ label, share, text }: { label: string; share: number; text: string }) {
   const value = Math.round(Math.min(1, Math.max(0, share)) * 100);
   return (
     <span className="part">
@@ -297,6 +298,8 @@ export default function Machine() {
               ))}
             </div>
           </section>
+
+          <Pods />
 
           <section aria-label={t.jobs}>
             <p className="group-label">{t.jobs}</p>

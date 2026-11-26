@@ -9,6 +9,8 @@ pub struct Config {
     pub claude_dir: PathBuf,
     /// Where process information is read from; `/proc` except in tests.
     pub proc_dir: PathBuf,
+    /// Where the lab's monitor leaves what it scanned of the cloud pods (`pod*.json`).
+    pub pods_dir: PathBuf,
     /// Where the file browser starts.
     pub home: PathBuf,
     /// The largest file that may be uploaded into a folder, in bytes.
