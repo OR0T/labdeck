@@ -94,7 +94,10 @@ describe("EventsClient", () => {
     client.start();
     latest().accept();
     latest().receive({ type: "conversation", pane: "%1", items: [{ id: "a", kind: "assistant", text: "hi", ts: null }] });
-    expect(mine).toHaveBeenCalledWith([{ id: "a", kind: "assistant", text: "hi", ts: null }]);
+    expect(mine).toHaveBeenCalledWith([{ id: "a", kind: "assistant", text: "hi", ts: null }], false);
+    // The pane went on with another session: the listener is told to read again.
+    latest().receive({ type: "conversation", pane: "%1", reset: true, items: [] });
+    expect(mine).toHaveBeenLastCalledWith([], true);
     expect(other).not.toHaveBeenCalled();
     undo();
     latest().receive({ type: "conversation", pane: "%2", items: [] });

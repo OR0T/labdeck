@@ -117,9 +117,12 @@ fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
         Some((known, offset)) if *known == path => *offset,
         // A session this connection has not followed yet: begin at its present end.
         _ => {
+            // The pane went on with another session (after /clear or a resume): what the
+            // app shows is the old one, so it is told to read again.
+            let changed = watched.at.is_some();
             let end = transcript::read_tail(&path, None, 0).map(|page| page.end).unwrap_or(0);
             watched.at = Some((path, end));
-            return None;
+            return changed.then(|| json!({"type": "conversation", "pane": watched.pane, "reset": true, "items": []}).to_string());
         }
     };
     let (items, next) = transcript::read_new(&path, offset).ok()?;

@@ -274,3 +274,41 @@ test("the mode button says which mode Claude Code is in", async ({ lab, signedIn
   await expect(button).toHaveAttribute("data-mode", "plan");
   await expect(button).toHaveAccessibleName("모드 바꾸기 (지금: 계획)");
 });
+
+// A 1x1 PNG.
+const DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+test("a message sent while Claude worked shows as the user's, also live", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  const queued = (uuid: string, prompt: string) =>
+    JSON.stringify({ type: "attachment", uuid, attachment: { type: "queued_command", commandMode: "prompt", prompt, origin: { kind: "human" } } });
+  append(transcript, say.user("처음 질문"), say.assistant("답하는 중"), queued("q1", "중간에 보낸 말"));
+  await open(lab, page);
+  await expect(page.locator(".item-user", { hasText: "중간에 보낸 말" })).toBeVisible();
+  append(transcript, queued("q2", "또 보낸 말"));
+  await expect(page.locator(".item-user", { hasText: "또 보낸 말" })).toBeVisible();
+});
+
+test("a picture that came back from a tool is shown and grows when touched", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  const picture = JSON.stringify({
+    type: "user", uuid: "u-pic",
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tool-1", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: DOT } }] }] },
+  });
+  append(transcript, say.user("그림 보여줘"), say.tool("tool-1", "Read", { file_path: "/made/up.png" }), picture);
+  await open(lab, page);
+  const image = page.locator(".pictures img");
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+  await page.getByRole("button", { name: "그림 크게 보기" }).click();
+  await expect(page.locator(".picture")).toHaveAttribute("data-wide", "true");
+});
+
+test("when the pane goes on with another session the new one is shown", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.user("옛 세션의 말"));
+  await open(lab, page);
+  await expect(page.getByText("옛 세션의 말")).toBeVisible();
+  append(lab.claude("main:0.0", { session: "sess-next" }), say.user("새 세션의 말"));
+  await expect(page.getByText("새 세션의 말")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("옛 세션의 말")).toHaveCount(0);
+});

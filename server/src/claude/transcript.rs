@@ -97,14 +97,23 @@ fn summary(name: &str, input: &Value) -> String {
     clip(first, SUMMARY_CHARS).0
 }
 
-fn result_value(block: &Map<String, Value>) -> Value {
+fn result_value(block: &Map<String, Value>, at: u64, index: usize) -> Value {
+    // A picture stays in the file; the item says where it is and it is fetched by itself.
+    let images: Vec<Value> = match block.get("content") {
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| part.get("type").and_then(Value::as_str) == Some("image"))
+            .map(|(part, _)| json!({"at": at, "block": index, "part": part}))
+            .collect(),
+        _ => Vec::new(),
+    };
     let text = match block.get("content") {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(parts)) => parts
             .iter()
             .filter_map(|part| match part.get("type").and_then(Value::as_str) {
                 Some("text") => part.get("text").and_then(Value::as_str).map(str::to_string),
-                Some("image") => Some("[이미지]".to_string()),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -112,7 +121,11 @@ fn result_value(block: &Map<String, Value>) -> Value {
         _ => String::new(),
     };
     let (text, truncated) = clip(&text, RESULT_CHARS);
-    json!({"text": text, "truncated": truncated, "error": block.get("is_error").and_then(Value::as_bool).unwrap_or(false)})
+    let mut result = json!({"text": text, "truncated": truncated, "error": block.get("is_error").and_then(Value::as_bool).unwrap_or(false)});
+    if !images.is_empty() {
+        result["images"] = Value::Array(images);
+    }
+    result
 }
 
 /// What the person typed, or `None` for text the program wrote into a user turn.
@@ -156,8 +169,9 @@ fn questions(input: &Value) -> Value {
     )
 }
 
-/// A quick look for `"type":"user"` or `"type":"assistant"` anywhere in the line, with or
-/// without spaces around the colon. Lines without it cannot be conversation lines.
+/// A quick look for `"type":"user"`, `"type":"assistant"` or `"type":"queued_command"` anywhere
+/// in the line, with or without spaces around the colon. Lines without it cannot be
+/// conversation lines.
 fn mentions_conversation_type(line: &[u8]) -> bool {
     memchr::memmem::find_iter(line, b"\"type\"").any(|at| {
         let rest = &line[at + 6..];
@@ -165,12 +179,29 @@ fn mentions_conversation_type(line: &[u8]) -> bool {
         let rest = &rest[skip(rest)..];
         let Some(rest) = rest.strip_prefix(b":") else { return false };
         let rest = &rest[skip(rest)..];
-        rest.starts_with(b"\"user\"") || rest.starts_with(b"\"assistant\"")
+        rest.starts_with(b"\"user\"") || rest.starts_with(b"\"assistant\"") || rest.starts_with(b"\"queued_command\"")
     })
 }
 
 /// The visible parts of one transcript line. Lines that are not conversation give nothing.
-fn parse_line(line: &[u8]) -> Vec<Part> {
+/// What the person sent while Claude was working. Claude Code keeps it as an attachment
+/// of the turn it joined, not as a user line.
+fn queued(record: &Map<String, Value>) -> Vec<Part> {
+    let Some(sent) = record.get("attachment").and_then(Value::as_object) else { return Vec::new() };
+    let field = |name: &str| sent.get(name).and_then(Value::as_str).unwrap_or("");
+    let human = sent.get("origin").and_then(|origin| origin.get("kind")).and_then(Value::as_str) == Some("human");
+    let meta = sent.get("isMeta").and_then(Value::as_bool).unwrap_or(false);
+    if field("type") != "queued_command" || field("commandMode") != "prompt" || !human || meta {
+        return Vec::new();
+    }
+    let Some(text) = user_text(field("prompt")) else { return Vec::new() };
+    let uuid = record.get("uuid").and_then(Value::as_str).unwrap_or("");
+    let ts = record.get("timestamp").cloned().unwrap_or(Value::Null);
+    vec![Part::Item(json!({"id": format!("{uuid}:0"), "ts": ts, "kind": "user", "text": text}))]
+}
+
+/// `at` is where the line begins in the file.
+fn parse_line(line: &[u8], at: u64) -> Vec<Part> {
     // Most lines are bookkeeping, some of them megabytes long. Skip those without parsing.
     if !mentions_conversation_type(line) {
         return Vec::new();
@@ -179,6 +210,7 @@ fn parse_line(line: &[u8]) -> Vec<Part> {
     let kind = match record.get("type").and_then(Value::as_str) {
         Some("user") => "user",
         Some("assistant") => "assistant",
+        Some("attachment") => return queued(&record),
         _ => return Vec::new(),
     };
     let flag = |name: &str| record.get(name).and_then(Value::as_bool).unwrap_or(false);
@@ -209,8 +241,11 @@ fn parse_line(line: &[u8]) -> Vec<Part> {
                             parts.push(text_item(index, "user", text));
                         }
                     }
+                    ("user", "image") => {
+                        parts.push(Part::Item(json!({"id": format!("{uuid}:{index}"), "ts": ts, "kind": "image", "image": {"at": at, "block": index}})));
+                    }
                     ("user", "tool_result") => {
-                        parts.push(Part::Result { tool: field("tool_use_id").to_string(), result: result_value(block) });
+                        parts.push(Part::Result { tool: field("tool_use_id").to_string(), result: result_value(block, at, index) });
                     }
                     ("assistant", "text") if !field("text").trim().is_empty() => {
                         parts.push(text_item(index, "assistant", field("text").to_string()));
@@ -381,7 +416,7 @@ pub fn read_tail(path: &Path, before: Option<u64>, limit: usize) -> io::Result<P
         if visible >= limit {
             extra += 1; // only still reading to find the tool a result belongs to
         }
-        let parts = parse_line(&line);
+        let parts = parse_line(&line, offset);
         for part in &parts {
             match part {
                 Part::Item(item) => {
@@ -460,8 +495,11 @@ pub fn read_new(path: &Path, offset: u64) -> io::Result<(Vec<Value>, u64)> {
         }
     };
     let mut items = Vec::new();
+    let mut at = offset;
     for line in data[..last_newline].split(|b| *b == b'\n') {
-        for part in parse_line(line) {
+        let begins = at;
+        at += line.len() as u64 + 1;
+        for part in parse_line(line, begins) {
             items.push(match part {
                 Part::Item(item) => item,
                 Part::Result { tool, result } => json!({"id": tool, "patch": true, "result": result, "answered": true}),
@@ -469,4 +507,43 @@ pub fn read_new(path: &Path, offset: u64) -> io::Result<(Vec<Value>, u64)> {
         }
     }
     Ok((items, offset + last_newline as u64 + 1))
+}
+
+/// A picture may be much longer than a line of conversation.
+const MAX_IMAGE_LINE: u64 = 24 * 1024 * 1024;
+
+/// The picture an item pointed at: its kind and its bytes. `at` is the start of the line,
+/// `block` the place in the message, and `part` the place inside a tool's result.
+pub fn image(path: &Path, at: u64, block: usize, part: Option<usize>) -> Option<(String, Vec<u8>)> {
+    use base64::Engine;
+    let mut file = File::open(path).ok()?;
+    if at > 0 {
+        let mut before = [0u8; 1];
+        file.seek(SeekFrom::Start(at - 1)).ok()?;
+        file.read_exact(&mut before).ok()?;
+        if before[0] != b'\n' {
+            return None;
+        }
+    }
+    file.seek(SeekFrom::Start(at)).ok()?;
+    let mut line = Vec::new();
+    io::BufRead::read_until(&mut io::BufReader::new(file.take(MAX_IMAGE_LINE)), b'\n', &mut line).ok()?;
+    let record: Value = serde_json::from_slice(&line).ok()?;
+    if record["type"] != "user" {
+        return None;
+    }
+    let mut found = &record["message"]["content"][block];
+    if let Some(part) = part {
+        if found["type"] != "tool_result" {
+            return None;
+        }
+        found = &found["content"][part];
+    }
+    let source = &found["source"];
+    if found["type"] != "image" || source["type"] != "base64" {
+        return None;
+    }
+    let kind = source["media_type"].as_str().filter(|kind| ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(kind))?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(source["data"].as_str()?).ok()?;
+    Some((kind.to_string(), bytes))
 }

@@ -458,3 +458,55 @@ async fn the_mode_is_read_from_the_screen_of_a_claude_pane() {
     let anonymous = common::client().get(w.pane_url(&pane, "mode")).send().await.unwrap();
     assert_eq!(anonymous.status(), 401);
 }
+
+#[tokio::test]
+async fn a_pane_whose_session_changed_tells_the_app_to_read_again() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("a", "cat");
+    let first = w.claude(pane_pid, 4242, "busy");
+    append_line(&first, &user("u0", "첫 세션"));
+    let mut ws = w.app.ws("/ws/events").await;
+    ws.send(Message::Text(json!({"type": "watch", "panes": [pane]}).to_string().into())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    // The same process goes on with another session, as after /clear.
+    let second = fake::running(w.app.claude_dir.path(), w.app.proc_dir.path(), pane_pid, 4242, "/work/proj", "sess-next", "busy");
+    append_line(&second, &user("n0", "새 세션"));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut reset = false;
+    while let Ok(Some(Ok(message))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        if let Message::Text(text) = message {
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["type"] == "conversation" && value["pane"] == pane && value["reset"] == true {
+                reset = true;
+                break;
+            }
+        }
+    }
+    assert!(reset, "the app is told to read the conversation again");
+    assert_eq!(w.conversation(&pane).await["items"][0]["text"], "새 세션");
+}
+
+#[tokio::test]
+async fn a_picture_of_the_conversation_is_served_to_the_signed_in_only() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("a", "cat");
+    let file = w.claude(pane_pid, 4242, "busy");
+    append_line(&file, &tool_use("a1", "toolu_1", "Read", json!({"file_path": "/made/up.png"})));
+    let at = std::fs::metadata(&file).unwrap().len();
+    append_line(
+        &file,
+        &json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}},
+        ]}]}})
+        .to_string(),
+    );
+    let url = w.pane_url(&pane, &format!("conversation/image?at={at}&block=0&part=0"));
+    let response = w.client.get(&url).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "image/png");
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(response.bytes().await.unwrap().as_ref(), b"hello");
+    assert_eq!(w.app.client.get(&url).send().await.unwrap().status(), 401);
+    assert_eq!(w.client.get(w.pane_url(&pane, "conversation/image?at=0&block=0&part=0")).send().await.unwrap().status(), 404);
+}

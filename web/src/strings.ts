@@ -162,6 +162,9 @@ export const strings = {
   },
   chat: {
     thinking: "생각",
+    picture: "그림 크게 보기",
+    artifact: "아티팩트",
+    artifactOpen: "열기",
     running: "실행 중",
     failed: "실패",
     more: "더 보기",

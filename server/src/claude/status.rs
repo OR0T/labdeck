@@ -61,7 +61,7 @@ pub fn last_of(items: &[Value]) -> Last {
     let Some(item) = items.last() else { return Last { kind: LastKind::Nothing, summary: String::new() } };
     let text = |key: &str| item[key].as_str().unwrap_or("");
     let (kind, summary) = match text("kind") {
-        "user" => (LastKind::User, String::new()),
+        "user" | "image" => (LastKind::User, String::new()),
         "assistant" => (LastKind::Assistant, one_line(text("text"))),
         "thinking" => (LastKind::Thinking, String::new()),
         "tool" if item["result"].is_null() => (LastKind::ToolPending, one_line(text("summary"))),

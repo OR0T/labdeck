@@ -185,7 +185,7 @@ export class Lab {
   }
 
   /** Pretends Claude Code runs in a pane; returns the transcript path to append to. */
-  claude(target: string, options: { pid?: number; status?: string } = {}): string {
+  claude(target: string, options: { pid?: number; status?: string; session?: string } = {}): string {
     const pid = options.pid ?? 4242;
     const panePid = this.tmux("display-message", "-p", "-t", target, "#{pane_pid}");
     const start = 700000 + pid;
@@ -195,7 +195,7 @@ export class Lab {
       `${pid} (claude) S ${panePid} ${pid} ${pid} 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 ${start} 1000 100 0\n`,
     );
     const cwd = "/work/proj";
-    const session = `sess-${pid}`;
+    const session = options.session ?? `sess-${pid}`;
     mkdirSync(join(this.claudeDir, "sessions"), { recursive: true });
     writeFileSync(
       join(this.claudeDir, "sessions", `${pid}.json`),

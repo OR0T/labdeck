@@ -153,7 +153,7 @@ fn result_given_as_blocks_is_joined_and_errors_are_marked() {
     let content = json!([{"type": "text", "text": "첫 줄"}, {"type": "image", "source": {}}, {"type": "text", "text": "둘째 줄"}]);
     append_line(&path, &line("user", "u1", json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": content, "is_error": true}])));
     let page = read_tail(&path, None, 10).unwrap();
-    assert_eq!(page.items[0]["result"]["text"], "첫 줄\n[이미지]\n둘째 줄");
+    assert_eq!(page.items[0]["result"]["text"], "첫 줄\n둘째 줄");
     assert_eq!(page.items[0]["result"]["error"], true);
 }
 
@@ -326,4 +326,86 @@ fn new_lines_after_an_oversized_line_still_arrive() {
     }
     assert_eq!(seen, ["뒤"]);
     assert_eq!(offset, std::fs::metadata(&path).unwrap().len());
+}
+
+/// A message sent while Claude was working, as Claude Code records it.
+fn queued(uuid: &str, prompt: &str, origin: Value, meta: bool) -> String {
+    json!({
+        "type": "attachment", "uuid": uuid, "timestamp": "2026-11-25T01:02:03.000Z",
+        "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, "origin": origin, "isMeta": meta},
+    })
+    .to_string()
+}
+
+#[test]
+fn a_message_sent_while_claude_worked_is_a_user_item() {
+    let (_dir, path) = file();
+    append_line(&path, &user("u0", "처음 질문"));
+    append_line(&path, &assistant("a0", "답하는 중"));
+    append_line(&path, &queued("q1", "중간에 보낸 말", json!({"kind": "human"}), false));
+    // What the program queued for itself is not something the person said.
+    append_line(&path, &queued("q2", "<task-notification>끝</task-notification>", json!({"kind": "task-notification"}), false));
+    append_line(&path, &queued("q3", "다른 세션이 보낸 말", json!({"kind": "peer"}), true));
+    append_line(&path, &json!({"type": "attachment", "uuid": "x", "attachment": {"type": "file", "prompt": "파일"}}).to_string());
+
+    let page = read_tail(&path, None, 10).unwrap();
+    assert_eq!(texts(&page.items), ["처음 질문", "답하는 중", "중간에 보낸 말"]);
+    assert_eq!(page.items[2]["kind"], "user");
+    assert_eq!(page.items[2]["id"], "q1:0");
+
+    let start = std::fs::metadata(&path).unwrap().len();
+    append_line(&path, &queued("q4", "또 보낸 말", json!({"kind": "human"}), false));
+    let (items, _) = read_new(&path, start).unwrap();
+    assert_eq!(texts(&items), ["또 보낸 말"]);
+}
+
+/// A tool result with a picture in it, the way a screenshot or a read image comes back.
+fn picture_result(uuid: &str, tool: &str) -> String {
+    json!({
+        "type": "user", "uuid": uuid, "timestamp": "2026-11-25T01:02:03.000Z",
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool, "content": [
+            {"type": "text", "text": "그림입니다"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}},
+        ]}]},
+    })
+    .to_string()
+}
+
+#[test]
+fn pictures_in_a_result_and_in_a_message_say_where_they_are() {
+    let (_dir, path) = file();
+    append_line(&path, &tool_use("a1", "toolu_1", "Read", json!({"file_path": "/made/up.png"})));
+    let at = std::fs::metadata(&path).unwrap().len();
+    append_line(&path, &picture_result("u1", "toolu_1"));
+    let sent = std::fs::metadata(&path).unwrap().len();
+    append_line(
+        &path,
+        &json!({"type": "user", "uuid": "u2", "message": {"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "aGVsbG8="}},
+            {"type": "text", "text": "이 그림 봐줘"},
+        ]}})
+        .to_string(),
+    );
+
+    let page = read_tail(&path, None, 10).unwrap();
+    assert_eq!(page.items[0]["result"]["text"], "그림입니다");
+    assert_eq!(page.items[0]["result"]["images"], json!([{"at": at, "block": 0, "part": 1}]));
+    assert_eq!(page.items[1]["kind"], "image");
+    assert_eq!(page.items[1]["image"], json!({"at": sent, "block": 0}));
+    assert_eq!(page.items[2]["text"], "이 그림 봐줘");
+    // The picture itself never travels with the items.
+    assert!(!serde_json::to_string(&page.items).unwrap().contains("aGVsbG8"));
+
+    let (items, _) = read_new(&path, at).unwrap();
+    assert_eq!(items[0]["result"]["images"], json!([{"at": at, "block": 0, "part": 1}]));
+    assert_eq!(items[1]["image"], json!({"at": sent, "block": 0}));
+
+    let (kind, bytes) = labdeck::claude::transcript::image(&path, at, 0, Some(1)).unwrap();
+    assert_eq!((kind.as_str(), bytes.as_slice()), ("image/png", b"hello".as_slice()));
+    let (kind, _) = labdeck::claude::transcript::image(&path, sent, 0, None).unwrap();
+    assert_eq!(kind, "image/jpeg");
+    // Anything that is not a picture at that place is nothing.
+    assert!(labdeck::claude::transcript::image(&path, at, 0, Some(0)).is_none());
+    assert!(labdeck::claude::transcript::image(&path, 0, 0, None).is_none());
+    assert!(labdeck::claude::transcript::image(&path, at + 3, 0, Some(1)).is_none());
 }

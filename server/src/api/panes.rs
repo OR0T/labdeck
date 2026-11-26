@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -20,6 +21,7 @@ const MAX_MESSAGE_CHARS: usize = 100_000;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/panes/{pane}/conversation", get(conversation))
+        .route("/api/panes/{pane}/conversation/image", get(image))
         .route("/api/panes/{pane}/message", post(message))
         .route("/api/panes/{pane}/keys", post(keys))
         .route("/api/panes/{pane}/mode", get(mode))
@@ -51,6 +53,26 @@ async fn conversation(
             ApiError::internal("대화 기록을 읽지 못했습니다.")
         })?;
     Ok(Json(json!({"available": true, "state": info.state.as_str(), "items": page.items, "before": page.before})))
+}
+
+#[derive(Deserialize)]
+struct ImageQuery {
+    at: u64,
+    block: usize,
+    part: Option<usize>,
+}
+
+/// One picture of the conversation, from the place an item named.
+async fn image(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>, Query(query): Query<ImageQuery>) -> Result<Response, ApiError> {
+    let gone = || ApiError::not_found("그림을 찾을 수 없습니다.");
+    let info = claude::inspect(&state, &pane).await.ok_or_else(gone)?;
+    let path = info.located.transcript.clone();
+    let (kind, bytes) = tokio::task::spawn_blocking(move || transcript::image(&path, query.at, query.block, query.part))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(gone)?;
+    Ok(([(header::CONTENT_TYPE, kind), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()), (header::CACHE_CONTROL, "private, max-age=3600".into())], bytes).into_response())
 }
 
 /// The session in the pane, or the reason nothing may be sent to it.

@@ -55,6 +55,8 @@ export interface ToolResult {
   text: string;
   truncated: boolean;
   error: boolean;
+  /** Pictures that came back with the result, by their place in the transcript. */
+  images?: { at: number; block: number; part: number }[];
 }
 
 export interface DiffPart {
@@ -70,6 +72,8 @@ interface ItemBase {
 
 export type Item =
   | (ItemBase & { kind: "user" | "assistant" | "thinking"; text: string })
+  /** A picture the user sent; it is fetched from its place in the transcript. */
+  | (ItemBase & { kind: "image"; image: { at: number; block: number } })
   | (ItemBase & {
       kind: "tool";
       name: string;

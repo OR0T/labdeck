@@ -6,6 +6,7 @@ import { strings } from "../strings";
 import { Composer } from "./Composer";
 import { AssistantItem } from "./items/AssistantItem";
 import { FoldContext } from "./items/Fold";
+import { PaneContext, PictureItem } from "./items/Picture";
 import { QuestionItem } from "./items/QuestionItem";
 import { ThinkingItem } from "./items/ThinkingItem";
 import { ToolItem } from "./items/ToolItem";
@@ -34,6 +35,8 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   const [thread, setThread] = useState<Thread>(emptyThread);
   const [status, setStatus] = useState<Status>("loading");
   const [away, setAway] = useState(false);
+  /** Counts the sessions this pane went through while it was shown. */
+  const [session, setSession] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const before = useRef<number | null>(null);
   const fetching = useRef(false);
@@ -89,7 +92,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     setStatus("loading");
     before.current = null;
     stick.current = true;
-    const unlisten = client.onConversation(pane, (incoming) => setThread((now) => addNewer(now, incoming)));
+    const unlisten = client.onConversation(pane, (incoming, again) => (again ? setSession((n) => n + 1) : setThread((now) => addNewer(now, incoming))));
     const unwatch = client.watch(pane);
     fetchPage(null).then(
       (page) => {
@@ -105,7 +108,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
       unlisten();
       unwatch();
     };
-  }, [client, pane, connected, fetchPage]);
+  }, [client, pane, connected, fetchPage, session]);
 
   const total = virtualizer.getTotalSize();
 
@@ -153,6 +156,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
         {status === "ready" && items.length === 0 && <p className="chat-note">{t.empty}</p>}
         {status === "unavailable" && <p className="chat-note">{t.unavailable}</p>}
         {status === "failed" && <p className="chat-note">{t.loadFailed}</p>}
+        <PaneContext.Provider value={pane}>
         <FoldContext.Provider value={folds}>
           <div className="chat-rows" style={{ height: total }}>
             {virtualizer.getVirtualItems().map((row) => (
@@ -169,6 +173,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
             ))}
           </div>
         </FoldContext.Provider>
+        </PaneContext.Provider>
       </div>
       {away && (
         <button className="chat-latest" onClick={toLatest}>
@@ -186,6 +191,8 @@ function Row({ item }: { item: Item }) {
       return <UserItem text={item.text} />;
     case "assistant":
       return <AssistantItem text={item.text} />;
+    case "image":
+      return <PictureItem image={item.image} />;
     case "thinking":
       return <ThinkingItem id={item.id} text={item.text} />;
     case "tool":

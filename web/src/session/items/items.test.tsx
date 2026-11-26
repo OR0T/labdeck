@@ -5,6 +5,7 @@ import { AssistantItem } from "./AssistantItem";
 import { DiffView, diffLines } from "./DiffView";
 import { QuestionItem } from "./QuestionItem";
 import { ThinkingItem } from "./ThinkingItem";
+import { PaneContext, PictureItem } from "./Picture";
 import { ToolItem } from "./ToolItem";
 import { UserItem } from "./UserItem";
 
@@ -141,5 +142,45 @@ describe("QuestionItem", () => {
   it("says when it has been answered", () => {
     render(<QuestionItem prompts={prompts} answered />);
     expect(screen.getByText("답함")).toBeTruthy();
+  });
+});
+
+describe("pictures and artifacts", () => {
+  const done = { text: "", truncated: false, error: false };
+
+  it("a picture in a tool's result shows without opening the tool", () => {
+    const item = tool({ name: "Read", result: { ...done, images: [{ at: 10, block: 0, part: 1 }] } });
+    const { container } = render(
+      <PaneContext.Provider value="%3">
+        <ToolItem item={item} />
+      </PaneContext.Provider>,
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/panes/%253/conversation/image?at=10&block=0&part=1");
+    expect(container.querySelector(".tool-body")).toBeNull();
+  });
+
+  it("a picture the user sent is fetched from its place in the message", () => {
+    const { container } = render(
+      <PaneContext.Provider value="%3">
+        <PictureItem image={{ at: 99, block: 2 }} />
+      </PaneContext.Provider>,
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/panes/%253/conversation/image?at=99&block=2");
+  });
+
+  it("a published artifact is a link that opens outside the app", () => {
+    const item = tool({ name: "Artifact", input: { file_path: "/made/up/report.html" }, result: { ...done, text: "Published: https://claude.ai/code/artifact/abc-123." } });
+    render(<ToolItem item={item} />);
+    const link = screen.getByRole("link");
+    expect(link.getAttribute("href")).toBe("https://claude.ai/code/artifact/abc-123");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.textContent).toContain("report.html");
+  });
+
+  it("only an address at claude.ai counts as an artifact", () => {
+    const item = tool({ name: "Artifact", result: { ...done, text: "see https://claude.ai.evil.example/code/artifact/abc and https://evil.example/artifact/x" } });
+    render(<ToolItem item={item} />);
+    expect(screen.queryByRole("link")).toBeNull();
   });
 });
