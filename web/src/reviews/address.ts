@@ -12,6 +12,14 @@ export function reviewUrl(hostname: string, port: number, path: string): string 
 export const RELAY_HOST = "labdeck.localhost";
 
 /**
+ * Whether the app was opened as this machine itself, so that a `*.localhost` name reaches the
+ * same port: over `ssh -L` the app is plain localhost and only its own port is forwarded.
+ */
+export function relays(hostname: string): boolean {
+  return hostname === RELAY_HOST || hostname === "localhost" || hostname === "127.0.0.1";
+}
+
+/**
  * The tool's address under labdeck's own port, from the name the server gave this device for
  * it. Every `*.localhost` name is this machine, so the tool is reached through the one port
  * that is forwarded, with an origin of its own.

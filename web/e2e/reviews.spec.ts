@@ -58,6 +58,19 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
   }
 });
 
+test("opened as localhost, a tool still comes through the app's own port", async ({ lab, signedIn: page }) => {
+  const server = await fakePaper();
+  try {
+    const port = (server.address() as AddressInfo).port;
+    lab.review(100, "tex-mcp", port);
+    await page.goto(`${lab.url}/reviews/open?port=${port}&name=main.tex`);
+    await expect(page.frameLocator('iframe[title="main.tex"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
+    await expect(page.locator("iframe")).toHaveAttribute("src", new RegExp(`^http://p${port}-[0-9a-f]{32}\\.labdeck\\.localhost:${lab.port}/$`));
+  } finally {
+    server.close();
+  }
+});
+
 test("tells which port to forward when the review server cannot be reached", async ({ lab, signedIn: page }) => {
   const port = await deadPort();
   lab.review(200, "html-mcp", port);
@@ -111,18 +124,3 @@ test("lists a reader that tells nothing about itself by its title, and opens it"
   }
 });
 
-test("opened as plain localhost, a tool is reached at its own port", async ({ lab, signedIn: page }) => {
-  const server = await fakePaper();
-  try {
-    const port = (server.address() as AddressInfo).port;
-    lab.review(100, "tex-mcp", port);
-    await page.goto(`${lab.url}/reviews`);
-    await page.getByTestId("review").getByRole("link").click();
-    await expect(page.frameLocator('iframe[title="main.tex"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
-    const host = new URL(lab.url).hostname;
-    await expect(page.locator("iframe")).toHaveAttribute("src", `http://${host}:${port}/`);
-    await expect(page.getByRole("link", { name: "새 탭에서 열기" })).toHaveAttribute("href", `http://${host}:${port}/`);
-  } finally {
-    server.close();
-  }
-});

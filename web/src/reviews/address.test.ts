@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { relayBase, reviewUrl, shortFolder } from "./address";
+import { relayBase, relays, reviewUrl, shortFolder } from "./address";
 
 it("addresses a review server by the name the app itself was opened with", () => {
   expect(reviewUrl("localhost", 8774, "/")).toBe("http://localhost:8774/");
@@ -18,4 +18,10 @@ it("shortens a folder to its last two parts", () => {
   expect(shortFolder("/work/talks")).toBe("/work/talks");
   expect(shortFolder("/work/talks/")).toBe("/work/talks");
   expect(shortFolder(null)).toBe("");
+});
+
+it("relays wherever the app was opened as this machine itself", () => {
+  // Over `ssh -L` the app is localhost, and only its own port is forwarded.
+  expect(["labdeck.localhost", "localhost", "127.0.0.1"].map(relays)).toEqual([true, true, true]);
+  expect(["10.0.0.5", "lab.example.com", "evil-localhost"].map(relays)).toEqual([false, false, false]);
 });

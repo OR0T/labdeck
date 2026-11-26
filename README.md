@@ -133,7 +133,7 @@ them. Other users' command lines are never read.
 The "검토" screen lists the tools you have running (tex-mcp-web, html-mcp-web, Sunlight) with
 their files, open comments and ports, and opens one inside the app.
 
-Open the app as `http://labdeck.localhost:8770` and only labdeck's port has to be forwarded: each
+Open the app as `http://labdeck.localhost:8770` (or `http://localhost:8770`) and only labdeck's port has to be forwarded: each
 tool is then reached through labdeck under a name of its own,
 `p<port>-<pass>.labdeck.localhost:8770`, which only a signed-in device is given. Every `*.localhost` name is the device itself, so nothing has to be
 set up for these names. Sign in once more under this address; it is another site to the browser

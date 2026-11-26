@@ -170,6 +170,19 @@ async fn only_running_tools_are_relayed_and_only_while_the_device_is_signed_in()
 }
 
 #[tokio::test]
+async fn a_tool_that_does_not_answer_gets_no_relay_name() {
+    // Listed as a tool, but nothing accepts on its port: the screen tells so instead of a frame.
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", port);
+    assert_eq!(signed.post(app.url("/api/relay/open")).json(&json!({"port": port})).send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
 async fn a_websocket_goes_through_the_relay() {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let tool = tool().await;

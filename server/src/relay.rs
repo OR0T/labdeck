@@ -112,6 +112,11 @@ async fn open(State(state): State<AppState>, Authed(device): Authed, JsonBody(wa
     if !running(&state).await.iter().any(|(_, port)| *port == wanted.port) {
         return Err(ApiError::not_found("이 포트에는 돌고 있는 도구가 없습니다."));
     }
+    // A tool that accepts nothing would only show an error inside the frame.
+    let answers = tokio::time::timeout(std::time::Duration::from_secs(1), tokio::net::TcpStream::connect(("127.0.0.1", wanted.port))).await;
+    if !matches!(answers, Ok(Ok(_))) {
+        return Err(ApiError::not_found("이 포트의 도구가 응답하지 않습니다."));
+    }
     let pass = pass(&state, device.id, wanted.port).ok_or_else(ApiError::unauthorized)?;
     Ok(Json(json!({"name": format!("p{}-{pass}", wanted.port)})))
 }

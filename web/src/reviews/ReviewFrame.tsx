@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
 import { api } from "../api";
-import { RELAY_HOST, relayBase, reviewUrl } from "./address";
+import { RELAY_HOST, relayBase, relays, reviewUrl } from "./address";
 import "./reviews.css";
 
 const t = strings.reviews;
@@ -22,7 +22,7 @@ export default function ReviewFrame() {
 
   // Only a port on the server's list is opened: a link can name any port, and whatever
   // else listens there must not end up in the frame. When the app was opened as
-  // labdeck.localhost, the tool comes through labdeck's own port under a name of its own,
+  // this machine itself (localhost, labdeck.localhost), the tool comes through labdeck's own port under a name of its own,
   // and nothing more has to be forwarded. Opened under another name, the tool's own port
   // is used, which has to be forwarded then; an answer of any kind means it is.
   const check = useCallback(() => {
@@ -38,7 +38,7 @@ export default function ReviewFrame() {
     api.get<{ port: number }[]>("/api/reviews").then(
       (listed) => {
         if (!listed.some((review) => review.port === port)) return setReach("unlisted");
-        if (window.location.hostname !== RELAY_HOST) return void straight();
+        if (!relays(window.location.hostname)) return void straight();
         api.post<{ name: string }>("/api/relay/open", { port }).then(({ name }) => {
           const url = `${relayBase(name, window.location.port)}${path.startsWith("/") ? path : "/"}`;
           setShown({ frame: url, url });
