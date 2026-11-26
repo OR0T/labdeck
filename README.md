@@ -221,7 +221,8 @@ side. A link to a session, a file or a paper opens its window in front.
 - A terminal opened in "fit" mode resizes that tmux window to the browser's size, like attaching
   a smaller terminal would. "원본 크기" (the ↔ button) views without resizing.
 - A split window is shown as tmux lays it out ("전체"), every pane at its place; this is what a
-  wide screen starts with. Picking one pane zooms it in tmux while it is open and unzooms it
+  wide screen starts with. The line between two panes is dragged to give one more room, which
+  is tmux's own `resize-pane`. Picking one pane zooms it in tmux while it is open and unzooms it
   afterwards. A zoom you made yourself in tmux is left alone.
 - Typing on the terminal, or in the line below it, goes through a text field of labdeck's own,
   so Hangul arrives as whole syllables.

@@ -23,6 +23,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tmux/prefix", get(prefix_keys))
         .route("/api/panes/{pane}/prefix", post(prefix))
         .route("/api/panes/{pane}/select", post(select))
+        .route("/api/panes/{pane}/size", post(size))
 }
 
 pub fn tmux_error(error: TmuxError) -> ApiError {
@@ -172,5 +173,29 @@ async fn prefix(State(state): State<AppState>, Authed(_): Authed, Path(pane): Pa
 
 async fn select(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>) -> Result<StatusCode, ApiError> {
     prefix::select(&state.tmux, &pane).await.map_err(tmux_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The most columns or rows a pane is ever given.
+const MAX_CELLS: u32 = 1000;
+
+#[derive(Deserialize)]
+struct Size {
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+/// Gives a pane a width or a height. tmux takes or gives the difference from the pane beside
+/// it, which is what moving the line between the two is.
+async fn size(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>, Json(body): Json<Size>) -> Result<StatusCode, ApiError> {
+    let (flag, cells) = match (body.width, body.height) {
+        (Some(cells), None) => ("-x", cells),
+        (None, Some(cells)) => ("-y", cells),
+        _ => return Err(ApiError::bad_request("bad_size", "너비나 높이 중 하나를 정해 주세요.")),
+    };
+    if !(1..=MAX_CELLS).contains(&cells) {
+        return Err(ApiError::bad_request("bad_size", "크기가 범위를 벗어났습니다."));
+    }
+    state.tmux.run(&["resize-pane", "-t", pane.as_str(), flag, &cells.to_string()]).await.map_err(tmux_error)?;
     Ok(StatusCode::NO_CONTENT)
 }

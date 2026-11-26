@@ -171,6 +171,7 @@ export const strings = {
     tmuxConfirm: (command: string) => `${command} 명령을 실행할까요?`,
     tmuxRun: "실행",
     paneNumber: (index: number) => `pane ${index} 고르기`,
+    paneLine: "칸 크기 바꾸기",
   },
   chat: {
     thinking: "생각",

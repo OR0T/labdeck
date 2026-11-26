@@ -124,3 +124,27 @@ async fn a_pane_is_picked_and_a_gone_one_is_not_found() {
     let out = app.client.post(app.url(&format!("/api/panes/{}/prefix", first.replace('%', "%25")))).header("origin", &origin).json(&json!({"key": "c"})).send().await.unwrap();
     assert!(out.status() == 401 || out.status() == 403);
 }
+
+#[tokio::test]
+async fn the_line_between_two_panes_is_moved_by_giving_one_a_size() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-session", "-d", "-s", "a", "-x", "100", "-y", "30"]);
+    tmux.run(&["split-window", "-h", "-t", "a"]);
+    let (app, client) = app_on(&tmux).await;
+    let first = panes(&tmux, "a")[0].clone();
+    let origin = format!("http://127.0.0.1:{}", app.port);
+    let size = |pane: &str, body: Value| client.post(app.url(&format!("/api/panes/{}/size", pane.replace('%', "%25")))).header("origin", &origin).json(&body).send();
+    let width = || tmux.run(&["display-message", "-p", "-t", &first, "#{pane_width}"]).trim().to_string();
+
+    assert_eq!(size(&first, json!({"width": 30})).await.unwrap().status(), 204);
+    assert_eq!(width(), "30");
+    // The window stays as wide as it was: the other pane took the rest.
+    assert_eq!(tmux.run(&["display-message", "-p", "-t", "a", "#{window_width}"]).trim(), "100");
+
+    // A size that is none, or both at once, is refused; a pane that is gone is not found.
+    for body in [json!({}), json!({"width": 0}), json!({"width": 30, "height": 10}), json!({"width": 100000})] {
+        assert_eq!(size(&first, body).await.unwrap().status(), 400);
+    }
+    assert_eq!(width(), "30");
+    assert_eq!(size("%999", json!({"height": 5})).await.unwrap().status(), 404);
+}

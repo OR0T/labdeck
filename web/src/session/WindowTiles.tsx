@@ -75,6 +75,37 @@ export default function WindowTiles({ window, onTmux }: { window: TmuxWindow; on
     else setNumbers(false);
     return true;
   };
+  /** The lines between panes: the one at the right of a pane and the one under it, where another pane follows. */
+  const lines = cell
+    ? panes.flatMap((pane) => [
+        ...(pane.left + pane.width < window.width ? [{ pane, across: true }] : []),
+        ...(pane.top + pane.height < window.height ? [{ pane, across: false }] : []),
+      ])
+    : [];
+  /** Follows the pointer in whole cells; when it is let go tmux gives the pane that size. */
+  const dragLine = (event: React.PointerEvent<HTMLDivElement>, pane: Pane, across: boolean) => {
+    if (event.button !== 0 || !cell) return;
+    event.preventDefault();
+    const grip = event.currentTarget;
+    grip.setPointerCapture(event.pointerId);
+    const [from, size] = across ? [event.clientX, cell.w] : [event.clientY, cell.h];
+    const cells = (moved: PointerEvent) => Math.round(((across ? moved.clientX : moved.clientY) - from) / size);
+    const onMove = (moved: PointerEvent) => {
+      grip.style.transform = across ? `translateX(${cells(moved) * size}px)` : `translateY(${cells(moved) * size}px)`;
+    };
+    const onEnd = (ended: PointerEvent) => {
+      grip.removeEventListener("pointermove", onMove);
+      grip.removeEventListener("pointerup", onEnd);
+      grip.removeEventListener("pointercancel", onEnd);
+      grip.style.transform = "";
+      const wanted = (across ? pane.width : pane.height) + cells(ended);
+      if (ended.type !== "pointerup" || cells(ended) === 0 || wanted < 1) return;
+      void api.post(`/api/panes/${idPath(pane.id)}/size`, across ? { width: wanted } : { height: wanted }).catch(() => undefined);
+    };
+    grip.addEventListener("pointermove", onMove);
+    grip.addEventListener("pointerup", onEnd);
+    grip.addEventListener("pointercancel", onEnd);
+  };
   const place = (cells: number, of: number, size: number | undefined) => (size ? `${cells * size}px` : `${(cells / Math.max(of, 1)) * 100}%`);
 
   return (
@@ -119,6 +150,22 @@ export default function WindowTiles({ window, onTmux }: { window: TmuxWindow; on
               )}
             </div>
           ))}
+          {cell &&
+            lines.map(({ pane, across }) => (
+              <div
+                key={`${pane.id}${across ? "x" : "y"}`}
+                className="tile-line"
+                role="separator"
+                aria-label={t.paneLine}
+                aria-orientation={across ? "vertical" : "horizontal"}
+                style={
+                  across
+                    ? { left: (pane.left + pane.width) * cell.w, top: pane.top * cell.h, width: cell.w, height: pane.height * cell.h }
+                    : { left: pane.left * cell.w, top: (pane.top + pane.height) * cell.h, width: pane.width * cell.w, height: cell.h }
+                }
+                onPointerDown={(event) => dragLine(event, pane, across)}
+              />
+            ))}
         </div>
         {tmux.mark}
       </div>

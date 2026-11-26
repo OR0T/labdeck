@@ -123,7 +123,7 @@ test("the cursor blinks in the pane the keys go to, and only there", async ({ la
   const blinks = (pane: string) => cursor(pane).evaluate((element) => getComputedStyle(element).animationName !== "none");
   await expect.poll(() => blinks(left)).toBe(true);
   await expect(cursor(left)).toHaveClass(/xterm-cursor-block/);
-  expect(await blinks(right)).toBe(false);
+  await expect.poll(() => blinks(right)).toBe(false);
   await expect(cursor(right)).toHaveClass(/xterm-cursor-outline/);
 
   // Picked with tmux's own keys, the blinking goes along.
@@ -133,7 +133,7 @@ test("the cursor blinks in the pane the keys go to, and only there", async ({ la
   await page.keyboard.press("1");
   await expect.poll(() => blinks(right)).toBe(true);
   await expect(cursor(left)).toHaveClass(/xterm-cursor-outline/);
-  expect(await blinks(left)).toBe(false);
+  await expect.poll(() => blinks(left)).toBe(false);
 
   // Typing in the line below does not take the pane's place away.
   await page.getByLabel("명령 입력").click();
@@ -149,5 +149,30 @@ test("the cursor stays still for someone who asked for less motion", async ({ la
   await page.emulateMedia({ reducedMotion: "reduce" });
   const { left } = await split(lab, page);
   await expect(tile(page, left).locator(".xterm-cursor")).toHaveClass(/xterm-cursor-block/);
-  expect(await tile(page, left).locator(".xterm-cursor").evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+  // The cursor is drawn anew now and then; it is read once it is there.
+  await expect.poll(() => tile(page, left).locator(".xterm-cursor").evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+});
+
+test("the line between two panes is dragged, and tmux gives the panes those sizes", async ({ lab, signedIn: page }) => {
+  const { left, right } = await split(lab, page);
+  const width = (pane: string) => Number(lab.tmux("display-message", "-p", "-t", pane, "#{pane_width}"));
+  const line = page.getByRole("separator", { name: "칸 크기 바꾸기" });
+  await expect(line).toHaveCount(1);
+  await expect(line).toHaveAttribute("aria-orientation", "vertical");
+  const cell = await page.locator(".tiles-space").evaluate((space) => parseFloat(getComputedStyle(space).getPropertyValue("--cell-w")));
+  expect(cell).toBeGreaterThan(0);
+  // tmux settles on the window's size a moment after the screen is up.
+  await expect.poll(async () => width(left) + width(right) + 1 - Number(await page.getByTestId("tiles").getAttribute("data-cols"))).toBe(0);
+  await expect(line).toHaveCount(1);
+  const [before, beside] = [width(left), width(right)];
+  const grip = (await line.boundingBox())!;
+  const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 10 * cell, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => width(left)).toBe(before - 10);
+  expect(width(right)).toBe(beside + 10);
+  // The tile beside it starts where tmux now has it.
+  await expect.poll(async () => Math.round(((await tile(page, right).boundingBox())!.x - (await tile(page, left).boundingBox())!.x) / cell)).toBe(before - 10 + 1);
 });

@@ -190,6 +190,43 @@
   z-index: 1;
 }
 
+/* The line between two panes: taken hold of to give one of them more room. */
+.tile-line {
+  position: absolute;
+  z-index: 6;
+  touch-action: none;
+  cursor: col-resize;
+}
+.tile-line[aria-orientation="horizontal"] {
+  cursor: row-resize;
+}
+/* Wider to the touch than it looks. */
+.tile-line::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+.tile-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.tile-line[aria-orientation="horizontal"]::after {
+  width: 100%;
+  height: 3px;
+}
+.tile-line:hover::after,
+.tile-line:active::after {
+  opacity: 0.9;
+}
+
 /* tmux waits for the key after its prefix, or says what it made of one. */
 .tmux-mark {
   position: absolute;
