@@ -6,7 +6,8 @@ import "./screens.css";
 const t = strings.login;
 
 /** `configured` is false until a password has been set with a setup code. */
-export function Login({ configured, onSignedIn }: { configured: boolean; onSignedIn: () => void }) {
+export function Login({ configured, outside, onSignedIn }: { configured: boolean; outside?: "asked" | "unset"; onSignedIn: () => void }) {
+  const [appCode, setAppCode] = useState("");
   const [useCode, setUseCode] = useState(!configured);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
@@ -20,7 +21,7 @@ export function Login({ configured, onSignedIn }: { configured: boolean; onSigne
     setError("");
     try {
       if (useCode) await api.post("/api/auth/setup", { code, password, remember });
-      else await api.post("/api/auth/login", { password, remember });
+      else await api.post("/api/auth/login", outside ? { password, code: appCode, remember } : { password, remember });
       onSignedIn();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
@@ -67,6 +68,25 @@ export function Login({ configured, onSignedIn }: { configured: boolean; onSigne
             required
           />
         </label>
+        {!useCode && outside === "asked" && (
+          <label className="field">
+            <span>{t.appCode}</span>
+            <input
+              value={appCode}
+              onChange={(e) => setAppCode(e.target.value)}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder={t.appCodeHint}
+              className="num"
+              required
+            />
+          </label>
+        )}
+        {!useCode && outside === "unset" && (
+          <div className="notice" role="status">
+            {t.outsideUnset}
+          </div>
+        )}
         <label className="check">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
           {t.remember}
@@ -76,7 +96,7 @@ export function Login({ configured, onSignedIn }: { configured: boolean; onSigne
             {error}
           </div>
         )}
-        <button className="btn primary wide" disabled={busy}>
+        <button className="btn primary wide" disabled={busy || (!useCode && outside === "unset")}>
           {useCode ? t.setPassword : t.submit}
         </button>
         {configured && (

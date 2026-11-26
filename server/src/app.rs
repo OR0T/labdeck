@@ -21,6 +21,8 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub clock: Arc<dyn Clock>,
     pub limiter: Arc<Limiter>,
+    /// The same for attempts that come in under the outside name.
+    pub outside_limiter: Arc<Limiter>,
     pub tmux: Tmux,
     pub hub: Arc<Hub>,
     pub terminals: Arc<Registry>,
@@ -57,6 +59,7 @@ impl AppState {
             store: Arc::new(store),
             clock,
             limiter: Arc::new(Limiter::default()),
+            outside_limiter: Arc::new(Limiter::outside()),
         })
     }
 }

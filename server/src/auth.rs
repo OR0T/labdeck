@@ -86,19 +86,75 @@ pub fn new_token() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
+/// The six digits an authenticator app shows for this key in this half minute (RFC 6238).
+pub fn totp_code(secret: &[u8], step: i64) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha1::Sha1>::new_from_slice(secret).expect("a key of any length");
+    mac.update(&(step as u64).to_be_bytes());
+    let hash = mac.finalize().into_bytes();
+    let at = (hash[19] & 0x0f) as usize;
+    let number = u32::from_be_bytes([hash[at], hash[at + 1], hash[at + 2], hash[at + 3]]) & 0x7fff_ffff;
+    format!("{:06}", number % 1_000_000)
+}
+
+/// The half minute this code belongs to: now or one to either side, for a clock that is a
+/// little off, and later than `after`, so a code works once.
+pub fn totp_step(secret: &[u8], code: &str, now: i64, after: i64) -> Option<i64> {
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    let same = |right: String| right.len() == code.len() && right.bytes().zip(code.bytes()).fold(0, |all, (a, b)| all | (a ^ b)) == 0;
+    (now / 30 - 1..=now / 30 + 1).find(|step| *step > after && same(totp_code(secret, *step)))
+}
+
+/// The key the way authenticator apps take it: base32 without padding.
+pub fn base32(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let (mut text, mut bits, mut held) = (String::new(), 0u32, 0u32);
+    for byte in bytes {
+        bits = (bits << 8) | u32::from(*byte);
+        held += 8;
+        while held >= 5 {
+            held -= 5;
+            text.push(LETTERS[((bits >> held) & 31) as usize] as char);
+        }
+    }
+    if held > 0 {
+        text.push(LETTERS[((bits << (5 - held)) & 31) as usize] as char);
+    }
+    text
+}
+
 /// Counts failed password and setup-code attempts so guessing is slow.
-#[derive(Default)]
-pub struct Limiter(Mutex<VecDeque<i64>>);
+pub struct Limiter {
+    /// So many failures within so many seconds; every rule holds.
+    rules: &'static [(usize, i64)],
+    attempts: Mutex<VecDeque<i64>>,
+}
+
+/// On the machine itself.
+const LOCAL: &[(usize, i64)] = &[(FAILURES_PER_MINUTE, 60)];
+/// Under the outside name anyone can try, and all of them come in through the one tunnel.
+const OUTSIDE: &[(usize, i64)] = &[(5, 60), (20, 3600)];
+
+impl Default for Limiter {
+    fn default() -> Self {
+        Limiter { rules: LOCAL, attempts: Mutex::default() }
+    }
+}
 
 impl Limiter {
+    pub fn outside() -> Self {
+        Limiter { rules: OUTSIDE, attempts: Mutex::default() }
+    }
+
     /// Counts an attempt before it is checked, so requests sent side by side cannot all
-    /// get through. Returns false when the minute's allowance is already spent.
+    /// get through. Returns false when an allowance is already spent.
     pub fn attempt(&self, now: i64) -> bool {
-        let mut attempts = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        while attempts.front().is_some_and(|t| *t <= now - 60) {
+        let mut attempts = self.attempts.lock().unwrap_or_else(|p| p.into_inner());
+        let longest = self.rules.iter().map(|(_, seconds)| *seconds).max().unwrap_or(0);
+        while attempts.front().is_some_and(|t| *t <= now - longest) {
             attempts.pop_front();
         }
-        if attempts.len() >= FAILURES_PER_MINUTE {
+        if self.rules.iter().any(|(most, seconds)| attempts.iter().filter(|t| **t > now - seconds).count() >= *most) {
             return false;
         }
         attempts.push_back(now);
@@ -107,7 +163,7 @@ impl Limiter {
 
     /// Takes back the attempt counted at `now`: it turned out to be right.
     pub fn succeeded(&self, now: i64) {
-        let mut attempts = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut attempts = self.attempts.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(at) = attempts.iter().rposition(|t| *t == now) {
             attempts.remove(at);
         }

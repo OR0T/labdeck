@@ -37,7 +37,55 @@ A forgotten password is reset the same way: "비밀번호를 잊었습니다" on
 new setup code.
 
 The address has to be `localhost:<port>`, `127.0.0.1:<port>` or `labdeck.localhost:<port>`;
-requests under any other host name are refused.
+requests under any other host name are refused, except the one outside name you set (below).
+
+## From outside, without a VPN
+
+labdeck keeps listening on `127.0.0.1` only. To reach it from anywhere, a Cloudflare Tunnel that
+ends on the server carries one host name of yours to that port, over https. You need a Cloudflare
+account with a domain on it.
+
+1. Add an authenticator app first: open labdeck the usual way (`localhost`), "설정", "인증 앱 등록",
+   scan the code and enter the six digits. Outside, sign-in asks for the password and the app's
+   code, and is refused altogether until an app is added.
+2. Tell labdeck its outside name: `scripts/install.sh --public-host labdeck.example.com` (with
+   `--cron` if you use it; the name goes into the crontab line). Without this, requests under
+   any name but `localhost` are refused.
+3. Put [`cloudflared`](https://github.com/cloudflare/cloudflared/releases) in `~/.local/bin`, then:
+
+   ```
+   cloudflared tunnel login
+   cloudflared tunnel create labdeck
+   cloudflared tunnel route dns labdeck labdeck.example.com
+   ```
+
+   and write `~/.cloudflared/config.yml` (the credentials file is the one `create` printed):
+
+   ```
+   tunnel: labdeck
+   credentials-file: /home/you/.cloudflared/<tunnel id>.json
+   ingress:
+     - hostname: labdeck.example.com
+       service: http://127.0.0.1:8770
+     - service: http_status:404
+   ```
+
+4. Run it, in a tmux window or from cron: `cloudflared tunnel run labdeck`. Open
+   `https://labdeck.example.com`. Stopping `cloudflared` closes the outside door; `localhost`
+   keeps working either way.
+
+What is different outside:
+
+- Wrong sign-ins are counted apart from those on the machine: five a minute and twenty an hour
+  for everyone outside together, so guessing there cannot lock you out on `localhost`.
+- A code works once. A phone that is lost: `labdeck setup-code` on the server sets a new password
+  and takes the app off; add one again before signing in from outside.
+- The review tools and Sunlight are on ports of their own, which the tunnel does not carry; they
+  open over `localhost` only for now.
+- Anyone who can open the address reaches the sign-in page. A Cloudflare Access policy on the
+  host name puts Cloudflare's own sign-in in front of it, if you want a second door.
+
+Check first that your institution allows a tunnel out of its network.
 
 ## Commands
 

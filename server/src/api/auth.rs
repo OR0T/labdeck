@@ -18,6 +18,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
         .route("/api/auth/password", post(change_password))
+        .route("/api/auth/totp/start", post(totp_start))
+        .route("/api/auth/totp/confirm", post(totp_confirm))
+        .route("/api/auth/totp/off", post(totp_off))
         .route("/api/auth/devices", get(devices))
         .route("/api/auth/devices/{id}", delete(revoke))
 }
@@ -28,15 +31,27 @@ fn db(error: rusqlite::Error) -> ApiError {
 }
 
 fn too_many() -> ApiError {
-    ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", "여러 번 틀렸습니다. 1분 뒤에 다시 시도해 주세요.")
+    ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", "여러 번 틀렸습니다. 잠시 뒤에 다시 시도해 주세요.")
+}
+
+/// Attempts from outside are counted apart, so guessing there cannot keep the owner out here.
+fn limiter<'a>(state: &'a AppState, headers: &HeaderMap) -> &'a auth::Limiter {
+    if crate::guard::outside(state, headers) {
+        &state.outside_limiter
+    } else {
+        &state.limiter
+    }
 }
 
 fn weak_password() -> ApiError {
     ApiError::bad_request("weak_password", format!("비밀번호는 {}자 이상이어야 합니다.", auth::MIN_PASSWORD_CHARS))
 }
 
-fn session_cookie(token: &str, remember: bool) -> String {
+fn session_cookie(token: &str, remember: bool, secure: bool) -> String {
     let mut cookie = format!("{}={token}; HttpOnly; SameSite=Strict; Path=/", auth::COOKIE_NAME);
+    if secure {
+        cookie.push_str("; Secure");
+    }
     if remember {
         cookie.push_str(&format!("; Max-Age={}", auth::REMEMBER_SECONDS));
     }
@@ -51,7 +66,7 @@ fn sign_in(state: &AppState, headers: &HeaderMap, remember: bool) -> Result<Resp
         .store
         .add_device(&auth::sha256_hex(&token), &auth::device_label(headers), state.clock.now(), ttl)
         .map_err(db)?;
-    Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, session_cookie(&token, remember))]).into_response())
+    Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, session_cookie(&token, remember, crate::guard::outside(state, headers)))]).into_response())
 }
 
 async fn hash(password: String) -> Result<String, ApiError> {
@@ -70,11 +85,17 @@ async fn verify(password: String, stored: String) -> bool {
 async fn state(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
     let configured = state.store.meta("password_hash").map_err(db)?.is_some();
     let authed = auth::device_from_headers(&state, &headers).is_some();
+    let totp = state.store.meta(TOTP).map_err(db)?.is_some();
     if !authed {
-        return Ok(Json(json!({"configured": configured, "authed": false})));
+        let mut answer = json!({"configured": configured, "authed": false});
+        // Outside the sign-in page asks for the app's code, or says that none can be given yet.
+        if crate::guard::outside(&state, &headers) {
+            answer["code"] = json!(if totp { "asked" } else { "unset" });
+        }
+        return Ok(Json(answer));
     }
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    Ok(Json(json!({"configured": configured, "authed": true, "host": host.trim()})))
+    Ok(Json(json!({"configured": configured, "authed": true, "host": host.trim(), "totp": totp, "public_host": state.config.public_host})))
 }
 
 #[derive(Deserialize)]
@@ -87,13 +108,13 @@ struct Setup {
 
 async fn setup(State(state): State<AppState>, headers: HeaderMap, Body(body): Body<Setup>) -> Result<Response, ApiError> {
     let now = state.clock.now();
-    if !state.limiter.attempt(now) {
+    if !limiter(&state, &headers).attempt(now) {
         return Err(too_many());
     }
     if !auth::setup_code_matches(&state.store, &body.code, now).map_err(db)? {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "bad_code", "설정 코드가 틀렸거나 시간이 지났습니다."));
     }
-    state.limiter.succeeded(now);
+    limiter(&state, &headers).succeeded(now);
     if body.password.chars().count() < auth::MIN_PASSWORD_CHARS {
         return Err(weak_password());
     }
@@ -101,6 +122,8 @@ async fn setup(State(state): State<AppState>, headers: HeaderMap, Body(body): Bo
     state.store.set_meta("password_hash", &hashed).map_err(db)?;
     state.store.delete_meta("setup_code_hash").map_err(db)?;
     state.store.delete_meta("setup_code_expires").map_err(db)?;
+    // The phone may be what was lost: the app is added anew.
+    forget_totp(&state)?;
     // A reset means the old password may be lost or leaked, so every device signs in again.
     state.store.delete_devices_except(None).map_err(db)?;
     state.sign_outs.send_modify(|n| *n += 1);
@@ -111,26 +134,121 @@ async fn setup(State(state): State<AppState>, headers: HeaderMap, Body(body): Bo
 #[derive(Deserialize)]
 struct Login {
     password: String,
+    /// The authenticator app's six digits; asked for outside only.
+    #[serde(default)]
+    code: String,
     #[serde(default)]
     remember: bool,
 }
 
 async fn login(State(state): State<AppState>, headers: HeaderMap, Body(body): Body<Login>) -> Result<Response, ApiError> {
     let now = state.clock.now();
-    if !state.limiter.attempt(now) {
+    let outside = crate::guard::outside(&state, &headers);
+    let key = if outside {
+        // The password alone never opens the server to the internet.
+        let key = state.store.meta(TOTP).map_err(db)?.and_then(|key| hex::decode(key).ok());
+        Some(key.ok_or_else(|| ApiError::new(StatusCode::FORBIDDEN, "code_not_set", "밖에서 로그인하려면 먼저 서버 쪽 주소(localhost)로 들어가 설정에서 인증 앱을 등록해 주세요."))?)
+    } else {
+        None
+    };
+    if !limiter(&state, &headers).attempt(now) {
         return Err(too_many());
     }
     let stored = state.store.meta("password_hash").map_err(db)?;
-    let ok = match stored {
+    let mut ok = match stored {
         Some(stored) => verify(body.password, stored).await,
         None => false,
     };
+    if let Some(key) = key {
+        // A code is spent by being tried, whatever the password was.
+        ok &= spend_code(&state, &key, &body.code, now)?;
+    }
     if !ok {
-        tracing::warn!("failed sign-in attempt");
+        tracing::warn!(outside, "failed sign-in attempt");
+        return Err(if outside {
+            ApiError::new(StatusCode::UNAUTHORIZED, "bad_sign_in", "비밀번호 또는 인증 코드가 틀렸습니다.")
+        } else {
+            ApiError::new(StatusCode::UNAUTHORIZED, "bad_password", "비밀번호가 틀렸습니다.")
+        });
+    }
+    limiter(&state, &headers).succeeded(now);
+    sign_in(&state, &headers, body.remember)
+}
+
+const TOTP: &str = "totp_secret";
+const TOTP_PENDING: &str = "totp_pending";
+const TOTP_LAST: &str = "totp_last";
+
+/// Whether the code is this key's now; if so no code up to this one works again.
+fn spend_code(state: &AppState, key: &[u8], code: &str, now: i64) -> Result<bool, ApiError> {
+    let last = state.store.meta(TOTP_LAST).map_err(db)?.and_then(|step| step.parse().ok()).unwrap_or(i64::MIN);
+    let Some(step) = auth::totp_step(key, code, now, last) else {
+        return Ok(false);
+    };
+    state.store.set_meta(TOTP_LAST, &step.to_string()).map_err(db)?;
+    Ok(true)
+}
+
+fn forget_totp(state: &AppState) -> Result<(), ApiError> {
+    for key in [TOTP, TOTP_PENDING, TOTP_LAST] {
+        state.store.delete_meta(key).map_err(db)?;
+    }
+    Ok(())
+}
+
+/// A new key for an authenticator app. It counts once the app has shown a code of it.
+async fn totp_start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
+    let key = rand::random::<[u8; 20]>();
+    state.store.set_meta(TOTP_PENDING, &hex::encode(key)).map_err(db)?;
+    let secret = auth::base32(&key);
+    let uri = format!("otpauth://totp/labdeck?secret={secret}&issuer=labdeck");
+    let svg = qrcode::QrCode::new(uri.as_bytes())
+        .map(|code| code.render::<qrcode::render::svg::Color>().min_dimensions(220, 220).build())
+        .map_err(|_| ApiError::internal("QR 코드를 만들지 못했습니다."))?;
+    Ok(Json(json!({"secret": secret, "uri": uri, "svg": svg})))
+}
+
+#[derive(Deserialize)]
+struct Code {
+    code: String,
+}
+
+async fn totp_confirm(State(state): State<AppState>, Authed(_): Authed, headers: HeaderMap, Body(body): Body<Code>) -> Result<StatusCode, ApiError> {
+    let now = state.clock.now();
+    if !limiter(&state, &headers).attempt(now) {
+        return Err(too_many());
+    }
+    let pending = state.store.meta(TOTP_PENDING).map_err(db)?;
+    let key = pending.as_deref().and_then(|key| hex::decode(key).ok()).unwrap_or_default();
+    let Some(step) = auth::totp_step(&key, &body.code, now, i64::MIN).filter(|_| !key.is_empty()) else {
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "bad_code", "인증 코드가 틀렸습니다. 앱에 지금 보이는 숫자를 넣어 주세요."));
+    };
+    limiter(&state, &headers).succeeded(now);
+    state.store.set_meta(TOTP, &hex::encode(&key)).map_err(db)?;
+    state.store.set_meta(TOTP_LAST, &step.to_string()).map_err(db)?;
+    state.store.delete_meta(TOTP_PENDING).map_err(db)?;
+    tracing::info!("authenticator app added");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Password {
+    password: String,
+}
+
+async fn totp_off(State(state): State<AppState>, Authed(_): Authed, headers: HeaderMap, Body(body): Body<Password>) -> Result<StatusCode, ApiError> {
+    let now = state.clock.now();
+    if !limiter(&state, &headers).attempt(now) {
+        return Err(too_many());
+    }
+    let stored = state.store.meta("password_hash").map_err(db)?.unwrap_or_default();
+    if !verify(body.password, stored).await {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "bad_password", "비밀번호가 틀렸습니다."));
     }
-    state.limiter.succeeded(now);
-    sign_in(&state, &headers, body.remember)
+    limiter(&state, &headers).succeeded(now);
+    forget_totp(&state)?;
+    tracing::info!("authenticator app removed");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -151,17 +269,18 @@ struct ChangePassword {
 async fn change_password(
     State(state): State<AppState>,
     Authed(device): Authed,
+    headers: HeaderMap,
     Body(body): Body<ChangePassword>,
 ) -> Result<StatusCode, ApiError> {
     let now = state.clock.now();
-    if !state.limiter.attempt(now) {
+    if !limiter(&state, &headers).attempt(now) {
         return Err(too_many());
     }
     let stored = state.store.meta("password_hash").map_err(db)?.unwrap_or_default();
     if !verify(body.current, stored).await {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "bad_password", "지금 비밀번호가 틀렸습니다."));
     }
-    state.limiter.succeeded(now);
+    limiter(&state, &headers).succeeded(now);
     if body.new.chars().count() < auth::MIN_PASSWORD_CHARS {
         return Err(weak_password());
     }

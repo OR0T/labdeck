@@ -19,6 +19,8 @@ interface AuthState {
   configured: boolean;
   authed: boolean;
   host?: string;
+  /** Under the outside name: the authenticator app's code is asked for, or no app is added yet. */
+  code?: "asked" | "unset";
 }
 
 export function App() {
@@ -50,6 +52,7 @@ function Gate() {
     return (
       <Login
         configured={auth.configured}
+        outside={auth.code}
         onSignedIn={() => {
           setAuth({ configured: true, authed: true });
           check(); // learns the server's name, which is only told to someone signed in

@@ -168,3 +168,22 @@
   font-family: inherit;
   font-variant-numeric: tabular-nums;
 }
+
+/* Adding an authenticator app. The code is black on white whatever the theme, so a camera reads it. */
+.totp {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.totp-qr {
+  width: 200px;
+  height: 200px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+}
+.totp code {
+  user-select: all;
+  -webkit-user-select: all;
+  overflow-wrap: anywhere;
+}

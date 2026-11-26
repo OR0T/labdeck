@@ -28,6 +28,9 @@ struct ServeArgs {
     claude_dir: Option<PathBuf>,
     #[arg(long, hide = true, default_value = "/proc")]
     proc_dir: PathBuf,
+    /// The name this server has outside, when a tunnel brings it here (labdeck.example.com)
+    #[arg(long, env = "LABDECK_PUBLIC_HOST")]
+    public_host: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -74,6 +77,9 @@ impl ServeArgs {
             args.extend(["--claude-dir".into(), dir.into()]);
         }
         args.extend(["--proc-dir".into(), self.proc_dir.clone().into()]);
+        if let Some(name) = &self.public_host {
+            args.extend(["--public-host".into(), name.into()]);
+        }
         args
     }
 
@@ -89,6 +95,7 @@ impl ServeArgs {
             upload_limit: config::UPLOAD_LIMIT,
             nvidia_smi: config::find_nvidia_smi(),
             agy: config::find_agy(),
+            public_host: self.public_host.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_ascii_lowercase),
             gpu_wait: config::GPU_WAIT,
             disks: config::default_disks(),
             sample_gap: config::SAMPLE_GAP,

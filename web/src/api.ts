@@ -126,7 +126,7 @@ export class ApiError extends Error {
 export const UNAUTHORIZED = "labdeck:unauthorized";
 
 // Wrong passwords also answer 401 on these, and that is not "signed out".
-const PASSWORD_PATHS = ["/api/auth/login", "/api/auth/setup", "/api/auth/password"];
+const PASSWORD_PATHS = ["/api/auth/login", "/api/auth/setup", "/api/auth/password", "/api/auth/totp/confirm", "/api/auth/totp/off"];
 
 async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
   let response: Response;

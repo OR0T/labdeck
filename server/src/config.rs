@@ -27,6 +27,9 @@ pub struct Config {
     pub tools_dir: PathBuf,
     /// The folder of the paper library.
     pub papers_dir: PathBuf,
+    /// The name the server is reached under from outside, through a tunnel that ends on this
+    /// machine (`labdeck.example.com`). None: only this machine's own names are answered.
+    pub public_host: Option<String>,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
 }

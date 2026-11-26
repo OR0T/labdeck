@@ -70,6 +70,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         upload_limit: labdeck::config::UPLOAD_LIMIT,
         nvidia_smi: None,
         agy: None,
+        public_host: None,
         gpu_wait: labdeck::config::GPU_WAIT,
         disks: vec![state_dir.path().to_path_buf()],
         sample_gap: labdeck::config::SAMPLE_GAP,
