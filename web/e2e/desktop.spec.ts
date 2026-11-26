@@ -107,6 +107,9 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "true");
   await dock(page).getByRole("button", { name: "터미널" }).click();
   await expect(today).toBeVisible();
+  // It is really there again, not only in name: nothing of its going away is left on it.
+  await expect.poll(() => today.evaluate((element) => getComputedStyle(element).opacity)).toBe("1");
+  expect((await box(today)).width).toBeGreaterThan(300);
 
   await today.getByRole("button", { name: "닫기" }).click();
   await expect(windows(page)).toHaveCount(0);
