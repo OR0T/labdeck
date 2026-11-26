@@ -23,13 +23,18 @@ import "./desktop.css";
 import "./shell.css";
 
 const t = strings.desktop;
-const HOME: Record<App, string> = { today: "/", terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", settings: "/settings" };
+const HOME: Record<App, string> = { terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", settings: "/settings" };
 const APPS = Object.keys(HOME) as App[];
 /** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
 const EDGE = 6;
 /** What the review tools have open is asked for this often, and this many of them fit in the Dock. */
 const TOOLS_EVERY_MS = 10_000;
 const TOOLS_MOST = 6;
+/** Under a window that fills the screen the Dock comes up this close to the bottom edge, and stays within this. */
+const DOCK_EDGE = 8;
+const DOCK_REACH = 110;
+/** What stands on the icon of a document, so that it tells which tool has it. */
+const TOOL_MARKS: Record<string, string> = { "tex-mcp": "TeX", "html-mcp": "HTML", sunlight: "Sun" };
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
@@ -244,10 +249,11 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     if (!area || !loaded) return;
     change((now) => {
-      // The bare address asks for nothing in particular once there are windows.
+      // The bare address asks for nothing in particular once there are windows, and for the sessions before.
       if (asked === "/" && now.windows.length > 0) return now;
-      const there = desk.last(now.windows, (win) => win.path === asked);
-      return there ? desk.front(now, there.id) : desk.open(now, asked, area);
+      const wanted = asked === "/" ? HOME.terminal : asked;
+      const there = desk.last(now.windows, (win) => win.path === wanted);
+      return there ? desk.front(now, there.id) : desk.open(now, wanted, area);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outer.key, ready]);
@@ -318,7 +324,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     if (!area) return;
     if (what === "all") return showAll(!overview);
     if (what === "search") return setSearching(true);
-    if (what === "new") return change((now) => desk.open(now, HOME[frontApp ?? "today"], area));
+    if (what === "new") return change((now) => desk.open(now, HOME[frontApp ?? "terminal"], area));
     if (!top) return;
     const { id } = top;
     const away = (then: (now: Desk) => Desk) => leave(document.querySelector('.win[data-front="true"]'), iconOf(appOf(top.path)), () => change(then));
@@ -341,6 +347,21 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, []);
+
+  // A window that fills the screen has it to itself: the Dock waits below the bottom edge.
+  const immersed = Boolean(top?.full) && !overview;
+  const [peek, setPeek] = useState(false);
+  useEffect(() => {
+    if (!immersed) return setPeek(false);
+    // It comes up for a pointer at the bottom edge and stays while the pointer is on it.
+    const near = (event: PointerEvent) => setPeek((now) => innerHeight - event.clientY <= (now ? DOCK_REACH : DOCK_EDGE));
+    window.addEventListener("pointermove", near);
+    window.addEventListener("pointerdown", near);
+    return () => {
+      window.removeEventListener("pointermove", near);
+      window.removeEventListener("pointerdown", near);
+    };
+  }, [immersed]);
 
   const [menu, setMenu] = useState("");
   const menuOf = (name: string) => ({ name, open: menu === name, follow: menu !== "" && menu !== name, onOpen: (open: boolean) => setMenu(open ? name : "") });
@@ -378,7 +399,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   ];
 
   return (
-    <div className="desk">
+    <div className="desk" data-immersed={immersed} data-peek={peek}>
       <header className="menubar" aria-label={t.menuBar}>
         <span className="menubar-brand">{strings.appName}</span>
         {top && <span className="menubar-app">{t.apps[appOf(top.path)]}</span>}
@@ -435,14 +456,16 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
             onClick={() => area && change((now) => desk.activate(now, app, HOME[app], area))}
           >
             <Mark app={app} />
+            <span className="dock-name">{t.apps[app]}</span>
           </button>
         ))}
         {docs.length > 0 && <span className="dock-rule" aria-hidden="true" />}
         {docs.map((doc) => (
           <button key={doc.to} aria-label={doc.name} title={`${doc.name} · ${doc.review.title}`} data-open={state.windows.some((win) => win.path === doc.to)} onClick={() => show(doc.to)}>
             <span className="app-mark doc-mark" data-kind={doc.review.kind} aria-hidden="true">
-              {doc.review.tool.slice(0, 1).toUpperCase()}
+              {TOOL_MARKS[doc.review.tool] ?? doc.review.tool.slice(0, 1).toUpperCase()}
             </span>
+            <span className="dock-name ellipsis">{doc.name}</span>
           </button>
         ))}
       </nav>

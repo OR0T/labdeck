@@ -45,13 +45,15 @@
   border-radius: 18px;
 }
 .tabbar .app-mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 24px;
+  height: 24px;
+  background: none;
+  border: 0;
+  color: inherit;
 }
 .tabbar .app-mark svg {
-  width: 17px;
-  height: 17px;
+  width: 21px;
+  height: 21px;
 }
 .tabbar {
   border-radius: 24px;

@@ -2,7 +2,6 @@ import { lazy, type ReactNode } from "react";
 import { Navigate, Route } from "react-router-dom";
 
 // Each screen is fetched when first opened, so the first paint stays small.
-const Today = lazy(() => import("./Today"));
 const Sessions = lazy(() => import("./Sessions"));
 const SessionView = lazy(() => import("./SessionView"));
 const Files = lazy(() => import("../files/Files"));
@@ -19,7 +18,8 @@ const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Setti
 export function screenRoutes(onSignedOut: () => void): ReactNode {
   return (
     <>
-      <Route index element={<Today />} />
+      {/* The sessions are where the app starts. */}
+      <Route index element={<Navigate to="/sessions" replace />} />
       <Route path="sessions" element={<Sessions />} />
       <Route path="s/:session" element={<SessionView />} />
       <Route path="files" element={<Files />} />
@@ -31,7 +31,7 @@ export function screenRoutes(onSignedOut: () => void): ReactNode {
       <Route path="papers/view" element={<Reader />} />
       <Route path="papers/open" element={<OpenInReader />} />
       <Route path="settings" element={<Settings onSignedOut={onSignedOut} />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/sessions" replace />} />
     </>
   );
 }

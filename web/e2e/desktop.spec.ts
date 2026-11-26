@@ -26,11 +26,11 @@ async function desktop(lab: Lab, page: Page, path = "/") {
 
 test("applications open in windows, and the one touched last is in front", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
-  for (const name of ["오늘", "터미널", "파일", "서버", "검토", "논문", "설정"]) await expect(dock(page).getByRole("button", { name })).toBeVisible();
+  for (const name of ["터미널", "파일", "서버", "검토", "논문", "설정"]) await expect(dock(page).getByRole("button", { name })).toBeVisible();
   // It starts with what the address asks for.
   await expect(windows(page)).toHaveCount(1);
-  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
-  await expect(bar(page)).toContainText("오늘");
+  await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
+  await expect(bar(page)).toContainText("터미널");
 
   await dock(page).getByRole("button", { name: "서버" }).click();
   await expect(windows(page)).toHaveCount(2);
@@ -42,10 +42,10 @@ test("applications open in windows, and the one touched last is in front", async
   await expect(dock(page).getByRole("button", { name: "파일" })).toHaveAttribute("data-open", "false");
 
   // What shows of the window behind is enough to take hold of it.
-  await win(page, "오늘").click({ position: { x: 10, y: 120 } });
-  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+  await win(page, "터미널").click({ position: { x: 10, y: 120 } });
+  await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
   await expect(win(page, "서버")).toHaveAttribute("data-front", "false");
-  await expect(bar(page)).toContainText("오늘");
+  await expect(bar(page)).toContainText("터미널");
 
   // The icon of an application that has a window shows that window, and opens no second one.
   await dock(page).getByRole("button", { name: "서버" }).click();
@@ -55,7 +55,6 @@ test("applications open in windows, and the one touched last is in front", async
 
 test("a window is a place of its own: a terminal in one, files in another", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
-  await dock(page).getByRole("button", { name: "터미널" }).click();
   await win(page, "터미널").getByRole("link", { name: /main/ }).first().click();
   const term = win(page, "main");
   await expect(term.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
@@ -69,12 +68,12 @@ test("a window is a place of its own: a terminal in one, files in another", asyn
   await expect(win(page, "파일")).toHaveAttribute("data-front", "true");
   // The terminal behind it is still the same terminal.
   await expect(term).toContainText("in-window-14");
-  await expect(windows(page)).toHaveCount(3);
+  await expect(windows(page)).toHaveCount(2);
 });
 
 test("a window is moved, resized, filled, put away and closed", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
-  const today = win(page, "오늘");
+  const today = win(page, "터미널");
   const before = await box(today);
   const title = today.locator(".win-title");
   const grip = (await title.boundingBox())!;
@@ -105,13 +104,13 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
 
   await today.getByRole("button", { name: "최소화" }).click();
   await expect(today).toBeHidden();
-  await expect(dock(page).getByRole("button", { name: "오늘" })).toHaveAttribute("data-open", "true");
-  await dock(page).getByRole("button", { name: "오늘" }).click();
+  await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "true");
+  await dock(page).getByRole("button", { name: "터미널" }).click();
   await expect(today).toBeVisible();
 
   await today.getByRole("button", { name: "닫기" }).click();
   await expect(windows(page)).toHaveCount(0);
-  await expect(dock(page).getByRole("button", { name: "오늘" })).toHaveAttribute("data-open", "false");
+  await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "false");
 });
 
 test("the windows are there again after a reload, and an address opens its window", async ({ lab, signedIn: page }) => {
@@ -191,12 +190,12 @@ test("the menu bar has what the window in front can do, each with its key", asyn
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await menu(page, "창").click();
-  await item(page, "오늘").click();
-  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+  await item(page, "터미널").click();
+  await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
 
   // The keys do what the menu does.
   await page.keyboard.press("Control+Alt+KeyM");
-  await expect(win(page, "오늘")).toBeHidden();
+  await expect(win(page, "터미널")).toBeHidden();
   await expect(front).toHaveAccessibleName("서버");
   await page.keyboard.press("Control+Alt+KeyF");
   await expect(front).toHaveAttribute("data-full", "true");
@@ -233,13 +232,13 @@ test("all windows show at once, and the one touched comes forward", async ({ lab
   await expect(area).toHaveAttribute("data-overview", "true");
   // Every window is there, the one put away too, and none covers another.
   const boxes = [];
-  for (const name of ["오늘", "서버", "설정"]) boxes.push(await box(win(page, name)));
+  for (const name of ["터미널", "서버", "설정"]) boxes.push(await box(win(page, name)));
   for (const [index, one] of boxes.entries())
     for (const other of boxes.slice(index + 1)) expect(one.x + one.width <= other.x + 1 || other.x + other.width <= one.x + 1 || one.y + one.height <= other.y + 1 || other.y + other.height <= one.y + 1).toBe(true);
 
-  await win(page, "오늘").click();
+  await win(page, "터미널").click();
   await expect(area).not.toHaveAttribute("data-overview", "true");
-  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+  await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
   await expect(win(page, "설정")).toBeHidden();
 
   // The key opens it and Escape leaves everything as it was.
@@ -247,7 +246,7 @@ test("all windows show at once, and the one touched comes forward", async ({ lab
   await expect(area).toHaveAttribute("data-overview", "true");
   await page.keyboard.press("Escape");
   await expect(area).not.toHaveAttribute("data-overview", "true");
-  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+  await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
 });
 
 test("search finds applications, windows and sessions", async ({ lab, signedIn: page }) => {
@@ -270,9 +269,9 @@ test("search finds applications, windows and sessions", async ({ lab, signedIn: 
 
   // A window that is open is found by its name and brought forward, not opened again.
   await page.keyboard.press("Control+Alt+KeyK");
-  await search.getByRole("combobox").fill("오늘");
-  await search.getByRole("option", { name: /오늘/ }).first().click();
-  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+  await search.getByRole("combobox").fill("터미널");
+  await search.getByRole("option", { name: /터미널/ }).first().click();
+  await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
   await expect(windows(page)).toHaveCount(2);
 });
 
@@ -292,7 +291,7 @@ test("what the review tools have open is in the Dock, and opens in a window of i
     await expect(icon).toHaveAttribute("data-open", "true");
     await expect(bar(page)).toContainText("검토");
     // Its icon again is the same window, not a second one.
-    await dock(page).getByRole("button", { name: "오늘" }).click();
+    await dock(page).getByRole("button", { name: "터미널" }).click();
     await icon.click();
     await expect(win(page, "main.tex")).toHaveCount(1);
     await expect(win(page, "main.tex")).toHaveAttribute("data-front", "true");
@@ -307,9 +306,35 @@ test("a wide screen is a desktop from the start, and the side menu can be had in
   await lab.signIn(page);
   await page.goto(lab.url);
   await expect(dock(page)).toBeVisible();
+  // It starts with the sessions; there is no screen before them.
+  await expect(win(page, "터미널").getByRole("heading", { name: "세션" })).toBeVisible();
   await dock(page).getByRole("button", { name: "설정" }).click();
   await win(page, "설정").getByRole("combobox", { name: "화면 구성" }).selectOption("classic");
   await expect(dock(page)).toHaveCount(0);
   await expect(page.getByRole("link", { name: "검토", exact: true })).toBeVisible();
   await context.close();
+});
+
+test("every icon of the Dock says what it is", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  for (const name of ["터미널", "파일", "서버", "검토", "논문", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
+});
+
+test("a window that fills the screen has it to itself: the Dock goes and comes back at the edge", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const term = win(page, "터미널");
+  const screen = page.viewportSize()!;
+  await term.getByRole("button", { name: "전체 화면" }).click();
+  await expect(dock(page)).not.toBeInViewport();
+  // The window reaches the bottom of the screen.
+  await expect.poll(async () => Math.round((await box(term)).y + (await box(term)).height)).toBe(screen.height);
+
+  // The pointer at the bottom edge brings the Dock up; away from it, it goes again.
+  await page.mouse.move(screen.width / 2, screen.height - 1);
+  await expect(dock(page)).toBeInViewport();
+  await page.mouse.move(screen.width / 2, screen.height / 2);
+  await expect(dock(page)).not.toBeInViewport();
+
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(dock(page)).toBeInViewport();
 });

@@ -5,7 +5,7 @@ const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
 
 it("knows which application a place belongs to", () => {
-  expect(appOf("/")).toBe("today");
+  expect(appOf("/")).toBe("terminal");
   expect(appOf("/sessions")).toBe("terminal");
   expect(appOf("/s/main?view=term")).toBe("terminal");
   expect(appOf("/files/view?path=/a/settings")).toBe("files");
@@ -13,7 +13,7 @@ it("knows which application a place belongs to", () => {
   expect(appOf("/reviews/open?port=1")).toBe("reviews");
   expect(appOf("/papers/view?path=x")).toBe("papers");
   expect(appOf("/settings")).toBe("settings");
-  expect(appOf("/nowhere")).toBe("today");
+  expect(appOf("/nowhere")).toBe("terminal");
 });
 
 it("opens a window in front, inside the screen, a little off the one before", () => {

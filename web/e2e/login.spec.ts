@@ -7,8 +7,8 @@ test("first visit asks for a setup code, then the password signs in", async ({ l
   await page.getByLabel("설정 코드").fill(lab.setupCode());
   await page.getByLabel("새 비밀번호").fill(PASSWORD);
   await page.getByRole("button", { name: "비밀번호 정하기" }).click();
-  await expect(page.getByRole("heading", { name: "오늘" })).toBeVisible();
-  await expect(page).toHaveURL(lab.url + "/");
+  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
+  await expect(page).toHaveURL(lab.url + "/sessions");
 });
 
 test("a short password is refused with the reason, and the code still works", async ({ lab, page }) => {
@@ -20,7 +20,7 @@ test("a short password is refused with the reason, and the code still works", as
   await expect(page.getByRole("alert")).toContainText("10자");
   await page.getByLabel("새 비밀번호").fill(PASSWORD);
   await page.getByRole("button", { name: "비밀번호 정하기" }).click();
-  await expect(page.getByRole("heading", { name: "오늘" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
 });
 
 test("wrong password shows a message and keeps what was typed", async ({ lab, page, context }) => {
@@ -34,7 +34,7 @@ test("wrong password shows a message and keeps what was typed", async ({ lab, pa
   await expect(page.getByLabel("비밀번호", { exact: true })).toHaveValue("not the password");
   await page.getByLabel("비밀번호", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "로그인" }).click();
-  await expect(page.getByRole("heading", { name: "오늘" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
 });
 
 test("remember me keeps the sign-in across a browser restart", async ({ lab, page, context, browser }) => {
@@ -44,7 +44,7 @@ test("remember me keeps the sign-in across a browser restart", async ({ lab, pag
   await page.getByLabel("비밀번호", { exact: true }).fill(PASSWORD);
   await expect(page.getByLabel("이 기기에서 로그인 유지")).toBeChecked();
   await page.getByRole("button", { name: "로그인" }).click();
-  await expect(page.getByRole("heading", { name: "오늘" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
   const cookie = (await context.cookies()).find((c) => c.name === "labdeck_session")!;
   expect(cookie.httpOnly).toBe(true);
   expect(cookie.sameSite).toBe("Strict");
@@ -53,7 +53,7 @@ test("remember me keeps the sign-in across a browser restart", async ({ lab, pag
   const later = await browser.newContext({ storageState: await context.storageState() });
   const reopened = await later.newPage();
   await reopened.goto(lab.url);
-  await expect(reopened.getByRole("heading", { name: "오늘" })).toBeVisible();
+  await expect(reopened.getByRole("heading", { name: "세션" })).toBeVisible();
   await later.close();
 });
 
@@ -65,7 +65,7 @@ test("forgotten password leads to the setup code form", async ({ lab, page, cont
   await page.getByLabel("설정 코드").fill(lab.setupCode());
   await page.getByLabel("새 비밀번호").fill("a brand new password");
   await page.getByRole("button", { name: "비밀번호 정하기" }).click();
-  await expect(page.getByRole("heading", { name: "오늘" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
 });
 
 test("logout returns to the login screen", async ({ lab, signedIn: page }) => {
@@ -139,7 +139,7 @@ test("every control is at least 44 pixels tall", async ({ signedIn: page }) => {
 });
 
 test("a lost connection shows a notice and recovers by itself", async ({ lab, signedIn: page }) => {
-  await expect(page.getByRole("heading", { name: "오늘" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
   lab.stopServer();
   await expect(page.getByText("다시 연결하는 중")).toBeVisible();
   await lab.start();

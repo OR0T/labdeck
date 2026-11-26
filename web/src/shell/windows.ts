@@ -1,7 +1,7 @@
 // The windows of the desktop: which are open, where, and in what order. Plain values and
 // functions from one state to the next, so the same rules hold for a mouse, a finger and a key.
 
-export type App = "today" | "terminal" | "files" | "machine" | "reviews" | "papers" | "settings";
+export type App = "terminal" | "files" | "machine" | "reviews" | "papers" | "settings";
 
 export interface Win {
   id: number;
@@ -42,7 +42,7 @@ const PREFIXES: [string, App][] = [["/sessions", "terminal"], ["/s/", "terminal"
 
 export function appOf(path: string): App {
   const place = path.split("?")[0];
-  return PREFIXES.find(([prefix]) => place === prefix || place.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`))?.[1] ?? "today";
+  return PREFIXES.find(([prefix]) => place === prefix || place.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`))?.[1] ?? "terminal";
 }
 
 /** The window in front, if any is on the screen. */

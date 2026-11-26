@@ -57,9 +57,6 @@ export function WideShell() {
             ⇤
           </button>
         </div>
-        <NavLink className="nav" to="/" end>
-          {strings.nav.today}
-        </NavLink>
         <NavLink className="nav" to="/sessions">
           {strings.nav.sessions}
         </NavLink>

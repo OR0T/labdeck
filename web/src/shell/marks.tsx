@@ -4,12 +4,6 @@ import "./marks.css";
 
 /** Each application's mark, drawn for labdeck: simple strokes on its own colour. */
 const MARKS: Record<App, ReactNode> = {
-  today: (
-    <>
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" />
-    </>
-  ),
   terminal: <path d="M5 8l4 4-4 4M12 16h7" />,
   files: <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
   machine: <path d="M5 19V11M10 19V5M15 19v-6M20 19V8" />,

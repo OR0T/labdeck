@@ -96,8 +96,8 @@ test.describe("wide screens", () => {
     await page.goto(`${lab.url}/s/main`);
     await page.getByRole("button", { name: "paper 옆에 열기" }).click();
     await expect(columns(page)).toHaveCount(2);
-    await page.getByRole("link", { name: "오늘" }).click();
-    await expect(page.getByRole("heading", { name: "오늘" })).toBeVisible();
+    await page.getByRole("link", { name: "서버", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "서버" })).toBeVisible();
     await page.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "main", exact: true }).click();
     await expect(columns(page)).toHaveCount(2);
   });

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { age, append, expect, say, test } from "./fixtures";
+import { append, expect, say, test } from "./fixtures";
 
 async function longPress(page: Page, target: Locator) {
   const box = (await target.boundingBox())!;
@@ -8,38 +8,6 @@ async function longPress(page: Page, target: Locator) {
   await page.waitForTimeout(700);
   await page.mouse.up();
 }
-
-test("today shows waiting panes first and opens their conversation", async ({ lab, signedIn: page }) => {
-  const transcript = lab.claude("main:0.0");
-  append(transcript, say.user("실험을 돌려 주세요"), say.question("q1", "같은 시드로 다시 돌릴까요?", ["예", "아니오"]));
-  const waiting = page.getByRole("region", { name: "내 답을 기다림" });
-  await expect(waiting.getByText("main")).toBeVisible();
-  await expect(waiting.getByText("같은 시드로 다시 돌릴까요?")).toBeVisible();
-  await waiting.getByRole("link").first().click();
-  await expect(page).toHaveURL(/\/s\/main/);
-  const pane = lab.tmux("display-message", "-p", "-t", "main:0.0", "#{pane_id}");
-  await expect(page.getByTestId("conversation")).toHaveAttribute("data-pane", pane);
-});
-
-test("today lists what finished recently", async ({ lab, signedIn: page }) => {
-  const transcript = lab.claude("main:0.0", { status: "idle" });
-  append(transcript, say.user("표를 만들어 주세요"), say.assistant("표를 만들었습니다."));
-  age(transcript, 60);
-  const finished = page.getByRole("region", { name: "최근 끝난 것" });
-  await expect(finished.getByText("표를 만들었습니다.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "내 답을 기다림" })).toHaveCount(0);
-});
-
-test("today hides empty groups and shows an empty state", async ({ lab, signedIn: page }) => {
-  await expect(page.getByRole("region", { name: "최근 세션" }).getByText("main")).toBeVisible();
-  await expect(page.getByRole("region", { name: "내 답을 기다림" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "최근 끝난 것" })).toHaveCount(0);
-  lab.tmux("kill-server");
-  await expect(page.getByText("기다리는 일이 없습니다")).toBeVisible();
-  await expect(page.getByRole("region", { name: "최근 세션" })).toHaveCount(0);
-  await page.getByRole("link", { name: "세션 보기" }).click();
-  await expect(page).toHaveURL(/\/sessions$/);
-});
 
 test("the session list is dense and searchable", async ({ lab, signedIn: page }) => {
   for (const name of ["paper-draft", "train-run", "notes"]) {
