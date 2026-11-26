@@ -112,9 +112,14 @@ export function PaneScreen(props: Props) {
     capture.setAttribute("aria-label", t.capture);
     for (const [name, value] of [["autocapitalize", "off"], ["autocorrect", "off"], ["autocomplete", "off"], ["spellcheck", "false"]]) capture.setAttribute(name, value);
     term.element!.append(capture);
+    /** What is typed goes to the prompt, so the prompt is shown: back from wherever the wheel went. */
+    const say = (text: string) => {
+      term.scrollToBottom();
+      link.send(bytes(text));
+    };
     const typing = wireTyping(capture, {
       direct: () => true,
-      send: (text) => link.send(bytes(text)),
+      send: say,
       ctrl: () => now.current.ctrl(),
       ctrlUsed: () => now.current.ctrlUsed(),
       applicationCursor: () => term.modes.applicationCursorKeysMode,
@@ -211,7 +216,7 @@ export function PaneScreen(props: Props) {
       onConnection() {},
     });
     handle.current = {
-      send: (text) => link.send(bytes(text)),
+      send: say,
       flush: () => typing.flush(),
       applicationCursor: () => term.modes.applicationCursorKeysMode,
       focus: toCapture,
@@ -224,6 +229,23 @@ export function PaneScreen(props: Props) {
       if (term.options.fontFamily !== terminalFont()) term.options.fontFamily = terminalFont();
     };
     window.addEventListener(THEME_CHANGED, recolour);
+
+    // The wheel moves through what scrolled away by as many lines as it was turned. The
+    // emulator's own reckoning moves a line or two for a whole turn on a dense screen. A
+    // program that reads the mouse, or has the whole screen, keeps getting the wheel itself.
+    let turned = 0;
+    const onWheel = (wheel: WheelEvent) => {
+      if (term.buffer.active.type !== "normal" || term.modes.mouseTrackingMode !== "none" || wheel.ctrlKey || wheel.deltaY === 0) return;
+      const line = cell()?.h ?? fontSize;
+      turned += wheel.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? wheel.deltaY / line : wheel.deltaMode === WheelEvent.DOM_DELTA_LINE ? wheel.deltaY : wheel.deltaY * term.rows;
+      const lines = Math.trunc(turned);
+      turned -= lines;
+      if (lines !== 0) term.scrollLines(lines);
+      wheel.preventDefault();
+      wheel.stopPropagation();
+    };
+    // Before the emulator's own listeners, which are further in.
+    element.addEventListener("wheel", onWheel, { capture: true, passive: false });
 
     const typed = term.onData((text) => link.send(bytes(text)));
     const binary = term.onBinary((text) => link.send(Uint8Array.from(text, (ch) => ch.charCodeAt(0))));
@@ -254,6 +276,7 @@ export function PaneScreen(props: Props) {
       binary.dispose();
       moved.dispose();
       element.removeEventListener("click", toCapture);
+      element.removeEventListener("wheel", onWheel, { capture: true });
       typing.dispose();
       handle.current = null;
       current.current = null;

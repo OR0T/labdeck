@@ -352,3 +352,27 @@ test("the raw design looks like the Mac's own tools and is remembered", async ({
   await expect(root).toHaveAttribute("data-design", "labdeck");
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(15, 20, 24)");
 });
+
+test("the mouse wheel goes back through what scrolled away, as far as it was turned", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/s/main?view=term`);
+  const term = page.getByTestId("terminal");
+  await expect(term).toHaveAttribute("data-cols", /\d+/);
+  await term.locator(".xterm-screen").click();
+  await page.keyboard.type("seq 1 300");
+  await page.keyboard.press("Enter");
+  await expect(term.locator(".xterm-rows")).toContainText("300");
+  const first = async () => Number((await term.locator(".xterm-rows > div").first().innerText()).trim());
+  const rows = Number(await term.getAttribute("data-rows"));
+  const cell = (await term.locator(".xterm-screen").boundingBox())!.height / rows;
+  const before = await first();
+  // The browser scales what a real wheel tells by the screen's density, so the turn is told here as the page hears it.
+  const wheel = (deltaY: number) => term.locator(".xterm-screen").evaluate((screen, by) => void screen.dispatchEvent(new WheelEvent("wheel", { deltaY: by, bubbles: true, cancelable: true })), deltaY);
+  // One turn of ten lines' height is ten lines.
+  await wheel(-10 * cell);
+  await expect.poll(first).toBe(before - 10);
+  await wheel(4 * cell);
+  await expect.poll(first).toBe(before - 6);
+  // Typing comes back to where the prompt is.
+  await page.keyboard.type("x");
+  await expect.poll(first).toBeGreaterThanOrEqual(before);
+});
