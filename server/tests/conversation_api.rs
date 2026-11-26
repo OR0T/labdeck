@@ -436,3 +436,25 @@ async fn commands_lists_project_user_plugin_and_builtin_entries() {
     let gone: Vec<Value> = w.client.get(w.pane_url("%999", "commands")).send().await.unwrap().json().await.unwrap();
     assert!(gone.iter().all(|c| c["source"] != "project"), "a pane that is gone still gets the user's commands");
 }
+
+#[tokio::test]
+async fn the_mode_is_read_from_the_screen_of_a_claude_pane() {
+    let w = &world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    w.claude(pane_pid, 4242, "idle");
+    let mode = |pane: String| async move { w.client.get(w.pane_url(&pane, "mode")).send().await.unwrap().json::<Value>().await.unwrap() };
+    assert_eq!(mode(pane.clone()).await, json!({"mode": "default"}));
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "  ⏸ plan mode on (shift+tab to cycle)"]);
+    w.tmux.run(&["send-keys", "-t", &pane, "Enter"]);
+    w.tmux.wait_for(&pane, "plan mode on");
+    assert_eq!(mode(pane.clone()).await, json!({"mode": "plan"}));
+
+    // A pane without Claude Code has no mode, whatever its screen says.
+    let (shell, _) = w.pane("s", "cat");
+    w.tmux.run(&["send-keys", "-t", &shell, "-l", "plan mode on"]);
+    w.tmux.run(&["send-keys", "-t", &shell, "Enter"]);
+    w.tmux.wait_for(&shell, "plan mode on");
+    assert_eq!(mode(shell).await, json!({"mode": null}));
+    let anonymous = common::client().get(w.pane_url(&pane, "mode")).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+}

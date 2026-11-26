@@ -91,6 +91,16 @@ pub fn has_menu(screen: &str) -> bool {
         && tail.iter().any(|l| l.trim_start().starts_with('❯') && numbered(l))
 }
 
+/// The mode Claude Code says it is in, read from the line under its input box.
+pub fn mode(screen: &str) -> &'static str {
+    let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(6)..].join("\n").to_lowercase();
+    [("plan mode on", "plan"), ("accept edits on", "accept"), ("auto mode on", "auto"), ("bypass permissions on", "bypass")]
+        .into_iter()
+        .find(|(says, _)| tail.contains(says))
+        .map_or("default", |(_, mode)| mode)
+}
+
 /// `quiet` is how many seconds ago the transcript was last written to.
 pub fn decide(last: LastKind, quiet: i64, session_status: Option<&str>, screen_has_menu: bool) -> State {
     const SETTLED: i64 = 5;
@@ -153,5 +163,21 @@ mod tests {
         assert_eq!(decide(User, 10, Some("idle"), false), State::Working);
         assert_eq!(decide(User, 60, Some("idle"), false), State::Done, "interrupted and left alone");
         assert_eq!(decide(Nothing, 60, Some("idle"), false), State::Done, "a fresh session waiting for its first prompt");
+    }
+
+    #[test]
+    fn the_mode_is_what_the_line_under_the_input_says() {
+        let screen = |footer: &str| format!("some answer\n\n────────\n❯ \n────────\n  {footer}\n");
+        assert_eq!(mode(&screen("⏸ plan mode on (shift+tab to cycle)")), "plan");
+        assert_eq!(mode(&screen("⏵⏵ accept edits on (shift+tab to cycle)")), "accept");
+        assert_eq!(mode(&screen("⏵⏵ auto mode on (shift+tab to cycle) · 2 shells")), "auto");
+        assert_eq!(mode(&screen("⏵⏵ bypass permissions on (shift+tab to cycle)")), "bypass");
+        // A narrow pane leaves the hint out.
+        assert_eq!(mode(&screen("⏸ plan mode on")), "plan");
+        assert_eq!(mode(&screen("? for shortcuts")), "default");
+        assert_eq!(mode(""), "default");
+        // Only the bottom of the screen counts: an answer may talk about modes.
+        let talk = format!("turn plan mode on (shift+tab to cycle) to try it\n{}", "more of the answer\n".repeat(12));
+        assert_eq!(mode(&format!("{talk}❯ \n  ? for shortcuts\n")), "default");
     }
 }

@@ -259,3 +259,18 @@ test("a slash suggests commands and a tap completes the name", async ({ lab, sig
   await page.keyboard.type("지금");
   await expect(box(page)).toHaveValue("/deploy-staging 지금");
 });
+
+test("the mode button says which mode Claude Code is in", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.assistant("작업 중입니다."));
+  lab.tmux("send-keys", "-t", "main:0.0", "cat", "Enter");
+  await open(lab, page);
+  const button = page.getByRole("button", { name: "모드 바꾸기" });
+  await expect(button).toHaveText("모드 · 기본");
+  await expect(button).toHaveAttribute("data-mode", "default");
+  // Claude Code says its mode under the input box; changed there, it shows here by itself.
+  lab.tmux("send-keys", "-t", "main:0.0", "-l", "  ⏸ plan mode on (shift+tab to cycle)");
+  lab.tmux("send-keys", "-t", "main:0.0", "Enter");
+  await expect(button).toHaveText("모드 · 계획");
+  await expect(button).toHaveAttribute("data-mode", "plan");
+  await expect(button).toHaveAccessibleName("모드 바꾸기 (지금: 계획)");
+});

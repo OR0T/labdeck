@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/panes/{pane}/conversation", get(conversation))
         .route("/api/panes/{pane}/message", post(message))
         .route("/api/panes/{pane}/keys", post(keys))
+        .route("/api/panes/{pane}/mode", get(mode))
         .route("/api/panes/{pane}/commands", get(commands))
 }
 
@@ -121,6 +122,15 @@ async fn keys(
     }
     ops::send_key(&state.tmux, &pane, key).await.map_err(tmux_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The mode Claude Code shows under its input box; none where no Claude Code runs.
+async fn mode(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>) -> Json<Value> {
+    if claude::inspect(&state, &pane).await.is_none() {
+        return Json(json!({"mode": null}));
+    }
+    let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.unwrap_or_default();
+    Json(json!({"mode": claude::status::mode(&screen)}))
 }
 
 /// What can follow a slash in a message to the session in this pane.

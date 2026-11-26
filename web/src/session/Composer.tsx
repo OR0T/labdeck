@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { api, ApiError, idPath, type AgentState } from "../api";
 import { readPref, removePref, writePref } from "../prefs";
@@ -30,6 +30,17 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
   const latest = useRef(text);
   latest.current = text;
   const wide = useWide();
+  /** The mode Claude Code shows under its own input box: it can be changed there as well. */
+  const [mode, setMode] = useState<string | null>(null);
+  const readMode = useCallback(() => {
+    if (document.visibilityState === "visible") api.get<{ mode: string | null }>(`/api/panes/${idPath(pane)}/mode`).then((now) => setMode(now.mode), () => {});
+  }, [pane]);
+  useEffect(() => {
+    setMode(null);
+    readMode();
+    const timer = setInterval(readMode, 3000);
+    return () => clearInterval(timer);
+  }, [readMode]);
 
   // Grows with the text, from one line up to eight, then scrolls inside.
   useLayoutEffect(() => {
@@ -120,6 +131,8 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
     setError("");
     try {
       await api.post(`/api/panes/${idPath(pane)}/keys`, { key: name });
+      // Claude Code redraws its line a moment after the key.
+      if (name === "shift-tab") for (const wait of [250, 800]) setTimeout(readMode, wait);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
     }
@@ -184,7 +197,13 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
       </div>
       <div className="composer-keys">
         <button onClick={() => key_("escape")}>{t.stop}</button>
-        <button onClick={() => key_("shift-tab")}>{t.mode}</button>
+        {mode && t.modes[mode] ? (
+          <button className="composer-mode" data-mode={mode} aria-label={t.modeNow(t.modes[mode])} onClick={() => key_("shift-tab")}>
+            {t.modeShort} · {t.modes[mode]}
+          </button>
+        ) : (
+          <button onClick={() => key_("shift-tab")}>{t.mode}</button>
+        )}
         <button disabled={!!attaching} onClick={() => picker.current?.click()}>
           {t.attach}
         </button>

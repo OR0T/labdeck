@@ -384,6 +384,14 @@
   font-size: 13px;
   font-weight: 700;
 }
+/* Any mode but the usual one is worth a glance before sending. */
+.composer-keys .composer-mode:not([data-mode="default"]) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.composer-keys .composer-mode[data-mode="bypass"] {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
 .slash-list {
   display: flex;
   flex-direction: column;
