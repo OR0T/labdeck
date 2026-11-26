@@ -23,7 +23,7 @@ export const strings = {
     all: "모든 창",
     search: "검색",
     searchHint: "앱, 창, 세션, 논문",
-    kinds: { window: "열린 창", app: "앱", session: "세션", paper: "논문" },
+    kinds: { window: "열린 창", app: "앱", session: "세션", review: "검토", paper: "논문" },
     nothing: "찾은 것이 없습니다.",
   },
   login: {

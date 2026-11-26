@@ -9,7 +9,7 @@ import "./reviews.css";
 const t = strings.reviews;
 const EVERY_MS = 10_000;
 
-interface Item {
+export interface Item {
   name: string;
   id: string | null;
   layout: string | null;
@@ -17,7 +17,7 @@ interface Item {
   busy: boolean;
   path: string;
 }
-interface Review {
+export interface Review {
   tool: string;
   title: string;
   kind: string;

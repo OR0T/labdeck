@@ -353,6 +353,24 @@
   --mark-a: #a3adb7;
   --mark-b: #66717c;
 }
+.doc-mark {
+  --mark-a: #b9a3f3;
+  --mark-b: #6a4bd0;
+  font-family: var(--font-num);
+  font-size: 22px;
+  font-weight: 700;
+  border-radius: 9px 9px 13px 13px;
+}
+.doc-mark[data-kind="paper"] {
+  --mark-a: #f3a3a3;
+  --mark-b: #c8443f;
+}
+.dock-rule {
+  align-self: stretch;
+  width: 1px;
+  margin: 4px 2px;
+  background: var(--line);
+}
 @media (prefers-reduced-motion: reduce) {
   .dock button,
   .win {

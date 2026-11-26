@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test, type Lab } from "./fixtures";
 
@@ -272,4 +274,29 @@ test("search finds applications, windows and sessions", async ({ lab, signedIn: 
   await search.getByRole("option", { name: /오늘/ }).first().click();
   await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
   await expect(windows(page)).toHaveCount(2);
+});
+
+test("what the review tools have open is in the Dock, and opens in a window of its own", async ({ lab, signedIn: page }) => {
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", request.url === "/paper" ? "application/json" : "text/html");
+    response.end(request.url === "/paper" ? JSON.stringify({ main_file: "main.tex", watch_dir: "/work/p", compiling: false, comments: { open: 0, resolved: 0, archived: 0, stale: 0 } }) : "<h1>paper</h1>");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    lab.review(100, "tex-mcp", (server.address() as AddressInfo).port);
+    await desktop(lab, page);
+    const icon = dock(page).getByRole("button", { name: "main.tex" });
+    await expect(icon).toHaveAttribute("data-open", "false");
+    await icon.click();
+    await expect(win(page, "main.tex")).toHaveAttribute("data-front", "true");
+    await expect(icon).toHaveAttribute("data-open", "true");
+    await expect(bar(page)).toContainText("검토");
+    // Its icon again is the same window, not a second one.
+    await dock(page).getByRole("button", { name: "오늘" }).click();
+    await icon.click();
+    await expect(win(page, "main.tex")).toHaveCount(1);
+    await expect(win(page, "main.tex")).toHaveAttribute("data-front", "true");
+  } finally {
+    server.close();
+  }
 });

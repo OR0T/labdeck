@@ -7,6 +7,7 @@ import { HostContext } from "../host";
 import { useUsage } from "../machine/usage";
 import { readPref, writePref } from "../prefs";
 import type { Library } from "../papers/Papers";
+import { openPath, type Review } from "../reviews/Reviews";
 import { screenRoutes } from "../screens/routes";
 import { waitingAgent } from "../screens/Sessions";
 import { sessionPath } from "../session/select";
@@ -25,6 +26,9 @@ const HOME: Record<App, string> = { today: "/", terminal: "/sessions", files: "/
 const APPS = Object.keys(HOME) as App[];
 /** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
 const EDGE = 6;
+/** What the review tools have open is asked for this often, and this many of them fit in the Dock. */
+const TOOLS_EVERY_MS = 10_000;
+const TOOLS_MOST = 6;
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
@@ -72,6 +76,8 @@ function titleOf(path: string): string {
   if (session) return decodeURIComponent(session);
   const file = new URLSearchParams(query).get("path");
   if (file && (place === "/files/view" || place === "/papers/view")) return baseName(file);
+  const review = place === "/reviews/open" && new URLSearchParams(query).get("name");
+  if (review) return review;
   return t.apps[appOf(path)];
 }
 
@@ -322,6 +328,23 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     });
   const closeSearch = useCallback(() => setSearching(false), []);
 
+  // What the review tools have open: each is in the Dock beside the applications.
+  const [reviews, setReviews] = useState<Review[]>([]);
+  useEffect(() => {
+    let over = false;
+    const ask = () => document.visibilityState === "visible" && void api.get<Review[]>("/api/reviews").then((found) => !over && setReviews(found), () => undefined);
+    ask();
+    const timer = setInterval(ask, TOOLS_EVERY_MS);
+    return () => {
+      over = true;
+      clearInterval(timer);
+    };
+  }, []);
+  const docs = reviews
+    .flatMap((review) => (review.items.length > 0 ? review.items.map((item) => ({ review, name: item.name, path: item.path })) : [{ review, name: review.title, path: "/" }]))
+    .slice(0, TOOLS_MOST)
+    .map((doc) => ({ ...doc, to: openPath(doc.review.port, doc.name, doc.path) }));
+
   /** What the window menu and its keys do, to the window in front. */
   const act = (what: Act) => {
     if (!area) return;
@@ -365,6 +388,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         ...state.windows.map((win): Found => ({ label: titleOf(win.path), kind: "window", run: () => change((now) => desk.front(now, win.id)) })),
         ...APPS.map((app): Found => ({ label: t.apps[app], kind: "app", run: () => show(HOME[app]) })),
         ...(snapshot?.sessions ?? []).map((session): Found => ({ label: session.name, kind: "session", run: () => show(sessionPath(session.name)) })),
+        ...docs.map((doc): Found => ({ label: doc.name, kind: "review", run: () => show(doc.to) })),
         ...papers.map((paper): Found => ({ label: paper.name, kind: "paper", run: () => show(`/papers/view?path=${encodeURIComponent(paper.path)}`) })),
       ]
     : [];
@@ -443,6 +467,14 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
             onClick={() => area && change((now) => desk.activate(now, app, HOME[app], area))}
           >
             <Mark app={app} />
+          </button>
+        ))}
+        {docs.length > 0 && <span className="dock-rule" aria-hidden="true" />}
+        {docs.map((doc) => (
+          <button key={doc.to} aria-label={doc.name} title={`${doc.name} · ${doc.review.title}`} data-open={state.windows.some((win) => win.path === doc.to)} onClick={() => show(doc.to)}>
+            <span className="app-mark doc-mark" data-kind={doc.review.kind} aria-hidden="true">
+              {doc.review.tool.slice(0, 1).toUpperCase()}
+            </span>
           </button>
         ))}
       </nav>
