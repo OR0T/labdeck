@@ -88,6 +88,7 @@ impl ServeArgs {
             home: config::home(),
             upload_limit: config::UPLOAD_LIMIT,
             nvidia_smi: config::find_nvidia_smi(),
+            agy: config::find_agy(),
             gpu_wait: config::GPU_WAIT,
             disks: config::default_disks(),
             sample_gap: config::SAMPLE_GAP,

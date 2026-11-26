@@ -67,7 +67,7 @@ export class Lab {
         "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir,
       ],
       // Its own home, so the file browser never starts in the real one.
-      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi() } },
+      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi(), LABDECK_AGY: "" } },
     );
     for (let attempt = 0; attempt < 100; attempt++) {
       try {
@@ -126,6 +126,12 @@ export class Lab {
   gpus(gpus: string, apps = "") {
     writeFileSync(join(this.dir, "smi", "gpus"), gpus);
     writeFileSync(join(this.dir, "smi", "apps"), apps);
+  }
+
+  /** Writes a file of the made-up home folder. */
+  inHome(name: string, text: string) {
+    mkdirSync(dirname(join(this.home, name)), { recursive: true });
+    writeFileSync(join(this.home, name), text);
   }
 
   /** Writes a file of the made-up /proc. */

@@ -15,6 +15,8 @@ pub struct Config {
     pub upload_limit: u64,
     /// The `nvidia-smi` to ask about GPUs, if the machine has one.
     pub nvidia_smi: Option<PathBuf>,
+    /// Antigravity's `agy`, asked how much of its quota is used, if it is installed.
+    pub agy: Option<PathBuf>,
     /// How long `nvidia-smi` may take before the answer goes out without GPUs.
     pub gpu_wait: std::time::Duration,
     /// Folders whose file systems are reported.
@@ -41,6 +43,15 @@ pub fn find_nvidia_smi() -> Option<PathBuf> {
         return (!given.is_empty()).then(|| PathBuf::from(given));
     }
     std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join("nvidia-smi")).find(|path| path.is_file())
+}
+
+/// `LABDECK_AGY` if set (empty means none), else the first `agy` on `PATH`, else `~/.local/bin/agy`.
+pub fn find_agy() -> Option<PathBuf> {
+    if let Some(given) = std::env::var_os("LABDECK_AGY") {
+        return (!given.is_empty()).then(|| PathBuf::from(given));
+    }
+    let dirs = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&dirs).chain([home().join(".local/bin")]).map(|dir| dir.join("agy")).find(|path| path.is_file())
 }
 
 /// The system disk, where everyone's home lives, and the user's own work folder (often a disk

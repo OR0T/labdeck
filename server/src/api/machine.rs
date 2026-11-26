@@ -14,12 +14,22 @@ use crate::machine;
 const ALIVE_LIMIT: usize = 50;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/machine", get(sample)).route("/api/machine/alive", post(alive))
+    Router::new().route("/api/machine", get(sample)).route("/api/machine/alive", post(alive)).route("/api/usage", get(usage))
 }
 
 async fn sample(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {
     let sample = state.machine.sample(&state).await;
     Json(serde_json::to_value(&*sample).unwrap_or(Value::Null))
+}
+
+/// How much of the user's AI subscriptions is used.
+async fn usage(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {
+    let now = state.clock.now();
+    let home = state.config.home.clone();
+    let read = tokio::task::spawn_blocking(move || [crate::usage::claude(&home, now), crate::usage::codex(&home, now)]);
+    let mut tools: Vec<crate::usage::Tool> = read.await.map(|found| found.into_iter().flatten().collect()).unwrap_or_default();
+    tools.extend(crate::usage::antigravity(&state, now));
+    Json(json!({"tools": tools}))
 }
 
 #[derive(Deserialize)]

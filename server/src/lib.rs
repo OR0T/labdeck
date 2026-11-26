@@ -16,4 +16,5 @@ pub mod store;
 pub mod supervise;
 pub mod term;
 pub mod tools;
+pub mod usage;
 pub mod tmux;

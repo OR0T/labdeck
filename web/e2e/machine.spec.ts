@@ -33,6 +33,43 @@ test("shows how much swap is used, and nothing on a machine without swap", async
   await expect(use.getByTestId("meter-memory")).toBeVisible();
 });
 
+test("shows how much of the AI subscriptions is used", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용량")).toBeVisible();
+  // Nothing was left by any tool: no such part of the screen.
+  await expect(section(page, "AI 사용량")).toHaveCount(0);
+
+  const now = Math.floor(Date.now() / 1000);
+  const claude = (pct: number, at: number) => ({
+    current: "a",
+    accounts: { a: { email: "me@example.com", plan: "Max 20x", five_hour: { pct, resets_at: now + 2 * 3600 + 90, t: at }, seven_day: { pct: 81, resets_at: now + 3 * 86400 + 3700, t: at } } },
+    sessions: {},
+  });
+  lab.inHome(".cache/xu/claude-usage.json", JSON.stringify(claude(42.4, now - 5)));
+  await page.reload();
+  const use = section(page, "AI 사용량");
+  await expect(use).toContainText("Claude Code");
+  await expect(use).toContainText("Max 20x");
+  await expect(use).not.toContainText("example.com");
+  const five = use.getByTestId("meter-usage").first();
+  await expect(five).toContainText("5시간");
+  await expect(five).toContainText("42%");
+  await expect(five).toContainText("2시간 1분 뒤 초기화");
+  const week = use.getByTestId("meter-usage").nth(1);
+  await expect(week).toContainText("주간");
+  await expect(week).toContainText("81%");
+  await expect(week).toContainText("3일 1시간 뒤 초기화");
+  // Nearly used up is marked like a full disk.
+  await expect(week.getByRole("progressbar")).toHaveClass(/high/);
+  await expect(use).not.toContainText("전 값");
+
+  // Numbers that have not been told again for a while say how old they are.
+  lab.inHome(".cache/xu/claude-usage.json", JSON.stringify(claude(42.4, now - 2 * 3600)));
+  await page.reload();
+  await expect(use).toContainText("2시간 0분 전 값");
+});
+
 test("shows CPU, memory, disks and GPUs", async ({ lab, signedIn: page }) => {
   machine(lab);
   lab.gpus("0, GPU-aaa, NVIDIA GeForce RTX 2080 Ti, 37, 1024, 11264, 61\n", "GPU-aaa, 300, 1024\n");

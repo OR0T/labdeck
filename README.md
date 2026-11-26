@@ -79,6 +79,14 @@ them. Other users' command lines are never read.
   second. CPU and memory have a line for the last minute, and each user has bars for their part
   of the machine's CPU, memory and GPU memory. Set `LABDECK_NVIDIA_SMI=/path/to/nvidia-smi` if it is not on `PATH`, or to an
   empty value to leave GPUs out.
+- "AI 사용량" shows how much of your Claude Code, Codex and Antigravity (Gemini) limits is used,
+  per five hours and per week, with the time until each resets. The numbers are read where the
+  lab's `xu` reads them: Claude Code's from `~/.cache/xu/claude-usage.json` (run
+  `xu-claude-status --install` once so Claude Code records them), Codex's from its newest
+  conversation under `~/.codex`, Antigravity's from `agy /usage`, asked at most every five minutes
+  while the screen is open and only when `xu` has no newer answer. A tool you do not use has no
+  row. Set `LABDECK_AGY=/path/to/agy`, or to an empty value to never ask it. Account names and
+  what was said in a conversation are not read out.
 - "알림" on a job tells you, while the app is open, when that job has ended.
 - Jobs are not stopped from the app; use the pane's terminal.
 

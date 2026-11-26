@@ -12,6 +12,9 @@ import "./machine.css";
 
 const t = strings.machine;
 const EVERY_MS = 1000;
+const USAGE_EVERY_MS = 30_000;
+/** Numbers older than this say how old they are. */
+const USAGE_OLD = 600;
 /** How many samples the history lines go back. */
 const HISTORY = 60;
 const RANK_EVERY_MS = 10_000;
@@ -64,6 +67,40 @@ interface Sample {
   gpus: Gpu[];
   users: User[];
   jobs: Job[];
+}
+
+interface Tool {
+  name: string;
+  plan: string;
+  at: number;
+  failed: boolean;
+  windows: { window: string; used: number; resets_at: number | null }[];
+}
+
+/** How much of the AI subscriptions is used; asked for again every half minute while the page can be seen. */
+function useUsage() {
+  const [tools, setTools] = useState<Tool[]>([]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let over = false;
+    // What was shown stays when an answer does not come: these numbers change slowly.
+    const ask = () => void api.get<{ tools: Tool[] }>("/api/usage").then((found) => !over && setTools(found.tools), () => undefined);
+    const pace = () => {
+      clearInterval(timer);
+      timer = undefined;
+      if (document.visibilityState !== "visible") return;
+      ask();
+      timer = setInterval(ask, USAGE_EVERY_MS);
+    };
+    pace();
+    document.addEventListener("visibilitychange", pace);
+    return () => {
+      over = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", pace);
+    };
+  }, []);
+  return tools;
 }
 
 /** The latest sample, asked for again every second while the page can be seen, and how it went before. */
@@ -175,6 +212,7 @@ export default function Machine() {
   const settle = Date.now() - order.current.at >= RANK_EVERY_MS;
   order.current = { names: ranked(order.current.names, names, settle), at: settle ? Date.now() : order.current.at };
   const users = order.current.names.flatMap((name) => sample?.users.find((user) => user.name === name) ?? []);
+  const tools = useUsage();
   const gpuTotal = sample?.gpus.reduce((sum, gpu) => sum + gpu.memory_total, 0) ?? 0;
   return (
     <div className="page machine">
@@ -216,6 +254,34 @@ export default function Machine() {
               ))}
             </div>
           </section>
+
+          {tools.length > 0 && (
+            <section aria-label={t.usage}>
+              <p className="group-label">{t.usage}</p>
+              <div className="group">
+                {tools.map((tool) => (
+                  <div className="gpu" key={`${tool.plan} ${tool.name}`}>
+                    <div className="gpu-head">
+                      <span className="gpu-name ellipsis">{tool.name}</span>
+                      <span className="num">
+                        {tool.plan}
+                        {tool.failed ? ` · ${t.usageFailed}` : now - tool.at > USAGE_OLD && ` · ${t.usageOld(lasted(now - tool.at))}`}
+                      </span>
+                    </div>
+                    {tool.windows.map((one) => (
+                      <Meter
+                        key={one.window}
+                        id="usage"
+                        label={t.windows[one.window] ?? one.window}
+                        share={Math.min(1, one.used / 100)}
+                        detail={one.resets_at ? t.resets(lasted(one.resets_at - now)) : ""}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {sample.gpus.length > 0 && (
             <section aria-label="GPU">
