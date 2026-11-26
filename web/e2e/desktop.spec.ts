@@ -218,3 +218,58 @@ test("the menu bar tells how much of the AI subscriptions is used", async ({ lab
   await item(page, "서버에서 보기").click();
   await expect(win(page, "서버")).toHaveAttribute("data-front", "true");
 });
+
+test("all windows show at once, and the one touched comes forward", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  await dock(page).getByRole("button", { name: "서버" }).click();
+  await dock(page).getByRole("button", { name: "설정" }).click();
+  await win(page, "설정").getByRole("button", { name: "최소화" }).click();
+  await expect(win(page, "설정")).toBeHidden();
+
+  await bar(page).getByRole("button", { name: "모든 창" }).click();
+  const area = page.locator(".desk-area");
+  await expect(area).toHaveAttribute("data-overview", "true");
+  // Every window is there, the one put away too, and none covers another.
+  const boxes = [];
+  for (const name of ["오늘", "서버", "설정"]) boxes.push(await box(win(page, name)));
+  for (const [index, one] of boxes.entries())
+    for (const other of boxes.slice(index + 1)) expect(one.x + one.width <= other.x + 1 || other.x + other.width <= one.x + 1 || one.y + one.height <= other.y + 1 || other.y + other.height <= one.y + 1).toBe(true);
+
+  await win(page, "오늘").click();
+  await expect(area).not.toHaveAttribute("data-overview", "true");
+  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+  await expect(win(page, "설정")).toBeHidden();
+
+  // The key opens it and Escape leaves everything as it was.
+  await page.keyboard.press("Control+Alt+ArrowUp");
+  await expect(area).toHaveAttribute("data-overview", "true");
+  await page.keyboard.press("Escape");
+  await expect(area).not.toHaveAttribute("data-overview", "true");
+  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+});
+
+test("search finds applications, windows and sessions", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  await bar(page).getByRole("button", { name: "검색" }).click();
+  const search = page.getByRole("dialog", { name: "검색" });
+  await search.getByRole("combobox").fill("main");
+  await expect(search.getByRole("option", { name: /main/ })).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(search).toHaveCount(0);
+  await expect(win(page, "main")).toHaveAttribute("data-front", "true");
+
+  await page.keyboard.press("Control+Alt+KeyK");
+  await search.getByRole("combobox").fill("서");
+  await expect(search.getByRole("option").first()).toHaveAccessibleName(/서버/);
+  await search.getByRole("combobox").fill("없는것");
+  await expect(search.getByRole("option")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveCount(0);
+
+  // A window that is open is found by its name and brought forward, not opened again.
+  await page.keyboard.press("Control+Alt+KeyK");
+  await search.getByRole("combobox").fill("오늘");
+  await search.getByRole("option", { name: /오늘/ }).first().click();
+  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+  await expect(windows(page)).toHaveCount(2);
+});

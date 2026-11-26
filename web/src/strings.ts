@@ -20,6 +20,11 @@ export const strings = {
     right: "오른쪽 반",
     usage: (percent: number) => `AI ${percent}%`,
     usageOpen: "서버에서 보기",
+    all: "모든 창",
+    search: "검색",
+    searchHint: "앱, 창, 세션, 논문",
+    kinds: { window: "열린 창", app: "앱", session: "세션", paper: "논문" },
+    nothing: "찾은 것이 없습니다.",
   },
   login: {
     lead: "연구 서버를 폰과 태블릿에서 다루는 곳입니다.",

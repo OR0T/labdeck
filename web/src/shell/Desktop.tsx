@@ -6,13 +6,16 @@ import { baseName } from "../files/format";
 import { HostContext } from "../host";
 import { useUsage } from "../machine/usage";
 import { readPref, writePref } from "../prefs";
+import type { Library } from "../papers/Papers";
 import { screenRoutes } from "../screens/routes";
 import { waitingAgent } from "../screens/Sessions";
+import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { Menu, type Entry } from "./Menu";
-import { arrive, leave } from "./motion";
+import { arrive, DURATION, leave } from "./motion";
+import { Search, type Found } from "./Search";
 import * as desk from "./windows";
-import { appOf, type App, type Area, type Desk, type Win } from "./windows";
+import { appOf, type App, type Area, type Desk, type Spot, type Win } from "./windows";
 import "../session/session.css";
 import "./desktop.css";
 import "./shell.css";
@@ -25,9 +28,9 @@ const EDGE = 6;
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
-const KEYS = { new: "KeyN", close: "KeyW", minimise: "KeyM", full: "KeyF", left: "ArrowLeft", right: "ArrowRight" } as const;
+const KEYS = { new: "KeyN", close: "KeyW", minimise: "KeyM", full: "KeyF", left: "ArrowLeft", right: "ArrowRight", all: "ArrowUp", search: "KeyK" } as const;
 type Act = keyof typeof KEYS;
-const shown = (code: string) => `⌃⌥${code.startsWith("Key") ? code.slice(3) : code === "ArrowLeft" ? "←" : "→"}`;
+const shown = (code: string) => `⌃⌥${code.startsWith("Key") ? code.slice(3) : ({ ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑" })[code]}`;
 
 /** Each application's mark, drawn for labdeck: simple strokes on its own colour. */
 const MARKS: Record<App, ReactNode> = {
@@ -103,10 +106,13 @@ interface FrameProps {
   isFront: boolean;
   area: Area;
   change: (how: (now: Desk) => Desk) => void;
+  /** Where it is while all windows are shown at once, and what choosing it there does. */
+  spot?: Spot;
+  onPick: () => void;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
@@ -166,9 +172,14 @@ function Frame({ win, order, isFront, area, change, children }: FrameProps) {
       data-testid="window"
       data-front={isFront}
       data-full={win.full}
-      hidden={!shown}
-      style={win.full ? { inset: 0, zIndex: order } : { left: win.x, top: win.y, width: win.w, height: win.h, zIndex: order }}
-      onPointerDownCapture={() => change((now) => desk.front(now, win.id))}
+      hidden={!shown && !spot}
+      style={{
+        ...(win.full ? { left: 0, top: 0, width: area.w, height: area.h } : { left: win.x, top: win.y, width: win.w, height: win.h }),
+        ...(spot && { left: spot.x, top: spot.y, transform: `scale(${spot.scale})` }),
+        zIndex: order,
+      }}
+      onPointerDownCapture={() => !spot && change((now) => desk.front(now, win.id))}
+      onClick={() => spot && onPick()}
     >
       <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
         <div className="win-lights">
@@ -277,9 +288,45 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const waiting = snapshot?.sessions.filter((session) => waitingAgent(session)).length ?? 0;
   const frontApp = top ? appOf(top.path) : null;
 
+  // All windows at once. They slide to their places and back, and only then.
+  const [overview, setOverview] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const showAll = (on: boolean) => {
+    setOverview(on);
+    setMoving(true);
+  };
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setTimeout(() => setMoving(false), DURATION.window + 50);
+    return () => clearTimeout(timer);
+  }, [moving, overview]);
+  useEffect(() => {
+    if (!overview) return;
+    const key = (event: KeyboardEvent) => event.key === "Escape" && showAll(false);
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [overview]);
+  const spots = overview && area ? desk.spread(state.windows, area) : null;
+
+  const [searching, setSearching] = useState(false);
+  const [papers, setPapers] = useState<Library["papers"]>([]);
+  useEffect(() => {
+    if (searching) api.get<Library>("/api/papers").then((library) => setPapers(library.papers), () => undefined);
+  }, [searching]);
+  /** Brings the window showing `path` forward, or opens one. */
+  const show = (path: string) =>
+    area &&
+    change((now) => {
+      const there = desk.last(now.windows, (win) => win.path === path);
+      return there ? desk.front(now, there.id) : desk.open(now, path, area);
+    });
+  const closeSearch = useCallback(() => setSearching(false), []);
+
   /** What the window menu and its keys do, to the window in front. */
   const act = (what: Act) => {
     if (!area) return;
+    if (what === "all") return showAll(!overview);
+    if (what === "search") return setSearching(true);
     if (what === "new") return change((now) => desk.open(now, HOME[frontApp ?? "today"], area));
     if (!top) return;
     const { id } = top;
@@ -310,8 +357,17 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const windowEntries: Entry[] = [
     entry("new", t.newWindow),
     ...(top ? [entry("close", t.closeWindow), entry("minimise", t.minimise, true), entry("full", t.full), entry("left", t.left), entry("right", t.right)] : []),
+    entry("all", t.all, true),
     ...state.windows.map((win, index) => ({ label: titleOf(win.path), checked: win === top, rule: index === 0, run: () => change((now) => desk.front(now, win.id)) })),
   ];
+  const found: Found[] = searching
+    ? [
+        ...state.windows.map((win): Found => ({ label: titleOf(win.path), kind: "window", run: () => change((now) => desk.front(now, win.id)) })),
+        ...APPS.map((app): Found => ({ label: t.apps[app], kind: "app", run: () => show(HOME[app]) })),
+        ...(snapshot?.sessions ?? []).map((session): Found => ({ label: session.name, kind: "session", run: () => show(sessionPath(session.name)) })),
+        ...papers.map((paper): Found => ({ label: paper.name, kind: "paper", run: () => show(`/papers/view?path=${encodeURIComponent(paper.path)}`) })),
+      ]
+    : [];
 
   const tools = useUsage();
   const fullest = Math.max(0, ...tools.flatMap((tool) => tool.windows.map((one) => one.used)));
@@ -343,20 +399,38 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
             <i /> {waiting}
           </span>
         )}
+        <button className="menu-name bar-icon" aria-label={t.all} title={`${t.all} ${shown(KEYS.all)}`} aria-pressed={overview} onClick={() => act("all")}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3.5" y="5" width="7.5" height="6" rx="1.2" />
+            <rect x="13" y="5" width="7.5" height="6" rx="1.2" />
+            <rect x="3.5" y="13" width="7.5" height="6" rx="1.2" />
+            <rect x="13" y="13" width="7.5" height="6" rx="1.2" />
+          </svg>
+        </button>
+        <button className="menu-name bar-icon" aria-label={t.search} title={`${t.search} ${shown(KEYS.search)}`} onClick={() => act("search")}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6" />
+            <path d="M15 15l5 5" />
+          </svg>
+        </button>
         {host && <span className="menubar-host ellipsis">{host}</span>}
         <Clock />
       </header>
-      <div className="desk-area" ref={space}>
+      <div className="desk-area" ref={space} data-overview={overview} data-moving={moving}>
         {area &&
           loaded &&
           state.windows.map((win, index) => (
-            <Frame key={win.id} win={win} order={index + 1} isFront={win === top} area={area} change={change}>
+            <Frame key={win.id} win={win} order={index + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onPick={() => {
+              showAll(false);
+              change((now) => desk.front(now, win.id));
+            }}>
               <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))}>
                 <Routes>{screenRoutes(onSignedOut)}</Routes>
               </Place>
             </Frame>
           ))}
       </div>
+      {searching && <Search items={found} onClose={closeSearch} />}
       <nav className="dock" aria-label={t.dock}>
         {APPS.map((app) => (
           <button

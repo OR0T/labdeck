@@ -101,3 +101,27 @@ export function activate(desk: Desk, app: App, home: string, area: Area): Desk {
 }
 
 export const fit = (desk: Desk, area: Area): Desk => ({ ...desk, windows: desk.windows.map((win) => within(win, area)) });
+
+export interface Spot {
+  x: number;
+  y: number;
+  scale: number;
+}
+/** Room left around each window when all are shown at once. */
+const AROUND = 28;
+
+/** Where each window goes when all are shown at once: a grid, every window whole and no larger than it is. */
+export function spread(windows: Win[], area: Area): Map<number, Spot> {
+  const cols = Math.ceil(Math.sqrt(windows.length));
+  const rows = Math.ceil(windows.length / Math.max(cols, 1));
+  const [cw, ch] = [area.w / cols, area.h / rows];
+  return new Map(
+    windows.map((win, index) => {
+      const [w, h] = win.full ? [area.w, area.h] : [win.w, win.h];
+      const scale = Math.min(1, (cw - 2 * AROUND) / w, (ch - 2 * AROUND) / h);
+      const x = (index % cols) * cw + (cw - w * scale) / 2;
+      const y = Math.floor(index / cols) * ch + (ch - h * scale) / 2;
+      return [win.id, { x, y, scale }];
+    }),
+  );
+}

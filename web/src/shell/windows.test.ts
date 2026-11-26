@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activate, appOf, close, EMPTY, fit, front, minimise, moved, open, place, snap, toggleFull, topmost, type Desk } from "./windows";
+import { activate, appOf, close, EMPTY, fit, front, minimise, moved, open, place, snap, spread, toggleFull, topmost, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -121,4 +121,25 @@ it("keeps every window within reach when the screen gets smaller", () => {
   const win = desk.windows[0];
   expect(win.x).toBeLessThanOrEqual(600 - 80);
   expect(win.y).toBeLessThanOrEqual(400 - 36);
+});
+
+it("spreads every window out so that none covers another, each no larger than it is", () => {
+  let desk = EMPTY;
+  for (const path of ["/", "/files", "/machine", "/papers", "/settings"]) desk = open(desk, path, AREA);
+  desk = toggleFull(minimise(desk, 2), 3);
+  const spots = spread(desk.windows, AREA);
+  const boxes = desk.windows.map((win) => {
+    const spot = spots.get(win.id)!;
+    expect(spot.scale).toBeGreaterThan(0);
+    expect(spot.scale).toBeLessThanOrEqual(1);
+    const [w, h] = win.full ? [AREA.w, AREA.h] : [win.w, win.h];
+    return { x: spot.x, y: spot.y, r: spot.x + w * spot.scale, b: spot.y + h * spot.scale };
+  });
+  for (const [index, one] of boxes.entries()) {
+    expect(one.x).toBeGreaterThanOrEqual(0);
+    expect(one.r).toBeLessThanOrEqual(AREA.w);
+    expect(one.b).toBeLessThanOrEqual(AREA.h);
+    for (const other of boxes.slice(index + 1)) expect(one.r <= other.x || other.r <= one.x || one.b <= other.y || other.b <= one.y).toBe(true);
+  }
+  expect(spread([], AREA).size).toBe(0);
 });
