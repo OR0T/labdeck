@@ -376,3 +376,45 @@ test("the mouse wheel goes back through what scrolled away, as far as it was tur
   await page.keyboard.type("x");
   await expect.poll(first).toBeGreaterThanOrEqual(before);
 });
+
+test("the wheel goes back in every pane of a split window, not only the first", async ({ lab, signedIn: page }, info) => {
+  test.skip(info.project.name !== "tablet", "panes are side by side on a wide screen");
+  lab.tmux("split-window", "-h", "-d", "-t", "main:0", "/bin/sh");
+  await page.goto(`${lab.url}/s/main?view=whole`);
+  await expect(page.getByTestId("tile")).toHaveCount(2);
+  const panes = lab.tmux("list-panes", "-t", "main:0", "-F", "#{pane_id}").trim().split("\n");
+  for (const pane of panes) {
+    const tile = page.locator(`[data-testid="tile"][data-pane="${pane}"]`);
+    await tile.locator(".xterm-screen").click();
+    await page.keyboard.type("seq 1 300");
+    await page.keyboard.press("Enter");
+    await expect(tile.locator(".xterm-rows")).toContainText("300");
+    const first = async () => Number((await tile.locator(".xterm-rows > div").first().innerText()).trim());
+    const before = await first();
+    const box = (await tile.locator(".xterm-screen").boundingBox())!;
+    const rows = await tile.locator(".xterm-rows > div").count();
+    await tile.locator(".xterm-screen").evaluate((screen, by) => void screen.dispatchEvent(new WheelEvent("wheel", { deltaY: by, bubbles: true, cancelable: true })), (-10 * box.height) / rows);
+    await expect.poll(first, { message: `pane ${pane}` }).toBe(before - 10);
+    // A real wheel over the pane, wherever the keyboard is: it reaches this pane too.
+    const other = page.locator(`[data-testid="tile"][data-pane="${panes.find((id) => id !== pane)}"]`);
+    await other.locator(".xterm-screen").click();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -200);
+    await expect.poll(first, { message: `real wheel over pane ${pane}` }).toBeLessThan(before - 10);
+  }
+});
+
+test("a program that already had the whole screen and the mouse gets the wheel", async ({ lab, signedIn: page }) => {
+  // Started before the page was opened: what it asked of the terminal is not in what tmux
+  // shows of the screen, so it has to be told along with it.
+  lab.tmux("send-keys", "-t", "main:0", "printf '\\033[?1049h\\033[?1000h\\033[?1006h'; cat -v", "Enter");
+  await expect.poll(() => lab.tmux("display-message", "-p", "-t", "main:0", "#{alternate_on}#{mouse_any_flag}")).toBe("11");
+  await page.goto(`${lab.url}/s/main?view=term`);
+  const term = page.getByTestId("terminal");
+  await expect(term).toHaveAttribute("data-cols", /\d+/);
+  const box = (await term.locator(".xterm-screen").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -300);
+  // The wheel as a terminal tells it to a program: button 64, in the SGR form.
+  await expect.poll(() => lab.screen("main:0")).toContain("^[[<64;");
+});

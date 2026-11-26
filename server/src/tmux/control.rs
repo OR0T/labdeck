@@ -95,6 +95,32 @@ struct Info {
     cursor_y: u32,
     cols: u32,
     rows: u32,
+    /// What the program in the pane has asked of the terminal so far.
+    modes: Modes,
+}
+
+/// The terminal modes a program set before anyone looked: they are not in what tmux shows
+/// of the screen, and a terminal that does not know them scrolls its own empty history
+/// where the program expects the wheel, and sends the wrong arrow keys.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Modes {
+    alternate: bool,
+    mouse: bool,
+    mouse_button: bool,
+    mouse_all: bool,
+    mouse_sgr: bool,
+    cursor_keys: bool,
+}
+
+/// The format `Modes::read` understands. A flag an older tmux does not know is empty.
+const MODES: &str = "m#{alternate_on},#{mouse_any_flag},#{mouse_button_flag},#{mouse_all_flag},#{mouse_sgr_flag},#{keypad_cursor_flag}";
+
+impl Modes {
+    fn read(word: &str) -> Modes {
+        let mut flags = word.trim_start_matches('m').split(',').map(|flag| flag == "1");
+        let mut next = || flags.next().unwrap_or(false);
+        Modes { alternate: next(), mouse: next(), mouse_button: next(), mouse_all: next(), mouse_sgr: next(), cursor_keys: next() }
+    }
 }
 
 type Reply = Result<Vec<u8>, String>;
@@ -233,7 +259,7 @@ impl Session {
     /// Asks for the pane's screen. The viewer gets it as its next `Event::Screen`.
     fn snapshot(&self, pane: &PaneId, viewer: u64) {
         self.send(
-            format!("display-message -p -t {pane} '#{{cursor_x}} #{{cursor_y}} #{{pane_width}} #{{pane_height}}'"),
+            format!("display-message -p -t {pane} '#{{cursor_x}} #{{cursor_y}} #{{pane_width}} #{{pane_height}} {MODES}'"),
             Pending::Info { pane: pane.clone(), viewer },
         );
         self.send(format!("capture-pane -p -e -J -S -{HISTORY} -t {pane}"), Pending::Capture { pane: pane.clone(), viewer });
@@ -404,13 +430,14 @@ impl Session {
             }
             Pending::Info { pane, viewer } => {
                 let text = String::from_utf8_lossy(&data);
-                let numbers: Vec<u32> = text.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                let numbers: Vec<u32> = text.split_whitespace().take(4).filter_map(|n| n.parse().ok()).collect();
+                let modes = text.split_whitespace().nth(4).map(Modes::read).unwrap_or_default();
                 if !ok || numbers.len() != 4 {
                     Self::close_viewer(&mut shared, &pane, viewer);
                     return;
                 }
                 if let Some(v) = shared.viewers.get_mut(&pane).and_then(|l| l.iter_mut().find(|v| v.id == viewer)) {
-                    v.info = Some(Info { cursor_x: numbers[0], cursor_y: numbers[1], cols: numbers[2], rows: numbers[3] });
+                    v.info = Some(Info { cursor_x: numbers[0], cursor_y: numbers[1], cols: numbers[2], rows: numbers[3], modes });
                 }
             }
             Pending::Capture { pane, viewer } => {
@@ -481,7 +508,11 @@ impl Session {
 /// Turns `capture-pane` text into bytes a terminal can draw from an empty screen.
 fn screen(capture: &[u8], info: Info) -> Vec<u8> {
     let body = capture.strip_suffix(b"\n").unwrap_or(capture);
-    let mut out = Vec::with_capacity(body.len() + body.len() / 40 + 32);
+    let mut out = Vec::with_capacity(body.len() + body.len() / 40 + 64);
+    // A program that has the whole screen is drawn on that screen, not into the history.
+    if info.modes.alternate {
+        out.extend_from_slice(b"\x1b[?1049h");
+    }
     for byte in body {
         if *byte == b'\n' {
             out.push(b'\r');
@@ -490,5 +521,16 @@ fn screen(capture: &[u8], info: Info) -> Vec<u8> {
     }
     // The capture's last `rows` lines are what is on screen, so the cursor goes there.
     out.extend_from_slice(format!("\x1b[0m\x1b[{};{}H", info.cursor_y + 1, info.cursor_x + 1).as_bytes());
+    let modes = info.modes;
+    let asked = [
+        (modes.mouse_all, "\x1b[?1003h"),
+        (modes.mouse_button && !modes.mouse_all, "\x1b[?1002h"),
+        (modes.mouse && !modes.mouse_button && !modes.mouse_all, "\x1b[?1000h"),
+        (modes.mouse_sgr, "\x1b[?1006h"),
+        (modes.cursor_keys, "\x1b[?1h"),
+    ];
+    for (_, sequence) in asked.iter().filter(|(set, _)| *set) {
+        out.extend_from_slice(sequence.as_bytes());
+    }
     out
 }
