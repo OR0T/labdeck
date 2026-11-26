@@ -54,6 +54,107 @@
   background: var(--wait, #d9822b);
 }
 
+.menu {
+  position: relative;
+  flex: none;
+}
+.menu-name {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.menu-name[aria-expanded="true"],
+.menu-name:hover {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.menu-list {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  z-index: 200;
+  min-width: 220px;
+  max-width: min(360px, 80vw);
+  padding: 5px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.22);
+  animation: menu-in 120ms ease-out;
+}
+.menu-list[data-side="right"] {
+  left: auto;
+  right: 0;
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-list {
+    animation: none;
+  }
+}
+.menu-list button,
+.menu-note {
+  width: 100%;
+  min-height: 28px;
+  padding: 0 10px 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.menu-note {
+  padding-left: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.menu-list button:hover,
+.menu-list button:focus-visible {
+  background: var(--accent);
+  color: #fff;
+  outline: none;
+}
+.menu-list button i {
+  flex: none;
+  width: 14px;
+  font-style: normal;
+}
+.menu-list button span {
+  flex: 1;
+  min-width: 0;
+}
+.menu-list kbd {
+  flex: none;
+  font: inherit;
+  opacity: 0.6;
+}
+.menu-list [data-rule="true"] {
+  position: relative;
+  margin-top: 9px;
+}
+.menu-list [data-rule="true"]::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: -5px;
+  border-top: 1px solid var(--line);
+}
+
 .desk-area {
   flex: 1;
   min-height: 0;

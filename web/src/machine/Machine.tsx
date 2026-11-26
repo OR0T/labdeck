@@ -7,12 +7,12 @@ import { unwatch, watch, watched } from "../notices/jobs";
 import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { cores, lasted, percent, points, ranked, used } from "./format";
+import { useUsage } from "./usage";
 import "../screens/screens.css";
 import "./machine.css";
 
 const t = strings.machine;
 const EVERY_MS = 1000;
-const USAGE_EVERY_MS = 30_000;
 /** Numbers older than this say how old they are. */
 const USAGE_OLD = 600;
 /** How many samples the history lines go back. */
@@ -67,40 +67,6 @@ interface Sample {
   gpus: Gpu[];
   users: User[];
   jobs: Job[];
-}
-
-interface Tool {
-  name: string;
-  plan: string;
-  at: number;
-  failed: boolean;
-  windows: { window: string; used: number; resets_at: number | null }[];
-}
-
-/** How much of the AI subscriptions is used; asked for again every half minute while the page can be seen. */
-function useUsage() {
-  const [tools, setTools] = useState<Tool[]>([]);
-  useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    let over = false;
-    // What was shown stays when an answer does not come: these numbers change slowly.
-    const ask = () => void api.get<{ tools: Tool[] }>("/api/usage").then((found) => !over && setTools(found.tools), () => undefined);
-    const pace = () => {
-      clearInterval(timer);
-      timer = undefined;
-      if (document.visibilityState !== "visible") return;
-      ask();
-      timer = setInterval(ask, USAGE_EVERY_MS);
-    };
-    pace();
-    document.addEventListener("visibilitychange", pace);
-    return () => {
-      over = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", pace);
-    };
-  }, []);
-  return tools;
 }
 
 /** The latest sample, asked for again every second while the page can be seen, and how it went before. */

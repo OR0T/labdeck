@@ -160,3 +160,61 @@ test("the windows are the account's: another device finds them as they were left
   expect(Math.abs(found.width - left.width)).toBeLessThan(2);
   await context.close();
 });
+
+const menu = (page: Page, name: string) => bar(page).getByRole("button", { name, exact: true });
+const item = (page: Page, name: string | RegExp) => page.getByRole("menu").getByRole("menuitem", { name });
+
+test("the menu bar has what the window in front can do, each with its key", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  await dock(page).getByRole("button", { name: "서버" }).click();
+  await expect(win(page, "서버")).toHaveAttribute("data-front", "true");
+
+  // A second window of the same application.
+  await menu(page, "창").click();
+  await expect(item(page, /새 창/)).toContainText("N");
+  await item(page, /새 창/).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(windows(page)).toHaveCount(3);
+  await expect(win(page, "서버")).toHaveCount(2);
+
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  await menu(page, "창").click();
+  await item(page, /왼쪽 반/).click();
+  const front = page.locator('[data-testid="window"][data-front="true"]');
+  await expect.poll(async () => Math.round((await front.boundingBox())!.width)).toBe(Math.floor(area.width / 2));
+  expect(Math.round((await front.boundingBox())!.x)).toBe(Math.round(area.x));
+
+  // Every window is in the menu; choosing one brings it forward. Escape puts the menu away.
+  await menu(page, "창").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await menu(page, "창").click();
+  await item(page, "오늘").click();
+  await expect(win(page, "오늘")).toHaveAttribute("data-front", "true");
+
+  // The keys do what the menu does.
+  await page.keyboard.press("Control+Alt+KeyM");
+  await expect(win(page, "오늘")).toBeHidden();
+  await expect(front).toHaveAccessibleName("서버");
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(front).toHaveAttribute("data-full", "true");
+  await page.keyboard.press("Control+Alt+KeyW");
+  await expect(win(page, "서버")).toHaveCount(1);
+  await page.keyboard.press("Control+Alt+KeyN");
+  await expect(win(page, "서버")).toHaveCount(2);
+});
+
+test("the menu bar tells how much of the AI subscriptions is used", async ({ lab, signedIn: page }) => {
+  const now = Math.floor(Date.now() / 1000);
+  const window = (pct: number) => ({ pct, resets_at: now + 7200, t: now - 5 });
+  lab.inHome(".cache/xu/claude-usage.json", JSON.stringify({ current: "a", accounts: { a: { email: "me@example.com", plan: "Max 20x", five_hour: window(42.4), seven_day: window(81) } }, sessions: {} }));
+  await desktop(lab, page);
+  // The fuller of its windows is the number that matters.
+  await expect(menu(page, "AI 81%")).toBeVisible();
+  await menu(page, "AI 81%").click();
+  await expect(page.getByRole("menu")).toContainText("Claude Code");
+  await expect(page.getByRole("menu")).toContainText("5시간 42%");
+  await expect(page.getByRole("menu")).toContainText("주간 81%");
+  await item(page, "서버에서 보기").click();
+  await expect(win(page, "서버")).toHaveAttribute("data-front", "true");
+});

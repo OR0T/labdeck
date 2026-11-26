@@ -13,6 +13,13 @@ export const strings = {
     full: "전체 화면",
     resize: "크기 바꾸기",
     waiting: (count: number) => `답을 기다리는 세션 ${count}개`,
+    windowMenu: "창",
+    newWindow: "새 창",
+    closeWindow: "창 닫기",
+    left: "왼쪽 반",
+    right: "오른쪽 반",
+    usage: (percent: number) => `AI ${percent}%`,
+    usageOpen: "서버에서 보기",
   },
   login: {
     lead: "연구 서버를 폰과 태블릿에서 다루는 곳입니다.",

@@ -4,10 +4,12 @@ import { api } from "../api";
 import { useEvents } from "../events-context";
 import { baseName } from "../files/format";
 import { HostContext } from "../host";
+import { useUsage } from "../machine/usage";
 import { readPref, writePref } from "../prefs";
 import { screenRoutes } from "../screens/routes";
 import { waitingAgent } from "../screens/Sessions";
 import { strings } from "../strings";
+import { Menu, type Entry } from "./Menu";
 import { arrive, leave } from "./motion";
 import * as desk from "./windows";
 import { appOf, type App, type Area, type Desk, type Win } from "./windows";
@@ -22,6 +24,10 @@ const APPS = Object.keys(HOME) as App[];
 const EDGE = 6;
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
+/** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
+const KEYS = { new: "KeyN", close: "KeyW", minimise: "KeyM", full: "KeyF", left: "ArrowLeft", right: "ArrowRight" } as const;
+type Act = keyof typeof KEYS;
+const shown = (code: string) => `⌃⌥${code.startsWith("Key") ? code.slice(3) : code === "ArrowLeft" ? "←" : "→"}`;
 
 /** Each application's mark, drawn for labdeck: simple strokes on its own colour. */
 const MARKS: Record<App, ReactNode> = {
@@ -271,13 +277,67 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const waiting = snapshot?.sessions.filter((session) => waitingAgent(session)).length ?? 0;
   const frontApp = top ? appOf(top.path) : null;
 
+  /** What the window menu and its keys do, to the window in front. */
+  const act = (what: Act) => {
+    if (!area) return;
+    if (what === "new") return change((now) => desk.open(now, HOME[frontApp ?? "today"], area));
+    if (!top) return;
+    const { id } = top;
+    const away = (then: (now: Desk) => Desk) => leave(document.querySelector('.win[data-front="true"]'), iconOf(appOf(top.path)), () => change(then));
+    if (what === "close") away((now) => desk.close(now, id));
+    else if (what === "minimise") away((now) => desk.minimise(now, id));
+    else if (what === "full") change((now) => desk.toggleFull(now, id));
+    else change((now) => desk.snap(now, id, what, area));
+  };
+  const acting = useRef(act);
+  acting.current = act;
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return;
+      const what = (Object.keys(KEYS) as Act[]).find((name) => KEYS[name] === event.code);
+      if (!what) return;
+      event.preventDefault();
+      event.stopPropagation();
+      acting.current(what);
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
+
+  const [menu, setMenu] = useState("");
+  const menuOf = (name: string) => ({ name, open: menu === name, follow: menu !== "" && menu !== name, onOpen: (open: boolean) => setMenu(open ? name : "") });
+  const entry = (what: Act, label: string, rule = false): Entry => ({ label, keys: shown(KEYS[what]), run: () => act(what), rule });
+  const windowEntries: Entry[] = [
+    entry("new", t.newWindow),
+    ...(top ? [entry("close", t.closeWindow), entry("minimise", t.minimise, true), entry("full", t.full), entry("left", t.left), entry("right", t.right)] : []),
+    ...state.windows.map((win, index) => ({ label: titleOf(win.path), checked: win === top, rule: index === 0, run: () => change((now) => desk.front(now, win.id)) })),
+  ];
+
+  const tools = useUsage();
+  const fullest = Math.max(0, ...tools.flatMap((tool) => tool.windows.map((one) => one.used)));
+  const usageEntries: Entry[] = [
+    ...tools.map((tool) => ({ label: [tool.name, ...tool.windows.map((one) => `${strings.machine.windows[one.window] ?? one.window} ${Math.round(one.used)}%`)].join(" · ") })),
+    {
+      label: t.usageOpen,
+      rule: true,
+      run: () =>
+        area &&
+        change((now) => {
+          const there = desk.last(now.windows, (win) => appOf(win.path) === "machine");
+          return there ? desk.front(now, there.id) : desk.open(now, HOME.machine, area);
+        }),
+    },
+  ];
+
   return (
     <div className="desk">
       <header className="menubar" aria-label={t.menuBar}>
         <span className="menubar-brand">{strings.appName}</span>
         {top && <span className="menubar-app">{t.apps[appOf(top.path)]}</span>}
         {top && <span className="menubar-title ellipsis">{titleOf(top.path) !== t.apps[appOf(top.path)] && titleOf(top.path)}</span>}
+        <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
         <span className="spacer" />
+        {tools.length > 0 && <Menu {...menuOf(t.usage(Math.round(fullest)))} entries={usageEntries} side="right" />}
         {waiting > 0 && (
           <span className="menubar-waiting" title={t.waiting(waiting)} aria-label={t.waiting(waiting)}>
             <i /> {waiting}
