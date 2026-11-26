@@ -1,5 +1,6 @@
+import { chosenDock, onLayout } from "./layout";
 import { warm } from "../reviews/warm";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useEvents } from "../events-context";
@@ -355,8 +356,10 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     return () => window.removeEventListener("keydown", key, true);
   }, []);
 
-  // A window that fills the screen has it to itself: the Dock waits below the bottom edge.
-  const immersed = Boolean(top?.full) && !overview;
+  // A window has the screen to itself: the Dock waits below the bottom edge. One that fills
+  // the screen always does; any other does unless the settings keep the Dock in sight.
+  const dockMode = useSyncExternalStore(onLayout, chosenDock);
+  const immersed = Boolean(top && (top.full || dockMode === "hide")) && !overview;
   const [peek, setPeek] = useState(false);
   useEffect(() => {
     if (!immersed) return setPeek(false);

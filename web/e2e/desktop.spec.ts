@@ -362,3 +362,30 @@ test("a handle at the bottom brings the Dock of a filled screen up, where no poi
   await page.keyboard.press("Control+Alt+KeyF");
   await expect(handle).toHaveCount(0);
 });
+
+test("the Dock is out of the way while a window is open, unless the settings keep it", async ({ lab, signedIn: page }) => {
+  await page.goto(lab.url);
+  // The other tests keep the Dock in sight; this is what a device that chose nothing gets.
+  await page.evaluate(() => localStorage.setItem("labdeck.dock", '"hide"'));
+  await desktop(lab, page, "/settings");
+  // Hidden is how it starts: a window that does not fill the screen has the bottom too.
+  await expect(win(page, "설정")).toBeVisible();
+  await expect(dock(page)).not.toBeInViewport();
+  const screen = page.viewportSize()!;
+  await expect.poll(async () => Math.round((await box(win(page, "설정"))).y + (await box(win(page, "설정"))).height)).toBe(screen.height);
+  await page.getByRole("button", { name: "Dock 보이기" }).evaluate((button: HTMLElement) => button.click());
+  await expect(dock(page)).toBeInViewport();
+
+  // It can be kept in sight.
+  await win(page, "설정").getByLabel("Dock", { exact: true }).selectOption({ label: "항상 보이기" });
+  await expect(dock(page)).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Dock 보이기" })).toHaveCount(0);
+  await win(page, "설정").getByLabel("Dock", { exact: true }).selectOption({ label: "자동으로 숨기기" });
+  await page.mouse.move(screen.width / 2, screen.height / 3);
+  await expect(dock(page)).not.toBeInViewport({ timeout: 8000 });
+
+  // With no window open there is nothing to make room for.
+  await win(page, "설정").getByRole("button", { name: "닫기" }).click();
+  await expect(windows(page)).toHaveCount(0);
+  await expect(dock(page)).toBeInViewport();
+});

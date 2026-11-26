@@ -17,3 +17,13 @@ export function onLayout(changed: () => void) {
   window.addEventListener(CHANGED, changed);
   return () => window.removeEventListener(CHANGED, changed);
 }
+
+/** The Dock of the desktop: out of the way while a window is open, or always in sight. */
+export type DockMode = "hide" | "show";
+
+export const chosenDock = (): DockMode => (readPref<string>("dock", "hide") === "show" ? "show" : "hide");
+
+export function chooseDock(mode: DockMode) {
+  writePref("dock", mode);
+  window.dispatchEvent(new Event(CHANGED));
+}

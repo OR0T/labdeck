@@ -254,8 +254,8 @@ side. A link to a session, a file or a paper opens its window in front.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
 - What tex-mcp, html-mcp and Sunlight have open is in the Dock beside the applications.
-- The Dock names each application under its mark. While a window is in "전체 화면" the Dock is
-  out of sight; the bar left at the bottom edge brings it up when it is touched or the
+- The Dock names each application under its mark. While a window is open the Dock is
+  out of sight ("Dock" in "설정" keeps it in sight, except under a window in "전체 화면"); the bar left at the bottom edge brings it up when it is touched or the
   pointer reaches it, and it goes again when it is left alone.
 - The windows, their places and what each shows are kept on the server per account, so another
   device continues where this one stopped.

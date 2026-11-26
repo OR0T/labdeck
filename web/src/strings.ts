@@ -65,6 +65,8 @@ export const strings = {
     designs: { labdeck: "labdeck", raw: "Mac 그대로" },
     layout: "화면 구성",
     layouts: { classic: "기본", desktop: "데스크톱" },
+    dock: "Dock",
+    docks: { hide: "자동으로 숨기기", show: "항상 보이기" },
     terminal: "터미널",
     fontSize: "글자 크기",
     smaller: "글자 작게",

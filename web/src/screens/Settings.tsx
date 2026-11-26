@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent 
 import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
-import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
+import { chooseDock, chooseLayout, chosenDock, chosenLayout, onLayout, type DockMode, type Layout } from "../shell/layout";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
 import { Authenticator, Outside } from "./Authenticator";
@@ -16,6 +16,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [look, setLook] = useState<Theme>(theme);
   const [shape, setShape] = useState<Design>(design);
   const layout = useSyncExternalStore(onLayout, chosenLayout);
+  const dockMode = useSyncExternalStore(onLayout, chosenDock);
   const [terminalLook, setTerminalLook] = useState<TerminalTheme>(terminalTheme);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -172,6 +173,18 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
             ))}
           </select>
         </label>
+        {layout === "desktop" && (
+          <label className="row">
+            <span style={{ fontWeight: 700 }}>{t.dock}</span>
+            <select aria-label={t.dock} value={dockMode} onChange={(e) => chooseDock(e.target.value as DockMode)}>
+              {(["hide", "show"] as const).map((value) => (
+                <option key={value} value={value}>
+                  {t.docks[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       <p className="group-label">{t.terminal}</p>
