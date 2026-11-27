@@ -252,6 +252,8 @@ side. A link to a session, a file or a paper opens its window in front.
 - The "창" menu does the same to the window in front, opens a second window of its application
   and lists every window. Its keys are held with Control and Alt: N new window, W close,
   M minimise, F fill, ← and → the halves, ↑ all windows at once, K search.
+- A session on a wide screen has every tmux session as a tab over the terminal; the plus at the
+  end of the tabs makes a new session.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
 - What tex-mcp, html-mcp and Sunlight have open is in the Dock beside the applications.

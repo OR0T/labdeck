@@ -61,7 +61,7 @@ export default function Sessions() {
   );
 }
 
-function NewSession({ path: startPath, onClose }: { path: string; onClose: () => void }) {
+export function NewSession({ path: startPath, onClose }: { path: string; onClose: () => void }) {
   const [name, setName] = useState("");
   const [path, setPath] = useState(startPath);
   const [error, setError] = useState("");
@@ -72,6 +72,7 @@ function NewSession({ path: startPath, onClose }: { path: string; onClose: () =>
     setError("");
     try {
       await api.post("/api/tmux/sessions", { name, path });
+      onClose();
       navigate(sessionPath(name));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));

@@ -2,8 +2,9 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { SessionPanel, type Target } from "../session/SessionPanel";
 import { Split } from "../shell/Split";
 import { useWide } from "../shell/useWide";
+import { SessionTabs } from "./SessionTabs";
 
-/** The session named in the address. Wide screens can put a second one beside it. */
+/** The session named in the address. Wide screens have the sessions as tabs over it and can put a second one beside it. */
 export default function SessionView() {
   const { session = "" } = useParams();
   const [params, setParams] = useSearchParams();
@@ -19,5 +20,11 @@ export default function SessionView() {
     setParams(query, { replace: true });
   }
 
-  return wide ? <Split target={target} onChange={change} /> : <SessionPanel target={target} onChange={change} />;
+  if (!wide) return <SessionPanel target={target} onChange={change} />;
+  return (
+    <div className="session-tabbed">
+      <SessionTabs current={session} />
+      <Split target={target} onChange={change} />
+    </div>
+  );
 }
