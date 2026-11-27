@@ -280,6 +280,8 @@ export const test = base.extend<{ lab: Lab; signedIn: Page }>({
   signedIn: async ({ lab, page }, use) => {
     // The side menu, unless a test asks for the desktop: most screens are tested in it.
     await page.addInitScript(() => localStorage.getItem("labdeck.layout") ?? localStorage.setItem("labdeck.layout", '"classic"'));
+    // The keys and the line under the terminal on a wide screen too: the tests type into that line.
+    await page.addInitScript(() => localStorage.getItem("labdeck.term.tools") ?? localStorage.setItem("labdeck.term.tools", '"show"'));
     await lab.signIn(page);
     await page.goto(lab.url);
     await use(page);

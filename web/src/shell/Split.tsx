@@ -70,7 +70,7 @@ export function Split({ target, onChange }: { target: Target; onChange: (next: T
     return (
       <div className="split" ref={frame}>
         <div className="split-column">
-          <SessionPanel target={target} onChange={onChange} onOpenBeside={setBeside} />
+          <SessionPanel target={target} onChange={onChange} onOpenBeside={setBeside} tabs />
         </div>
       </div>
     );
@@ -93,7 +93,7 @@ export function Split({ target, onChange }: { target: Target; onChange: (next: T
   return (
     <div className="split" ref={frame}>
       <div className="split-column" style={{ flex: "none", width: left }}>
-        <SessionPanel target={target} onChange={onChange} onOpenBeside={setBeside} />
+        <SessionPanel target={target} onChange={onChange} onOpenBeside={setBeside} tabs />
       </div>
       <div
         className="split-divider"

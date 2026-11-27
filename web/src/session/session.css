@@ -164,28 +164,57 @@
   padding: 6px 12px;
 }
 
-/* The sessions as tabs over the terminal, on a wide screen. */
-.session-tabbed {
-  flex: 1;
-  min-height: 0;
-  height: 100%;
+/* The sessions as tabs over the terminal, on a wide screen; after them what the line with
+   the session's name had. */
+.session-tabs {
+  flex: none;
   display: flex;
-  flex-direction: column;
-}
-.session-tabbed > :last-child {
-  flex: 1;
-  min-height: 0;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding-right: 6px;
+  background: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  border-bottom: 1px solid var(--line);
 }
 .session-tabs [role="tablist"] {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
   display: flex;
   align-items: stretch;
   gap: 2px;
-  height: 34px;
   padding: 4px 6px 0;
   overflow-x: auto;
   scrollbar-width: none;
-  background: color-mix(in srgb, var(--ink) 6%, var(--surface));
-  border-bottom: 1px solid var(--line);
+}
+.session-tabs .seg {
+  flex: none;
+  padding: 2px;
+}
+.session-tabs .seg button {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.session-tabs .head-btn {
+  flex: none;
+  width: 30px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 18px;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+}
+.session-tabs > a.head-btn:first-child {
+  margin-left: 6px;
+}
+.session-tabs .head-btn:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
 }
 .session-tab {
   flex: 0 1 180px;

@@ -3,15 +3,17 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, 
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useEvents } from "../events-context";
-import { baseName } from "../files/format";
+import { baseName, fileSize } from "../files/format";
 import { HostContext } from "../host";
-import { useUsage } from "../machine/usage";
+import { percent, used } from "../machine/format";
+import { useLoad, useUsage } from "../machine/usage";
 import { readPref, writePref } from "../prefs";
 import type { Library } from "../papers/Papers";
-import { nameOf, openPath, type Review } from "../reviews/Reviews";
+import { listed, type Review } from "../reviews/Reviews";
 import { screenRoutes } from "../screens/routes";
 import { waitingAgent } from "../screens/Sessions";
 import { sessionPath } from "../session/select";
+import { FrontContext } from "./front";
 import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
@@ -169,7 +171,9 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, children 
         <div className="win-title ellipsis">{title}</div>
         {bar}
       </header>
-      <div className="win-body shell-main">{children}</div>
+      <div className="win-body shell-main">
+        <FrontContext.Provider value={isFront}>{children}</FrontContext.Provider>
+      </div>
       {!win.full && <div className="win-size" aria-label={t.resize} onPointerDown={resize} />}
     </section>
   );
@@ -311,7 +315,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const [reviews, setReviews] = useState<Review[]>([]);
   useEffect(() => {
     let over = false;
-    const ask = () => document.visibilityState === "visible" && void api.get<Review[]>("/api/reviews").then((found) => !over && (warm(found.map((review) => review.port)), setReviews(found)), () => undefined);
+    const ask = () => document.visibilityState === "visible" && void api.get<Review[]>("/api/reviews").then((found) => !over && (warm(listed(found).map(({ review }) => review.port)), setReviews(found)), () => undefined);
     ask();
     const timer = setInterval(ask, TOOLS_EVERY_MS);
     return () => {
@@ -319,10 +323,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       clearInterval(timer);
     };
   }, []);
-  const docs = reviews
-    .flatMap((review) => (review.items.length > 0 ? review.items.map((item) => ({ review, name: nameOf(review, item), path: item.path })) : [{ review, name: nameOf(review, null), path: "/" }]))
-    .slice(0, TOOLS_MOST)
-    .map((doc) => ({ ...doc, to: openPath(doc.review.port, doc.name, doc.path) }));
+  // The reader is no part of this: it is opened from the papers.
+  const docs = listed(reviews).slice(0, TOOLS_MOST);
 
   /** What the window menu and its keys do, to the window in front. */
   const act = (what: Act) => {
@@ -372,6 +374,26 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       ]
     : [];
 
+  const load = useLoad();
+  const openMachine = () =>
+    area &&
+    change((now) => {
+      const there = desk.last(now.windows, (win) => appOf(win.path) === "machine");
+      return there ? desk.front(now, there.id) : desk.open(now, HOME.machine, area);
+    });
+  const memoryUsed = load ? used(load.memory.total, load.memory.available) : null;
+  const gpuBusy = load && load.gpus.length > 0 ? Math.max(...load.gpus.map((gpu) => gpu.busy ?? 0)) : null;
+  const loadName = [`CPU ${percent(load?.cpu.busy ?? null)}`, `${strings.machine.memory} ${percent(memoryUsed)}`, ...(gpuBusy === null ? [] : [`GPU ${percent(gpuBusy)}`])].join(" · ");
+  const loadEntries: Entry[] = load
+    ? [
+        { label: `CPU ${percent(load.cpu.busy)} · ${strings.machine.cpuDetail(load.cpu.cores, load.cpu.load[0].toFixed(2))}` },
+        { label: `${strings.machine.memory} ${percent(memoryUsed)} · ${fileSize(load.memory.total - load.memory.available)} / ${fileSize(load.memory.total)}` },
+        ...load.gpus.map((gpu) => ({ label: `GPU ${gpu.index} ${percent(gpu.busy)} · ${fileSize(gpu.memory_used)} / ${fileSize(gpu.memory_total)}` })),
+        ...load.disks.map((disk, index) => ({ label: `${disk.path} ${percent(used(disk.total, disk.available))} · ${strings.machine.left(fileSize(disk.available))}`, rule: index === 0 })),
+        { label: t.usageOpen, rule: true, run: openMachine },
+      ]
+    : [];
+
   const tools = useUsage();
   const fullest = Math.max(0, ...tools.flatMap((tool) => tool.windows.map((one) => one.used)));
   const usageEntries: Entry[] = [
@@ -379,12 +401,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     {
       label: t.usageOpen,
       rule: true,
-      run: () =>
-        area &&
-        change((now) => {
-          const there = desk.last(now.windows, (win) => appOf(win.path) === "machine");
-          return there ? desk.front(now, there.id) : desk.open(now, HOME.machine, area);
-        }),
+      run: openMachine,
     },
   ];
 
@@ -396,6 +413,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     {!inWindow && <span className="menubar-brand">{strings.appName}</span>}
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
     <span className="spacer" />
+    {load && <Menu {...menuOf(loadName)} entries={loadEntries} side="right" />}
     {tools.length > 0 && <Menu {...menuOf(t.usage(Math.round(fullest)))} entries={usageEntries} side="right" />}
     {waiting > 0 && (
       <span className="menubar-waiting" title={t.waiting(waiting)} aria-label={t.waiting(waiting)}>

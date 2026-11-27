@@ -11,6 +11,8 @@ it("knows which application a place belongs to", () => {
   expect(appOf("/files/view?path=/a/settings")).toBe("files");
   expect(appOf("/machine")).toBe("machine");
   expect(appOf("/reviews/open?port=1")).toBe("reviews");
+  // The reader is opened from the papers and is theirs, not a review.
+  expect(appOf("/reviews/open?port=1&name=Sunlight&path=%2F&from=papers")).toBe("papers");
   expect(appOf("/papers/view?path=x")).toBe("papers");
   expect(appOf("/settings")).toBe("settings");
   expect(appOf("/nowhere")).toBe("terminal");

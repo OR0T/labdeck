@@ -10,6 +10,7 @@ import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { ActionSheet, Dialog } from "../ui/Dialog";
 import "./session.css";
+import { SessionTabs } from "../screens/SessionTabs";
 
 // The terminal emulator is the heaviest part of the app; fetch it when a terminal is first shown.
 import { folderUrl } from "../files/format";
@@ -44,6 +45,8 @@ interface Props {
   beside?: { onClose: () => void; native: boolean };
   /** Opens this column's pane in the second column. Absent where there is no second column. */
   onOpenBeside?: (target: Target) => void;
+  /** A wide screen: the sessions as tabs, in place of the line with this session's name. */
+  tabs?: boolean;
 }
 
 /** The pane the column would show, by the same rule the column itself uses. */
@@ -53,7 +56,7 @@ export function chosen(snapshot: Snapshot | null, target: Target) {
   return session && choice ? { session, ...choice, view: choice.pane.agent && target.view !== "term" ? ("chat" as const) : ("term" as const) } : null;
 }
 
-export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) {
+export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: Props) {
   const name = target.session;
   const { snapshot } = useEvents();
   const navigate = useNavigate();
@@ -155,31 +158,49 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside }: Props) 
 
   return (
     <div className="session" data-testid="column" data-pane={pane?.id}>
-      <header className="session-head">
-        {beside ? (
-          <button className="head-btn" aria-label={t.closeBeside} onClick={beside.onClose}>
-            ×
+      {tabs ? (
+        <SessionTabs current={name}>
+          {pane.agent && (
+            <div className="seg" role="group" aria-label={t.view}>
+              <button aria-pressed={view === "chat" && !whole} onClick={() => show({ view: undefined })}>
+                {t.chat}
+              </button>
+              <button aria-pressed={view === "term" && !whole} onClick={() => show({ view: "term" })}>
+                {t.terminal}
+              </button>
+            </div>
+          )}
+          <button className="head-btn" aria-label={t.menu} onClick={() => setAsking({ kind: "session-menu" })}>
+            ⋯
           </button>
-        ) : (
-          <Link className="head-btn" to="/sessions" aria-label={t.back}>
-            ‹
-          </Link>
-        )}
-        <h1 className="ellipsis">{session.name}</h1>
-        {pane.agent && (
-          <div className="seg" role="group" aria-label={t.view}>
-            <button aria-pressed={view === "chat" && !whole} onClick={() => show({ view: undefined })}>
-              {t.chat}
+        </SessionTabs>
+      ) : (
+        <header className="session-head">
+          {beside ? (
+            <button className="head-btn" aria-label={t.closeBeside} onClick={beside.onClose}>
+              ×
             </button>
-            <button aria-pressed={view === "term" && !whole} onClick={() => show({ view: "term" })}>
-              {t.terminal}
-            </button>
-          </div>
-        )}
-        <button className="head-btn" aria-label={t.menu} onClick={() => setAsking({ kind: "session-menu" })}>
-          ⋯
-        </button>
-      </header>
+          ) : (
+            <Link className="head-btn" to="/sessions" aria-label={t.back}>
+              ‹
+            </Link>
+          )}
+          <h1 className="ellipsis">{session.name}</h1>
+          {pane.agent && (
+            <div className="seg" role="group" aria-label={t.view}>
+              <button aria-pressed={view === "chat" && !whole} onClick={() => show({ view: undefined })}>
+                {t.chat}
+              </button>
+              <button aria-pressed={view === "term" && !whole} onClick={() => show({ view: "term" })}>
+                {t.terminal}
+              </button>
+            </div>
+          )}
+          <button className="head-btn" aria-label={t.menu} onClick={() => setAsking({ kind: "session-menu" })}>
+            ⋯
+          </button>
+        </header>
+      )}
       <PaneRows
         session={session}
         window={window}

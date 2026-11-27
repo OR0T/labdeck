@@ -40,7 +40,9 @@ const GRIP_H = 36;
 const PREFIXES: [string, App][] = [["/sessions", "terminal"], ["/s/", "terminal"], ["/files", "files"], ["/machine", "machine"], ["/reviews", "reviews"], ["/papers", "papers"], ["/settings", "settings"]];
 
 export function appOf(path: string): App {
-  const place = path.split("?")[0];
+  const [place, query = ""] = path.split("?");
+  // The reader is shown the way a review is, but it is opened from the papers and belongs there.
+  if (place === "/reviews/open" && new URLSearchParams(query).get("from") === "papers") return "papers";
   return PREFIXES.find(([prefix]) => place === prefix || place.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`))?.[1] ?? "terminal";
 }
 

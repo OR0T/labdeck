@@ -19,7 +19,6 @@ test("a wide screen has every session as a tab over the terminal", async ({ lab,
   await tabs(page).getByRole("tab", { name: "build" }).click();
   await expect(page).toHaveURL(/\/s\/build$/);
   await expect(tabs(page).getByRole("tab", { name: "build" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("heading", { name: "build" })).toBeVisible();
 
   // The plus makes a session and shows it.
   await tabs(page).getByRole("button", { name: "새 세션" }).click();
@@ -29,4 +28,50 @@ test("a wide screen has every session as a tab over the terminal", async ({ lab,
   await expect(page).toHaveURL(/\/s\/third$/);
   await expect(tabs(page).getByRole("tab")).toHaveText(["build", "main", "third"]);
   await expect(tabs(page).getByRole("tab", { name: "third" })).toHaveAttribute("aria-selected", "true");
+});
+
+test.describe("on a wide screen", () => {
+  test.skip(({ viewport }) => (viewport?.width ?? 0) < 900, "wide screens only");
+
+  test("Command with a number goes to that tab, and a tab is found as it was left", async ({ lab, signedIn: page }) => {
+    lab.tmux("new-session", "-d", "-s", "build", "-x", "100", "-y", "30", "/bin/sh");
+    lab.tmux("split-window", "-d", "-t", "main:0");
+    await page.goto(`${lab.url}/s/main`);
+    await expect(tabs(page).getByRole("tab", { name: "main" })).toHaveAttribute("aria-selected", "true");
+    // The whole window instead of one pane of it.
+    await page.getByRole("tablist", { name: "pane" }).getByRole("tab", { name: "전체" }).click();
+    await expect(page).toHaveURL(/view=whole/);
+
+    await page.keyboard.press("Meta+1");
+    await expect(page).toHaveURL(/\/s\/build$/);
+    await page.keyboard.press("Meta+2");
+    await expect(page).toHaveURL(/\/s\/main\?.*view=whole/);
+    await expect(page.getByRole("tablist", { name: "pane" }).getByRole("tab", { name: "전체" })).toHaveAttribute("aria-selected", "true");
+    // By its tab too.
+    await tabs(page).getByRole("tab", { name: "build" }).click();
+    await tabs(page).getByRole("tab", { name: "main" }).click();
+    await expect(page).toHaveURL(/\/s\/main\?.*view=whole/);
+  });
+
+  test("the tabs are the only line over the terminal, and nothing is under it", async ({ lab, signedIn: page }) => {
+    await page.evaluate(() => localStorage.setItem("labdeck.term.tools", '"auto"'));
+    await page.goto(`${lab.url}/s/main`);
+    await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
+    // What the line with the session's name had is at the end of the tabs.
+    await expect(page.getByRole("heading", { name: "main" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "뒤로" })).toHaveCount(0);
+    await expect(page.locator(".session-tabs").getByRole("button", { name: "세션 메뉴" })).toBeVisible();
+    // No keys and no line to write in: the keyboard types into the terminal itself.
+    await expect(page.getByLabel("명령 입력")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Esc" })).toHaveCount(0);
+    await page.getByTestId("terminal-scroll").click({ position: { x: 60, y: 60 } });
+    await page.keyboard.type("echo TYPED-$((40+2))");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".xterm-rows")).toContainText("TYPED-42");
+    // The settings bring the keys back.
+    await page.goto(`${lab.url}/settings`);
+    await page.getByLabel("터미널 아래 키 줄").selectOption({ label: "항상 보이기" });
+    await page.goto(`${lab.url}/s/main`);
+    await expect(page.getByLabel("명령 입력")).toBeVisible();
+  });
 });

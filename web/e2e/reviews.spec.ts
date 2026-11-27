@@ -47,7 +47,9 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     await row.getByRole("link").click();
 
     await expect(page).toHaveURL(/\/reviews\/open\?/);
-    await expect(page.getByRole("heading", { name: "fusion cell" })).toBeVisible();
+    // A phone names it over the page; a wide screen has it as the tab that is open.
+    if ((page.viewportSize()?.width ?? 0) < 900) await expect(page.getByRole("heading", { name: "fusion cell" })).toBeVisible();
+    else await expect(page.getByRole("tab", { name: "fusion cell" })).toHaveAttribute("aria-selected", "true");
     await expect(page.frameLocator('iframe[title="fusion cell"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
     // Through labdeck's own port, under the tool's own name: nothing else has to be forwarded.
     const address = new RegExp(`^http://p${port}-[0-9a-f]{32}\\.labdeck\\.localhost:${lab.port}/$`);
@@ -55,8 +57,8 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     await expect(page.getByRole("link", { name: "새 탭에서 열기" })).toHaveAttribute("href", address);
     // The frame keeps no cookie: the name alone is the pass, which is what a new tab gets too.
     expect((await page.context().cookies()).filter((cookie) => cookie.domain.startsWith("p"))).toEqual([]);
-    // On a wide screen the sidebar has a link of the same name; this is the way back above the frame.
-    await page.locator(".review-head").getByRole("link", { name: "검토", exact: true }).click();
+    // The way back is above the frame: a button on a phone, the first thing on the tab line on a wide screen.
+    await page.locator(".review-head, .session-tabs").getByRole("link", { name: "검토", exact: true }).first().click();
     await expect(page).toHaveURL(/\/reviews$/);
   } finally {
     server.close();
@@ -128,3 +130,46 @@ test("leaves the reader out of the list, where only what is reviewed belongs", a
   }
 });
 
+
+/** A stand-in for a review server of the paper in `folder`. */
+function paperIn(folder: string): Promise<Server> {
+  const server = createServer((request, response) => {
+    if (request.url === "/paper") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ main_file: "main.tex", watch_dir: folder, compiling: false, comments: { open: 0, resolved: 0, archived: 0, stale: 0 } }));
+    } else {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html><title>paper</title><h1>${folder}</h1>`);
+    }
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+test("on a wide screen what is reviewed is a row of tabs, and the reader is not among them", async ({ lab, signedIn: page, viewport }) => {
+  const [one, two, reader] = [await paperIn("/work/alpha"), await paperIn("/work/beta"), await fakePaper()];
+  try {
+    lab.review(100, "tex-mcp", (one.address() as AddressInfo).port);
+    lab.review(101, "tex-mcp", (two.address() as AddressInfo).port);
+    lab.review(300, "sunlight", (reader.address() as AddressInfo).port);
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/reviews`);
+    await page.getByRole("link", { name: "alpha" }).click();
+    await expect(page.frameLocator('iframe[title="alpha"]').getByRole("heading", { name: "/work/alpha" })).toBeVisible();
+    const tabs = page.getByRole("tablist", { name: "검토" });
+    if ((viewport?.width ?? 0) < 900) {
+      await expect(tabs).toHaveCount(0);
+      return;
+    }
+    await expect(tabs.getByRole("tab")).toHaveText(["alpha", "beta"]);
+    await expect(tabs.getByRole("tab", { name: "alpha" })).toHaveAttribute("aria-selected", "true");
+    await tabs.getByRole("tab", { name: "beta" }).click();
+    await expect(page.frameLocator('iframe[title="beta"]').getByRole("heading", { name: "/work/beta" })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "beta" })).toHaveAttribute("aria-selected", "true");
+    // Command with a number, as in the terminal.
+    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("Meta+1");
+    await expect(page.frameLocator('iframe[title="alpha"]').getByRole("heading", { name: "/work/alpha" })).toBeVisible();
+  } finally {
+    for (const server of [one, two, reader]) server.close();
+  }
+});

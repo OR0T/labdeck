@@ -1,8 +1,9 @@
+import { useEffect } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
+import { remember } from "../session/remembered";
 import { SessionPanel, type Target } from "../session/SessionPanel";
 import { Split } from "../shell/Split";
 import { useWide } from "../shell/useWide";
-import { SessionTabs } from "./SessionTabs";
 
 /** The session named in the address. Wide screens have the sessions as tabs over it and can put a second one beside it. */
 export default function SessionView() {
@@ -18,13 +19,12 @@ export default function SessionView() {
       else query.delete(key);
     }
     setParams(query, { replace: true });
+    // At once: another tab can be asked for before this change is drawn.
+    remember(session, query);
   }
 
-  if (!wide) return <SessionPanel target={target} onChange={change} />;
-  return (
-    <div className="session-tabbed">
-      <SessionTabs current={session} />
-      <Split target={target} onChange={change} />
-    </div>
-  );
+  // A tab is found again as it was left.
+  useEffect(() => remember(session, params), [session, params]);
+
+  return wide ? <Split target={target} onChange={change} /> : <SessionPanel target={target} onChange={change} />;
 }

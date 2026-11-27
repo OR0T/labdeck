@@ -363,3 +363,34 @@ test("the window in front has the menu bar in its own bar, so the top of the scr
   await expect(bar(page)).toBeVisible();
   expect((await bar(page).boundingBox())!.y).toBe(0);
 });
+
+test("the reader is no part of what is reviewed: it has no icon among the documents of the Dock", async ({ lab, signedIn: page }) => {
+  const server = createServer((_request, response) => response.end("<h1>reader</h1>"));
+  const pages = createServer((_request, response) => response.end("<h1>pages</h1>"));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  await new Promise<void>((done) => pages.listen(0, "127.0.0.1", done));
+  try {
+    lab.review(300, "sunlight", (server.address() as AddressInfo).port);
+    lab.review(100, "html-mcp", (pages.address() as AddressInfo).port);
+    await desktop(lab, page);
+    await expect(dock(page).getByRole("button", { name: "html-mcp" })).toBeVisible();
+    await expect(dock(page).getByRole("button", { name: "Sunlight" })).toHaveCount(0);
+  } finally {
+    server.close();
+    pages.close();
+  }
+});
+
+test("the menu bar tells how busy the server is, and opens its screen", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const load = bar(page).getByRole("button", { name: /^CPU / });
+  await expect(load).toBeVisible();
+  await expect(load).toContainText("메모리");
+  await load.click();
+  const lines = page.getByRole("menu");
+  await expect(lines).toContainText(/CPU .* · \d+코어/);
+  await expect(lines).toContainText(/메모리 .* \/ /);
+  await expect(lines).toContainText(/\/ \d+% · .* 남음/);
+  await page.getByRole("menuitem", { name: "서버에서 보기" }).click();
+  await expect(win(page, "서버")).toHaveAttribute("data-front", "true");
+});

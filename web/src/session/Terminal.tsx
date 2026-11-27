@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import { readPref } from "../prefs";
+import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { PaneScreen, type PaneHandle } from "./PaneScreen";
 import { TermTools } from "./TermTools";
@@ -23,6 +25,11 @@ export default function Terminal({ pane, mode: pinned, onTmux }: { pane: string;
     (did) => onTmux?.(did),
   );
 
+  // A wide screen is used with a keyboard, which types into the terminal itself: the keys a
+  // touch keyboard lacks and the line to write in would only take room, unless they are asked for.
+  const wide = useWide();
+  const tools = !wide || readPref<string>("term.tools", "auto") === "show";
+
   return (
     <div className="term" data-testid="terminal" data-pane={pane} data-mode={mode} data-cols={size?.cols} data-rows={size?.rows}>
       <div className={`term-scroll ${mode}`} data-testid="terminal-scroll">
@@ -34,13 +41,15 @@ export default function Terminal({ pane, mode: pinned, onTmux }: { pane: string;
           {t.closed}
         </div>
       )}
-      <TermTools screen={() => screen.current} ctrl={ctrl} onCtrl={setCtrl} tmux={tmux}>
-        {!pinned && (
-          <button aria-label={t.native} title={t.native} aria-pressed={mode === "native"} onClick={() => setChosen(mode === "fit" ? "native" : "fit")}>
-            ↔
-          </button>
-        )}
-      </TermTools>
+      {tools && (
+        <TermTools screen={() => screen.current} ctrl={ctrl} onCtrl={setCtrl} tmux={tmux}>
+          {!pinned && (
+            <button aria-label={t.native} title={t.native} aria-pressed={mode === "native"} onClick={() => setChosen(mode === "fit" ? "native" : "fit")}>
+              ↔
+            </button>
+          )}
+        </TermTools>
+      )}
     </div>
   );
 }

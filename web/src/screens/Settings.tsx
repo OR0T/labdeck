@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { api, ApiError, type Device } from "../api";
-import { FONT_MAX, FONT_MIN, terminalFontSize, writePref } from "../prefs";
+import { FONT_MAX, FONT_MIN, readPref, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
 import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
@@ -13,6 +13,7 @@ const t = strings.settings;
 export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [fontSize, setFontSize] = useState(terminalFontSize);
+  const [termTools, setTermTools] = useState(() => readPref<string>("term.tools", "auto"));
   const [look, setLook] = useState<Theme>(theme);
   const [shape, setShape] = useState<Design>(design);
   const layout = useSyncExternalStore(onLayout, chosenLayout);
@@ -158,6 +159,23 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
             {(["labdeck", "raw"] as const).map((value) => (
               <option key={value} value={value}>
                 {t.designs[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          <span style={{ fontWeight: 700 }}>{t.termTools}</span>
+          <select
+            aria-label={t.termTools}
+            value={termTools}
+            onChange={(e) => {
+              writePref("term.tools", e.target.value);
+              setTermTools(e.target.value);
+            }}
+          >
+            {(["auto", "show"] as const).map((value) => (
+              <option key={value} value={value}>
+                {t.termToolsHow[value]}
               </option>
             ))}
           </select>

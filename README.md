@@ -169,7 +169,8 @@ them. Other users' command lines are never read.
 
 The "검토" screen lists the review servers you have running, one table for html-mcp-web and
 one for tex-mcp-web, with each one's folder, port, state and open comments, and opens one inside
-the app. Sunlight is opened from the "논문" screen.
+the app. Sunlight is opened from the "논문" screen and is never part of this list, its tabs or
+its windows.
 
 Open the app as `http://labdeck.localhost:8770` (or `http://localhost:8770`) and only labdeck's port has to be forwarded: each
 tool is then reached through labdeck under a name of its own,
@@ -253,8 +254,16 @@ side. A link to a session, a file or a paper opens its window in front.
   and lists every window. Its keys are held with Control and Alt: N new window, W close,
   M minimise, F fill, ← and → the halves, ↑ all windows at once, K search.
 - A session on a wide screen has every tmux session as a tab over the terminal; the plus at the
-  end of the tabs makes a new session.
+  end of the tabs makes a new session, and Command with 1 to 9 (or Control, Alt and the number)
+  goes to that tab. A tab is found as it was left: its window, its pane, and whether the window
+  was shown whole. The tab line also has the chat/terminal switch and the session menu, so it is
+  the only line over the terminal.
+- On a wide screen the keyboard types into the terminal itself, and the keys and the line to
+  write in under it are left out. "터미널 아래 키 줄" in "설정" brings them back.
+- What is reviewed has the same tabs on a wide screen, with the same keys.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
+- The menu bar shows how busy the server is (CPU, memory, GPU); its menu has the disks too and
+  opens the server screen.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
 - What tex-mcp, html-mcp and Sunlight have open is in the Dock beside the applications.
 - The Dock names each application under its mark and stays along the left edge; the bottom

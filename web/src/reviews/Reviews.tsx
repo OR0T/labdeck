@@ -34,9 +34,33 @@ const GROUPS = [
 ];
 
 /** A server with one document is known by its folder; documents of one server by their own names. */
-export function nameOf(review: Review, item: Item | null): string {
+function nameOf(review: Review, item: Item | null): string {
   const folder = review.items.length < 2 ? review.folder?.split("/").filter(Boolean).pop() : undefined;
   return folder ?? item?.name ?? review.title;
+}
+
+export interface Listed {
+  review: Review;
+  item: Item | null;
+  name: string;
+  /** Where it opens inside the app. */
+  to: string;
+}
+
+/** What is reviewed, in the order it is shown everywhere: pages, then papers, each by name. A server that
+ *  told nothing about itself is still one entry, known by its port. The reader is not among them. */
+export function listed(reviews: Review[]): Listed[] {
+  return GROUPS.flatMap((group) =>
+    reviews
+      .filter((review) => review.kind === group.kind)
+      .flatMap((review) => (review.items.length > 0 ? review.items.map((item) => item as Item | null) : [null]).map((item) => ({ review, item })))
+      .map(({ review, item }) => {
+        const name = nameOf(review, item);
+        return { review, item, name, to: openPath(review.port, name, item?.path ?? "/") };
+      })
+      // By name, so that a place in the list, and the key that goes to it, stays the same.
+      .sort((one, other) => one.name.localeCompare(other.name) || one.review.port - other.review.port),
+  );
 }
 
 export function openPath(port: number, name: string, path: string, from?: "papers"): string {
@@ -58,7 +82,7 @@ export default function Reviews() {
         .then(
           (found) => {
             if (over) return;
-            warm(found.map((review) => review.port));
+            warm(listed(found).map(({ review }) => review.port));
             setReviews(found);
             setError("");
           },
@@ -80,13 +104,9 @@ export default function Reviews() {
     };
   }, []);
 
-  // A server that told nothing about itself is still one row, known by its port.
+  const all = listed(reviews ?? []);
   const groups = GROUPS.map((group) => {
-    const rows = (reviews ?? [])
-      .filter((review) => review.kind === group.kind)
-      .flatMap((review) =>
-        review.items.length > 0 ? review.items.map((item) => ({ review, item: item as Item | null })) : [{ review, item: null }],
-      );
+    const rows = all.filter(({ review }) => review.kind === group.kind);
     const tools = [...new Set(rows.map(({ review }) => review.tool))].join(", ");
     return { ...group, rows, label: `${group.title} (${tools})` };
   }).filter((group) => group.rows.length > 0);
@@ -118,12 +138,11 @@ export default function Reviews() {
               </tr>
             </thead>
             <tbody>
-              {group.rows.map(({ review, item }) => {
-                const name = nameOf(review, item);
+              {group.rows.map(({ review, item, name, to }) => {
                 return (
                   <tr data-testid="review" key={`${review.port}:${item?.id ?? ""}`}>
                     <td>
-                      <Link to={openPath(review.port, name, item?.path ?? "/")}>{name}</Link>
+                      <Link to={to}>{name}</Link>
                     </td>
                     <td className="review-folder" title={review.folder ?? undefined}>
                       {review.folder ? shortFolder(review.folder) : ""}

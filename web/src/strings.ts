@@ -62,6 +62,8 @@ export const strings = {
     themes: { system: "기기 설정대로", app: "화면과 같게", light: "밝게", dark: "어둡게", warm: "따뜻하게" },
     design: "디자인",
     designs: { labdeck: "labdeck", raw: "Mac 그대로" },
+    termTools: "터미널 아래 키 줄",
+    termToolsHow: { auto: "넓은 화면에서는 숨기기", show: "항상 보이기" },
     layout: "화면 구성",
     layouts: { classic: "기본", desktop: "데스크톱" },
     terminal: "터미널",
