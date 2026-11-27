@@ -27,7 +27,8 @@ export interface Review {
   items: Item[];
 }
 
-/** The tables of the list, in the order they are shown. The reader is opened from the papers. */
+/** The tables of the list, in the order they are shown; the title also goes with each document's name,
+ *  as the same paper can be under both. The reader is opened from the papers. */
 const GROUPS = [
   { kind: "pages", title: t.pages },
   { kind: "paper", title: t.paper },
@@ -43,6 +44,8 @@ export interface Listed {
   review: Review;
   item: Item | null;
   name: string;
+  /** Which of the groups it is in: HTML or TeX. */
+  mark: string;
   /** Where it opens inside the app. */
   to: string;
 }
@@ -56,15 +59,15 @@ export function listed(reviews: Review[]): Listed[] {
       .flatMap((review) => (review.items.length > 0 ? review.items.map((item) => item as Item | null) : [null]).map((item) => ({ review, item })))
       .map(({ review, item }) => {
         const name = nameOf(review, item);
-        return { review, item, name, to: openPath(review.port, name, item?.path ?? "/") };
+        return { review, item, name, mark: group.title, to: openPath(review.port, name, item?.path ?? "/", undefined, group.title) };
       })
       // By name, so that a place in the list, and the key that goes to it, stays the same.
       .sort((one, other) => one.name.localeCompare(other.name) || one.review.port - other.review.port),
   );
 }
 
-export function openPath(port: number, name: string, path: string, from?: "papers"): string {
-  return `/reviews/open?${new URLSearchParams({ port: String(port), name, path, ...(from ? { from } : {}) })}`;
+export function openPath(port: number, name: string, path: string, from?: "papers", mark?: string): string {
+  return `/reviews/open?${new URLSearchParams({ port: String(port), name, path, ...(from ? { from } : {}), ...(mark ? { mark } : {}) })}`;
 }
 
 export default function Reviews() {

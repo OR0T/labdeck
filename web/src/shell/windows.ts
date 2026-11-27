@@ -33,9 +33,6 @@ export interface Area {
 export const EMPTY: Desk = { windows: [], next: 1 };
 export const MIN_W = 360;
 export const MIN_H = 240;
-/** What must stay on the screen so a window can be taken hold of. */
-const GRIP_W = 80;
-const GRIP_H = 36;
 
 const PREFIXES: [string, App][] = [["/sessions", "terminal"], ["/s/", "terminal"], ["/files", "files"], ["/machine", "machine"], ["/reviews", "reviews"], ["/papers", "papers"], ["/settings", "settings"]];
 
@@ -53,10 +50,33 @@ export const topmost = (desk: Desk) => last(desk.windows, (win) => !win.min);
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
 
+/** Wholly inside the space, so every edge can be taken hold of and none goes over the Dock. */
 function within(win: Win, area: Area): Win {
   const w = clamp(win.w, Math.min(MIN_W, area.w), area.w);
   const h = clamp(win.h, Math.min(MIN_H, area.h), area.h);
-  return { ...win, w, h, x: clamp(win.x, GRIP_W - w, area.w - GRIP_W), y: clamp(win.y, 0, area.h - GRIP_H) };
+  return { ...win, w, h, x: clamp(win.x, 0, area.w - w), y: clamp(win.y, 0, area.h - h) };
+}
+
+/** Where a window can be taken to change its size. */
+export type Handle = "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+type Rect = Pick<Win, "x" | "y" | "w" | "h">;
+
+/** `start` with the edges of `handle` moved by the pointer; the edges across from them stay where they were. */
+export function stretch(start: Rect, handle: Handle, dx: number, dy: number, area: Area): Rect {
+  let { x, y, w, h } = start;
+  if (handle.endsWith("left")) {
+    x = clamp(start.x + dx, 0, start.x + start.w - MIN_W);
+    w = start.x + start.w - x;
+  } else if (handle.endsWith("right")) {
+    w = clamp(start.w + dx, MIN_W, area.w - start.x);
+  }
+  if (handle.startsWith("top")) {
+    y = clamp(start.y + dy, 0, start.y + start.h - MIN_H);
+    h = start.y + start.h - y;
+  } else if (handle.startsWith("bottom")) {
+    h = clamp(start.h + dy, MIN_H, area.h - start.y);
+  }
+  return { x, y, w, h };
 }
 
 const change = (desk: Desk, id: number, how: (win: Win) => Win): Desk => ({ ...desk, windows: desk.windows.map((win) => (win.id === id ? how(win) : win)) });

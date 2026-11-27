@@ -33,7 +33,7 @@ test("a wide screen has every session as a tab over the terminal", async ({ lab,
 test.describe("on a wide screen", () => {
   test.skip(({ viewport }) => (viewport?.width ?? 0) < 900, "wide screens only");
 
-  test("Command with a number goes to that tab, and a tab is found as it was left", async ({ lab, signedIn: page }) => {
+  test("a tab is found as it was left, and Command with a number is left to the browser", async ({ lab, signedIn: page }) => {
     lab.tmux("new-session", "-d", "-s", "build", "-x", "100", "-y", "30", "/bin/sh");
     lab.tmux("split-window", "-d", "-t", "main:0");
     await page.goto(`${lab.url}/s/main`);
@@ -41,16 +41,26 @@ test.describe("on a wide screen", () => {
     // The whole window instead of one pane of it.
     await page.getByRole("tablist", { name: "pane" }).getByRole("tab", { name: "전체" }).click();
     await expect(page).toHaveURL(/view=whole/);
-
-    await page.keyboard.press("Meta+1");
-    await expect(page).toHaveURL(/\/s\/build$/);
-    await page.keyboard.press("Meta+2");
+    // The browser goes between its own tabs with these keys; labdeck does nothing with them.
+    const asked = await page.evaluate(() => {
+      const key = new KeyboardEvent("keydown", { code: "Digit1", key: "1", metaKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(key);
+      return key.defaultPrevented;
+    });
+    expect(asked).toBe(false);
     await expect(page).toHaveURL(/\/s\/main\?.*view=whole/);
-    await expect(page.getByRole("tablist", { name: "pane" }).getByRole("tab", { name: "전체" })).toHaveAttribute("aria-selected", "true");
-    // By its tab too.
+
     await tabs(page).getByRole("tab", { name: "build" }).click();
+    await expect(page).toHaveURL(/\/s\/build$/);
     await tabs(page).getByRole("tab", { name: "main" }).click();
     await expect(page).toHaveURL(/\/s\/main\?.*view=whole/);
+    await expect(page.getByRole("tablist", { name: "pane" }).getByRole("tab", { name: "전체" })).toHaveAttribute("aria-selected", "true");
+    // Shown whole, the panes have no keys or line under them either.
+    await page.evaluate(() => localStorage.setItem("labdeck.term.tools", '"auto"'));
+    await page.reload();
+    await expect(page.locator(".xterm").first()).toBeVisible();
+    await expect(page.getByLabel("명령 입력")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Esc" })).toHaveCount(0);
   });
 
   test("the tabs are the only line over the terminal, and nothing is under it", async ({ lab, signedIn: page }) => {

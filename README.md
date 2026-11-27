@@ -97,7 +97,7 @@ What to know:
   thirty minutes without use, when the device is signed out and when the door is closed; at
   most four are up at once.
   A tunnel takes ten seconds or more to come up, so it is asked for as soon as the tool is
-  listed (the "검토" screen, or the Dock on a wide screen) and is there when the tool is opened.
+  listed (the "검토" screen, or search on a wide screen) and is there when the tool is opened.
 - Cloudflare gives quick tunnels no promise of staying up. With a domain on a Cloudflare account
   the address can be one that does not change: run a named tunnel yourself
   (`cloudflared tunnel create`, `route dns`, a `config.yml` whose `ingress` sends your host name
@@ -167,10 +167,10 @@ them. Other users' command lines are never read.
 
 ## Paper and slide review
 
-The "검토" screen lists the review servers you have running, one table for html-mcp-web and
-one for tex-mcp-web, with each one's folder, port, state and open comments, and opens one inside
-the app. Sunlight is opened from the "논문" screen and is never part of this list, its tabs or
-its windows.
+The "검토" screen lists the review servers you have running in two groups, "HTML" for
+html-mcp-web and "TeX" for tex-mcp-web, with each one's folder, port, state and open comments,
+and opens one inside the app. Sunlight is opened from the "논문" screen and is never part of
+this list or its windows.
 
 Open the app as `http://labdeck.localhost:8770` (or `http://localhost:8770`) and only labdeck's port has to be forwarded: each
 tool is then reached through labdeck under a name of its own,
@@ -245,28 +245,30 @@ kept per device.
 
 A wide screen (900 px or more) is a desktop: a Dock down the left edge and windows. "화면 구성" in
 "설정" goes back to the menu at the side ("기본"). Every screen of the app opens in a window that
-fills the space at first and is moved by its title bar, resized at its lower right corner, filled, put away into the Dock or
-closed with the three buttons, and takes half the screen when it is let go at the left or right
-edge. Each window is at a place of its own, so a terminal, a file and a paper stay open side by
+fills the space at first and is moved by its title bar, resized by either side or any corner
+(each drawn on the window, with a pointer that shows the way it goes), filled by a double click
+on its title bar, and takes half the screen when it is let go at the left or right edge. A window
+stays wholly inside the space, so every edge can be taken and none goes over the Dock. Each window is at a place of its own, so a terminal, a file and a paper stay open side by
 side. A link to a session, a file or a paper opens its window in front.
 
-- The "창" menu does the same to the window in front, opens a second window of its application
-  and lists every window. Its keys are held with Control and Alt: N new window, W close,
+- The "창" menu closes, puts away and fills the window in front, opens a second window of its
+  application and lists every window. Its keys are held with Control and Alt: N new window, W close,
   M minimise, F fill, ← and → the halves, ↑ all windows at once, K search.
 - A session on a wide screen has every tmux session as a tab over the terminal; the plus at the
-  end of the tabs makes a new session, and Command with 1 to 9 (or Control, Alt and the number)
-  goes to that tab. A tab is found as it was left: its window, its pane, and whether the window
+  end of the tabs makes a new session. Command with a number is left to the browser's own tabs.
+  A tab is found as it was left: its window, its pane, and whether the window
   was shown whole. The tab line also has the chat/terminal switch and the session menu, so it is
   the only line over the terminal.
 - On a wide screen the keyboard types into the terminal itself, and the keys and the line to
-  write in under it are left out. "터미널 아래 키 줄" in "설정" brings them back.
-- What is reviewed has the same tabs on a wide screen, with the same keys.
+  write in under it are left out, for one pane and for a window shown whole. "터미널 아래 키 줄"
+  in "설정" brings them back.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
+  What is reviewed carries HTML or TeX after its name, in search, in its window's title and over
+  its page, as the same paper can be under both tools.
 - The menu bar shows how busy the server is (CPU, memory, GPU); its menu has the disks too and
   opens the server screen.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
-- What tex-mcp, html-mcp and Sunlight have open is in the Dock beside the applications.
-- The Dock names each application under its mark and stays along the left edge; the bottom
+- The Dock has the applications only. The Dock names each application under its mark and stays along the left edge; the bottom
   edge is left to the device (an iPad has its own Dock there).
 - The window in front carries the menu bar in its own title bar, so the top of the screen is
   one line. With no window open the menu bar is a line of its own.

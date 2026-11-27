@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, idPath, type Pane, type TmuxWindow } from "../api";
 import { strings } from "../strings";
 import { PaneScreen, type PaneHandle } from "./PaneScreen";
-import { TermTools } from "./TermTools";
+import { TermTools, useTermTools } from "./TermTools";
 import { numbersWanted, useTmuxKeys } from "./useTmuxKeys";
 import "./terminal.css";
 
@@ -20,6 +20,7 @@ export default function WindowTiles({ window, onTmux }: { window: TmuxWindow; on
   const [cell, setCell] = useState<{ w: number; h: number } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [ctrl, setCtrl] = useState(false);
+  const tools = useTermTools();
   const armed = useRef(ctrl);
   armed.current = ctrl;
 
@@ -169,7 +170,9 @@ export default function WindowTiles({ window, onTmux }: { window: TmuxWindow; on
         </div>
         {tmux.mark}
       </div>
-      <TermTools screen={() => screens.current.get(active.id) ?? null} ctrl={ctrl} onCtrl={setCtrl} tmux={{ ...tmux, keys: { ...tmux.keys, key: onKey, armed: () => showing.current.numbers || tmux.keys.armed() } }} />
+      {tools && (
+        <TermTools screen={() => screens.current.get(active.id) ?? null} ctrl={ctrl} onCtrl={setCtrl} tmux={{ ...tmux, keys: { ...tmux.keys, key: onKey, armed: () => showing.current.numbers || tmux.keys.armed() } }} />
+      )}
     </div>
   );
 }

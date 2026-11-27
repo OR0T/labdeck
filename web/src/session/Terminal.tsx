@@ -1,9 +1,7 @@
 import { useRef, useState } from "react";
-import { readPref } from "../prefs";
-import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { PaneScreen, type PaneHandle } from "./PaneScreen";
-import { TermTools } from "./TermTools";
+import { TermTools, useTermTools } from "./TermTools";
 import type { TermMode } from "./termSocket";
 import { useTmuxKeys } from "./useTmuxKeys";
 import "./terminal.css";
@@ -27,8 +25,7 @@ export default function Terminal({ pane, mode: pinned, onTmux }: { pane: string;
 
   // A wide screen is used with a keyboard, which types into the terminal itself: the keys a
   // touch keyboard lacks and the line to write in would only take room, unless they are asked for.
-  const wide = useWide();
-  const tools = !wide || readPref<string>("term.tools", "auto") === "show";
+  const tools = useTermTools();
 
   return (
     <div className="term" data-testid="terminal" data-pane={pane} data-mode={mode} data-cols={size?.cols} data-rows={size?.rows}>

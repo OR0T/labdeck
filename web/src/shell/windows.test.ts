@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activate, appOf, close, EMPTY, fit, front, minimise, moved, open, place, snap, spread, toggleFull, topmost, type Desk } from "./windows";
+import { activate, appOf, close, EMPTY, fit, front, minimise, moved, open, place, snap, spread, stretch, toggleFull, topmost, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -66,19 +66,32 @@ it("puts a minimised window away, and bringing it to the front brings it back", 
   expect(desk.windows.at(-1)?.min).toBe(false);
 });
 
-it("moves and resizes within reach: the title bar never leaves the screen", () => {
-  let desk = open(EMPTY, "/", AREA);
+it("moves and resizes within the space: no edge of a window leaves it, so none goes over the Dock", () => {
+  let desk = place(open(EMPTY, "/", AREA), 1, { w: 500, h: 400 }, AREA);
   desk = place(desk, 1, { x: -5000, y: -50 }, AREA);
   let win = desk.windows[0];
-  expect(win.y).toBe(0);
-  expect(win.x + win.w).toBeGreaterThanOrEqual(80);
+  expect([win.x, win.y]).toEqual([0, 0]);
   desk = place(desk, 1, { x: 5000, y: 5000 }, AREA);
   win = desk.windows[0];
-  expect(win.x).toBeLessThanOrEqual(AREA.w - 80);
-  expect(win.y).toBeLessThanOrEqual(AREA.h - 36);
+  expect([win.x + win.w, win.y + win.h]).toEqual([AREA.w, AREA.h]);
   desk = place(desk, 1, { w: 10, h: 10 }, AREA);
   expect(desk.windows[0].w).toBe(360);
   expect(desk.windows[0].h).toBe(240);
+});
+
+it("stretches by a side or a corner and keeps the opposite edges where they were", () => {
+  const start = { x: 300, y: 200, w: 500, h: 400 };
+  expect(stretch(start, "left", -100, 999, AREA)).toEqual({ x: 200, y: 200, w: 600, h: 400 });
+  expect(stretch(start, "right", 50, 999, AREA)).toEqual({ x: 300, y: 200, w: 550, h: 400 });
+  expect(stretch(start, "top-left", 20, 30, AREA)).toEqual({ x: 320, y: 230, w: 480, h: 370 });
+  expect(stretch(start, "top-right", 20, -30, AREA)).toEqual({ x: 300, y: 170, w: 520, h: 430 });
+  expect(stretch(start, "bottom-left", -20, 30, AREA)).toEqual({ x: 280, y: 200, w: 520, h: 430 });
+  expect(stretch(start, "bottom-right", -20, -30, AREA)).toEqual({ x: 300, y: 200, w: 480, h: 370 });
+  // Not past the space, and not smaller than can be used, with the other edge still in place.
+  expect(stretch(start, "left", -1000, 0, AREA)).toEqual({ x: 0, y: 200, w: 800, h: 400 });
+  expect(stretch(start, "left", 1000, 0, AREA)).toEqual({ x: 440, y: 200, w: 360, h: 400 });
+  expect(stretch(start, "bottom-right", 1000, 1000, AREA)).toEqual({ x: 300, y: 200, w: 900, h: 600 });
+  expect(stretch(start, "top-right", -1000, 1000, AREA)).toEqual({ x: 300, y: 360, w: 360, h: 240 });
 });
 
 it("fills the screen and comes back to the size it had", () => {
@@ -123,8 +136,8 @@ it("keeps every window within reach when the screen gets smaller", () => {
   let desk = place(open(EMPTY, "/", AREA), 1, { x: 1000, y: 700, w: 400, h: 300 }, AREA);
   desk = fit(desk, { w: 600, h: 400 });
   const win = desk.windows[0];
-  expect(win.x).toBeLessThanOrEqual(600 - 80);
-  expect(win.y).toBeLessThanOrEqual(400 - 36);
+  expect(win.x + win.w).toBeLessThanOrEqual(600);
+  expect(win.y + win.h).toBeLessThanOrEqual(400);
 });
 
 it("spreads every window out so that none covers another, each no larger than it is", () => {

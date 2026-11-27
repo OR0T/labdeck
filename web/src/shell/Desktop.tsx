@@ -13,7 +13,6 @@ import { listed, type Review } from "../reviews/Reviews";
 import { screenRoutes } from "../screens/routes";
 import { waitingAgent } from "../screens/Sessions";
 import { sessionPath } from "../session/select";
-import { FrontContext } from "./front";
 import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
@@ -30,11 +29,10 @@ const HOME: Record<App, string> = { terminal: "/sessions", files: "/files", mach
 const APPS = Object.keys(HOME) as App[];
 /** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
 const EDGE = 6;
-/** What the review tools have open is asked for this often, and this many of them fit in the Dock. */
+/** What the review tools have open is asked for this often, for search. */
 const TOOLS_EVERY_MS = 10_000;
-const TOOLS_MOST = 6;
-/** What stands on the icon of a document, so that it tells which tool has it. */
-const TOOL_MARKS: Record<string, string> = { "tex-mcp": "TeX", "html-mcp": "HTML", sunlight: "Sun" };
+/** Where a window that is not full can be taken to change its size. */
+const HANDLES: desk.Handle[] = ["left", "right", "top-left", "top-right", "bottom-left", "bottom-right"];
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
@@ -50,7 +48,9 @@ function titleOf(path: string): string {
   const file = new URLSearchParams(query).get("path");
   if (file && (place === "/files/view" || place === "/papers/view")) return baseName(file);
   const review = place === "/reviews/open" && new URLSearchParams(query).get("name");
-  if (review) return review;
+  // HTML or TeX goes with it, as the same paper can be under both.
+  const mark = new URLSearchParams(query).get("mark");
+  if (review) return mark ? `${review} · ${mark}` : review;
   return t.apps[appOf(path)];
 }
 
@@ -138,11 +138,10 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, children 
       },
     );
   };
-  const resize = (event: ReactPointerEvent) => {
-    const { w, h } = win;
-    drag(event, (dx, dy) => change((now) => desk.place(now, win.id, { w: w + dx, h: h + dy }, area)));
+  const resize = (event: ReactPointerEvent, handle: desk.Handle) => {
+    const start = { x: win.x, y: win.y, w: win.w, h: win.h };
+    drag(event, (dx, dy) => change((now) => desk.place(now, win.id, desk.stretch(start, handle, dx, dy, area), area)));
   };
-  const away = (then: (now: Desk) => Desk) => leave(frame.current, iconOf(app), () => change(then));
 
   return (
     <section
@@ -163,18 +162,14 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, children 
       onClick={() => spot && onPick()}
     >
       <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
-        <div className="win-lights">
-          <button className="light close" aria-label={t.close} title={t.close} onClick={() => away((now) => desk.close(now, win.id))} />
-          <button className="light min" aria-label={t.minimise} title={t.minimise} onClick={() => away((now) => desk.minimise(now, win.id))} />
-          <button className="light full" aria-label={t.full} title={t.full} onClick={() => change((now) => desk.toggleFull(now, win.id))} />
-        </div>
         <div className="win-title ellipsis">{title}</div>
         {bar}
       </header>
       <div className="win-body shell-main">
-        <FrontContext.Provider value={isFront}>{children}</FrontContext.Provider>
+        {children}
       </div>
-      {!win.full && <div className="win-size" aria-label={t.resize} onPointerDown={resize} />}
+      {!win.full &&
+        HANDLES.map((handle) => <div key={handle} className={`win-size ${handle}`} aria-label={`${t.resize}: ${t.sides[handle]}`} onPointerDown={(event) => resize(event, handle)} />)}
     </section>
   );
 }
@@ -324,7 +319,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     };
   }, []);
   // The reader is no part of this: it is opened from the papers.
-  const docs = listed(reviews).slice(0, TOOLS_MOST);
+  const docs = listed(reviews);
 
   /** What the window menu and its keys do, to the window in front. */
   const act = (what: Act) => {
@@ -369,7 +364,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         ...state.windows.map((win): Found => ({ label: titleOf(win.path), kind: "window", run: () => change((now) => desk.front(now, win.id)) })),
         ...APPS.map((app): Found => ({ label: t.apps[app], kind: "app", run: () => show(HOME[app]) })),
         ...(snapshot?.sessions ?? []).map((session): Found => ({ label: session.name, kind: "session", run: () => show(sessionPath(session.name)) })),
-        ...docs.map((doc): Found => ({ label: doc.name, kind: "review", run: () => show(doc.to) })),
+        ...docs.map((doc): Found => ({ label: `${doc.name} · ${doc.mark}`, kind: "review", run: () => show(doc.to) })),
         ...papers.map((paper): Found => ({ label: paper.name, kind: "paper", run: () => show(`/papers/view?path=${encodeURIComponent(paper.path)}`) })),
       ]
     : [];
@@ -472,15 +467,6 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           >
             <Mark app={app} />
             <span className="dock-name">{t.apps[app]}</span>
-          </button>
-        ))}
-        {docs.length > 0 && <span className="dock-rule" aria-hidden="true" />}
-        {docs.map((doc) => (
-          <button key={doc.to} aria-label={doc.name} title={`${doc.name} · ${doc.review.title}`} data-open={state.windows.some((win) => win.path === doc.to)} onClick={() => show(doc.to)}>
-            <span className="app-mark doc-mark" data-kind={doc.review.kind} aria-hidden="true">
-              {TOOL_MARKS[doc.review.tool] ?? doc.review.tool.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="dock-name ellipsis">{doc.name}</span>
           </button>
         ))}
       </nav>

@@ -10,6 +10,22 @@ const dock = (page: Page) => page.getByRole("navigation", { name: "Dock" });
 const windows = (page: Page) => page.getByTestId("window");
 const win = (page: Page, title: string | RegExp) => page.getByRole("dialog", { name: title });
 const bar = (page: Page) => page.getByRole("banner", { name: "메뉴 막대" });
+/** What the window menu does to the window in front, by its key. */
+const fill = (page: Page) => page.keyboard.press("Control+Alt+KeyF");
+const putAway = (page: Page) => page.keyboard.press("Control+Alt+KeyM");
+const shut = (page: Page) => page.keyboard.press("Control+Alt+KeyW");
+
+async function dragBy(page: Page, what: Locator, dx: number, dy: number) {
+  // Taken once its window has stopped arriving, as a hand would.
+  await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+  const at = (await what.boundingBox())!;
+  const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
+  await page.mouse.move(x + dx, y + dy, { steps: 4 });
+  await page.mouse.up();
+}
 
 /** Where a window is once it has stopped moving. */
 async function box(window: Locator) {
@@ -74,16 +90,21 @@ test("a window is a place of its own: a terminal in one, files in another", asyn
 test("a window is moved, resized, filled, put away and closed", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const today = win(page, "터미널");
+  // No buttons on its bar: the window menu and its keys do that.
+  await expect(today.getByRole("button", { name: "닫기" })).toHaveCount(0);
+  await expect(today.getByRole("button", { name: "최소화" })).toHaveCount(0);
+  await expect(today.getByRole("button", { name: "전체 화면" })).toHaveCount(0);
   // It opens with the whole space; taken by its corner it is a window among others.
   const whole = await box(today);
   const area = (await page.locator(".desk-area").boundingBox())!;
   expect([Math.round(whole.width), Math.round(whole.height)]).toEqual([Math.round(area.width), Math.round(area.height)]);
-  const corner = (await today.locator(".win-size").boundingBox())!;
+  // Its corner can be taken even then: the part of the handle inside the space.
+  const corner = (await today.getByLabel("크기 바꾸기: 오른쪽 아래").boundingBox())!;
   await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
   await page.mouse.down();
   await page.mouse.move(corner.x + corner.width / 2 - 300, corner.y + corner.height / 2 - 200, { steps: 5 });
   await page.mouse.up();
-  const sized = (await today.boundingBox())!;
+  const sized = await box(today);
   expect(Math.round(sized.width - whole.width)).toBe(-300);
   expect(Math.round(sized.height - whole.height)).toBe(-200);
 
@@ -92,18 +113,18 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   await page.mouse.down();
   await page.mouse.move(grip.x + grip.width / 2 + 120, grip.y + grip.height / 2 + 60, { steps: 5 });
   await page.mouse.up();
-  const moved = (await today.boundingBox())!;
+  const moved = await box(today);
   expect(Math.round(moved.x - sized.x)).toBe(120);
   expect(Math.round(moved.y - sized.y)).toBe(60);
   expect(Math.round(moved.width)).toBe(Math.round(sized.width));
 
-  await today.getByRole("button", { name: "전체 화면" }).click();
+  await fill(page);
   await expect(today).toHaveAttribute("data-full", "true");
-  await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round((await page.locator(".desk-area").boundingBox())!.width));
-  await today.getByRole("button", { name: "전체 화면" }).click();
+  await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(area.width));
+  await today.locator(".win-title").dblclick();
   await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(sized.width));
 
-  await today.getByRole("button", { name: "최소화" }).click();
+  await putAway(page);
   await expect(today).toBeHidden();
   await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "true");
   await dock(page).getByRole("button", { name: "터미널" }).click();
@@ -112,9 +133,66 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   await expect.poll(() => today.evaluate((element) => getComputedStyle(element).opacity)).toBe("1");
   expect((await box(today)).width).toBeGreaterThan(300);
 
-  await today.getByRole("button", { name: "닫기" }).click();
+  await shut(page);
   await expect(windows(page)).toHaveCount(0);
   await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "false");
+});
+
+test("a window is resized by either side and every corner, each shown where it is taken", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const today = win(page, "터미널");
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  // Made smaller first, so every edge is inside the space.
+  await dragBy(page, today.getByLabel("크기 바꾸기: 오른쪽 아래"), -400, -300);
+  await dragBy(page, today.locator(".win-title"), 150, 100);
+  const start = await box(today);
+  // Each place that resizes it is drawn, and says by its pointer which way it goes.
+  const cursors: Record<string, string> = { 왼쪽: "ew-resize", 오른쪽: "ew-resize", "왼쪽 위": "nwse-resize", "오른쪽 아래": "nwse-resize", "오른쪽 위": "nesw-resize", "왼쪽 아래": "nesw-resize" };
+  for (const [where, cursor] of Object.entries(cursors)) {
+    const handle = today.getByLabel(`크기 바꾸기: ${where}`, { exact: true });
+    await expect(handle).toBeVisible();
+    expect(await handle.evaluate((element) => getComputedStyle(element).cursor)).toBe(cursor);
+    const mark = await handle.evaluate((element) => getComputedStyle(element, "::after").opacity);
+    expect(Number(mark)).toBeGreaterThan(0);
+  }
+  // The left side moves the left edge and leaves the right one where it was.
+  await dragBy(page, today.getByLabel("크기 바꾸기: 왼쪽", { exact: true }), -60, 0);
+  let now = await box(today);
+  expect(Math.round(now.x - start.x)).toBe(-60);
+  expect(Math.round(now.x + now.width)).toBe(Math.round(start.x + start.width));
+  // The right side the right one.
+  await dragBy(page, today.getByLabel("크기 바꾸기: 오른쪽", { exact: true }), 40, 0);
+  const wider = await box(today);
+  expect(Math.round(wider.width - now.width)).toBe(40);
+  expect(Math.round(wider.x)).toBe(Math.round(now.x));
+  // The upper left corner moves both of its edges.
+  await dragBy(page, today.getByLabel("크기 바꾸기: 왼쪽 위"), 30, 20);
+  now = await box(today);
+  expect([Math.round(now.x - wider.x), Math.round(now.y - wider.y)]).toEqual([30, 20]);
+  expect([Math.round(now.x + now.width), Math.round(now.y + now.height)]).toEqual([Math.round(wider.x + wider.width), Math.round(wider.y + wider.height)]);
+  // Never smaller than can be used, and never past the left edge onto the Dock.
+  await dragBy(page, today.getByLabel("크기 바꾸기: 오른쪽", { exact: true }), -2000, 0);
+  expect((await box(today)).width).toBeGreaterThanOrEqual(300);
+  await dragBy(page, today.getByLabel("크기 바꾸기: 왼쪽", { exact: true }), -2000, 0);
+  expect(Math.round((await box(today)).x)).toBe(Math.round(area.x));
+  // A window that fills the space has nothing to take hold of.
+  await fill(page);
+  await expect(today.getByLabel("크기 바꾸기: 왼쪽", { exact: true })).toHaveCount(0);
+});
+
+test("a window never goes over the Dock", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const today = win(page, "터미널");
+  await dragBy(page, today.getByLabel("크기 바꾸기: 오른쪽 아래"), -400, -300);
+  await dragBy(page, today.locator(".win-title"), -900, 0);
+  const strip = (await dock(page).boundingBox())!;
+  expect(Math.round((await box(today)).x)).toBeGreaterThanOrEqual(Math.round(strip.x + strip.width));
+  // Nor past the other edges: every side stays where it can be taken.
+  await dragBy(page, today.locator(".win-title"), 3000, 3000);
+  const placed = await box(today);
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  expect(Math.round(placed.x + placed.width)).toBeLessThanOrEqual(Math.round(area.x + area.width));
+  expect(Math.round(placed.y + placed.height)).toBeLessThanOrEqual(Math.round(area.y + area.height));
 });
 
 test("the windows are there again after a reload, and an address opens its window", async ({ lab, signedIn: page }) => {
@@ -228,7 +306,7 @@ test("all windows show at once, and the one touched comes forward", async ({ lab
   await desktop(lab, page);
   await dock(page).getByRole("button", { name: "서버" }).click();
   await dock(page).getByRole("button", { name: "설정" }).click();
-  await win(page, "설정").getByRole("button", { name: "최소화" }).click();
+  await putAway(page);
   await expect(win(page, "설정")).toBeHidden();
 
   await bar(page).getByRole("button", { name: "모든 창" }).click();
@@ -279,29 +357,32 @@ test("search finds applications, windows and sessions", async ({ lab, signedIn: 
   await expect(windows(page)).toHaveCount(2);
 });
 
-test("what the review tools have open is in the Dock, and opens in a window of its own", async ({ lab, signedIn: page }) => {
+test("the Dock has the applications only; a document is found from 검토 or search, and says which tool has it", async ({ lab, signedIn: page }) => {
   const server = createServer((request, response) => {
     response.setHeader("content-type", request.url === "/paper" ? "application/json" : "text/html");
     response.end(request.url === "/paper" ? JSON.stringify({ main_file: "main.tex", watch_dir: "/work/fusion", compiling: false, comments: { open: 0, resolved: 0, archived: 0, stale: 0 } }) : "<h1>paper</h1>");
   });
+  const pages = createServer((_request, response) => response.end("<h1>pages</h1>"));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  await new Promise<void>((done) => pages.listen(0, "127.0.0.1", done));
   try {
     lab.review(100, "tex-mcp", (server.address() as AddressInfo).port);
+    lab.review(200, "html-mcp", (pages.address() as AddressInfo).port);
     await desktop(lab, page);
-    // A server with one document is known by its folder, as in the list.
-    const icon = dock(page).getByRole("button", { name: "fusion" });
-    await expect(icon).toHaveAttribute("data-open", "false");
-    await icon.click();
-    await expect(win(page, "fusion")).toHaveAttribute("data-front", "true");
-    await expect(icon).toHaveAttribute("data-open", "true");
-    await expect(page.locator('[data-testid="window"][data-front="true"]').getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
-    // Its icon again is the same window, not a second one.
-    await dock(page).getByRole("button", { name: "터미널" }).click();
-    await icon.click();
-    await expect(win(page, "fusion")).toHaveCount(1);
-    await expect(win(page, "fusion")).toHaveAttribute("data-front", "true");
+    await expect(dock(page).getByRole("button")).toHaveCount(6);
+    await expect(dock(page).getByRole("button", { name: /fusion/ })).toHaveCount(0);
+    // Each is told with its tool, as the same paper can be under both.
+    await page.keyboard.press("Control+Alt+KeyK");
+    const search = page.getByRole("dialog", { name: "검색" });
+    await search.getByRole("combobox").fill("html");
+    await expect(search.getByRole("option", { name: /html-mcp · HTML/ })).toHaveCount(1);
+    await search.getByRole("combobox").fill("fusion");
+    await search.getByRole("option", { name: /fusion · TeX/ }).click();
+    await expect(win(page, "fusion · TeX")).toHaveAttribute("data-front", "true");
+    await expect(win(page, "fusion · TeX").getByRole("heading", { name: "fusion" })).toContainText("TeX");
   } finally {
     server.close();
+    pages.close();
   }
 });
 
@@ -339,7 +420,7 @@ test("the Dock stands along the left edge and leaves the bottom of the screen al
 
   // It stays where it is under a window that fills the screen, and nothing has to bring it up.
   const term = win(page, "터미널");
-  await term.getByRole("button", { name: "전체 화면" }).click();
+  await fill(page);
   await expect(term).toHaveAttribute("data-full", "true");
   await expect(dock(page).getByRole("button", { name: "서버" })).toBeInViewport();
   await expect(page.getByRole("button", { name: "Dock 보이기" })).toHaveCount(0);
@@ -357,14 +438,15 @@ test("the window in front has the menu bar in its own bar, so the top of the scr
   await expect(win(page, "서버").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
   await expect(bar(page)).toHaveCount(1);
   // With no window left it is a line of its own at the top.
-  await win(page, "서버").getByRole("button", { name: "닫기" }).click();
-  await win(page, "터미널").getByRole("button", { name: "닫기" }).click();
+  await shut(page);
+  await expect(windows(page)).toHaveCount(1);
+  await shut(page);
   await expect(windows(page)).toHaveCount(0);
   await expect(bar(page)).toBeVisible();
   expect((await bar(page).boundingBox())!.y).toBe(0);
 });
 
-test("the reader is no part of what is reviewed: it has no icon among the documents of the Dock", async ({ lab, signedIn: page }) => {
+test("the reader is no part of what is reviewed: search does not find it as a document", async ({ lab, signedIn: page }) => {
   const server = createServer((_request, response) => response.end("<h1>reader</h1>"));
   const pages = createServer((_request, response) => response.end("<h1>pages</h1>"));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -373,8 +455,12 @@ test("the reader is no part of what is reviewed: it has no icon among the docume
     lab.review(300, "sunlight", (server.address() as AddressInfo).port);
     lab.review(100, "html-mcp", (pages.address() as AddressInfo).port);
     await desktop(lab, page);
-    await expect(dock(page).getByRole("button", { name: "html-mcp" })).toBeVisible();
-    await expect(dock(page).getByRole("button", { name: "Sunlight" })).toHaveCount(0);
+    await page.keyboard.press("Control+Alt+KeyK");
+    const search = page.getByRole("dialog", { name: "검색" });
+    await search.getByRole("combobox").fill("html-mcp");
+    await expect(search.getByRole("option", { name: /html-mcp/ })).toHaveCount(1);
+    await search.getByRole("combobox").fill("Sunlight");
+    await expect(search.getByRole("option")).toHaveCount(0);
   } finally {
     server.close();
     pages.close();

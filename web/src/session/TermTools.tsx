@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { readPref } from "../prefs";
+import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { KeyRow } from "./KeyRow";
 import { arrowSequence, type Arrow } from "./keys";
@@ -8,6 +10,12 @@ import { wireTyping, type Typing } from "./typing";
 import type { TmuxKeys } from "./useTmuxKeys";
 
 const t = strings.terminal;
+
+/** Whether the keys and the line go under a terminal: a wide screen has a keyboard, unless settings say otherwise. */
+export function useTermTools(): boolean {
+  const wide = useWide();
+  return !wide || readPref<string>("term.tools", "auto") === "show";
+}
 
 interface Props {
   /** The screen the keys go to. */

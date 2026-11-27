@@ -3,8 +3,6 @@ import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
 import { api, ApiError } from "../api";
 import { RELAY_HOST, reviewUrl, toolAddress, type Opened } from "./address";
-import { useWide } from "../shell/useWide";
-import { ReviewTabs } from "./ReviewTabs";
 import "./reviews.css";
 
 const t = strings.reviews;
@@ -12,9 +10,9 @@ const t = strings.reviews;
 /** One review server's own page, shown inside the app. */
 export default function ReviewFrame() {
   const [params] = useSearchParams();
-  const wide = useWide();
   const port = Number(params.get("port"));
   const name = params.get("name") || t.port(port);
+  const mark = params.get("mark");
   const path = params.get("path") ?? "/";
   // Opened from the papers screen, the way back leads there.
   const back = params.get("from") === "papers" ? { to: "/papers", label: strings.papers.title } : { to: "/reviews", label: t.title };
@@ -82,31 +80,21 @@ export default function ReviewFrame() {
   }, [check]);
 
   const valid = reach !== "unlisted";
-  // A wide screen has what is reviewed as tabs. The reader, opened from the papers, is not one of them.
-  const tabbed = wide && params.get("from") !== "papers";
   return (
     <div className="review-frame">
-      {tabbed ? (
-        <ReviewTabs port={port} path={path}>
-          {valid && (
-            <a className="head-btn" href={shown.url} target="_blank" rel="noreferrer" aria-label={t.newTab} title={t.newTab}>
-              ↗
-            </a>
-          )}
-        </ReviewTabs>
-      ) : (
-        <header className="review-head">
-          <Link className="btn" to={back.to}>
-            {back.label}
-          </Link>
-          <h1 className="ellipsis">{name}</h1>
-          {valid && (
-            <a className="btn" href={shown.url} target="_blank" rel="noreferrer">
-              {t.newTab}
-            </a>
-          )}
-        </header>
-      )}
+      <header className="review-head">
+        <Link className="btn" to={back.to}>
+          {back.label}
+        </Link>
+        <h1 className="ellipsis">
+          {name} {mark && <span className="review-mark">{mark}</span>}
+        </h1>
+        {valid && (
+          <a className="btn" href={shown.url} target="_blank" rel="noreferrer">
+            {t.newTab}
+          </a>
+        )}
+      </header>
       {reach === "yes" && <iframe title={name} src={shown.frame} allow="clipboard-read; clipboard-write; fullscreen" />}
       {reach === "opening" && (
         <div className="review-hint" role="status">

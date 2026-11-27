@@ -167,6 +167,8 @@
   grid-row: 2;
   min-height: 0;
   position: relative;
+  /* What stands outside a window's edge is cut at the Dock; clip, so that the space never scrolls. */
+  overflow: clip;
 }
 
 /* A window. */
@@ -178,7 +180,6 @@
   border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   border-radius: 10px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
-  overflow: hidden;
   transition: box-shadow 200ms ease;
 }
 .win[hidden] {
@@ -191,6 +192,10 @@
   border-radius: 0;
   border-width: 0;
 }
+.win[data-full="true"] > .win-bar,
+.win[data-full="true"] > .win-body {
+  border-radius: 0;
+}
 .win-bar {
   flex: none;
   height: 32px;
@@ -200,6 +205,10 @@
   padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+  /* What does not fit is cut at the window's side; the menus still open below it. */
+  overflow-x: clip;
+  overflow-y: visible;
   cursor: default;
   touch-action: none;
   user-select: none;
@@ -216,50 +225,11 @@
 .win[data-front="true"] .win-title {
   color: var(--ink);
 }
-.win-lights {
-  display: flex;
-  gap: 8px;
-}
-.light {
-  width: 11px;
-  height: 11px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--ink) 18%, transparent);
-  position: relative;
-}
-/* A finger needs more than thirteen pixels. */
-.light::after {
-  content: "";
-  position: absolute;
-  inset: -10px -4px;
-}
-/* Coloured on the window in front, so that each is told apart where nothing hovers. */
-.win[data-front="true"] .light.close {
-  background: #e0655b;
-}
-.win[data-front="true"] .light.min {
-  background: #dfa93f;
-}
-.win[data-front="true"] .light.full {
-  background: #57b04c;
-}
-.win-lights:hover .light.close,
-.light.close:active {
-  background: #e0655b;
-}
-.win-lights:hover .light.min,
-.light.min:active {
-  background: #dfa93f;
-}
-.win-lights:hover .light.full,
-.light.full:active {
-  background: #57b04c;
-}
 .win-body {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+  border-radius: 0 0 9px 9px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -275,15 +245,122 @@
 .win[data-front="false"] {
   pointer-events: auto;
 }
+/* Where a window is taken to change its size: both sides and every corner, half outside its edge so that
+   the content keeps its own edge, and each drawn, so that it is found without hunting for it. */
 .win-size {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 22px;
-  height: 22px;
-  cursor: nwse-resize;
-  touch-action: none;
   z-index: 30;
+  touch-action: none;
+}
+.win-size.left,
+.win-size.right {
+  top: 22px;
+  bottom: 22px;
+  width: 14px;
+  cursor: ew-resize;
+}
+.win-size.left {
+  left: -7px;
+}
+.win-size.right {
+  right: -7px;
+}
+.win-size.top-left,
+.win-size.top-right,
+.win-size.bottom-left,
+.win-size.bottom-right {
+  width: 24px;
+  height: 24px;
+}
+.win-size.top-left {
+  left: -10px;
+  top: -10px;
+  cursor: nwse-resize;
+}
+.win-size.bottom-right {
+  right: -10px;
+  bottom: -10px;
+  cursor: nwse-resize;
+}
+.win-size.top-right {
+  right: -10px;
+  top: -10px;
+  cursor: nesw-resize;
+}
+.win-size.bottom-left {
+  left: -10px;
+  bottom: -10px;
+  cursor: nesw-resize;
+}
+/* A short bar on the middle of each side. */
+.win-size::after {
+  content: "";
+  position: absolute;
+  opacity: 0.5;
+  background: var(--muted);
+  border-radius: 2px;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+.win-size.left::after,
+.win-size.right::after {
+  left: 5px;
+  top: 50%;
+  width: 4px;
+  height: 44px;
+  margin-top: -22px;
+}
+/* A bracket along each corner. */
+.win-size.top-left::after,
+.win-size.top-right::after,
+.win-size.bottom-left::after,
+.win-size.bottom-right::after {
+  width: 12px;
+  height: 12px;
+  background: none;
+  border: 0 solid var(--muted);
+}
+.win-size.top-left::after {
+  left: 8px;
+  top: 8px;
+  border-width: 3px 0 0 3px;
+  border-top-left-radius: 9px;
+}
+.win-size.top-right::after {
+  right: 8px;
+  top: 8px;
+  border-width: 3px 3px 0 0;
+  border-top-right-radius: 9px;
+}
+.win-size.bottom-left::after {
+  left: 8px;
+  bottom: 8px;
+  border-width: 0 0 3px 3px;
+  border-bottom-left-radius: 9px;
+}
+.win-size.bottom-right::after {
+  right: 8px;
+  bottom: 8px;
+  border-width: 0 3px 3px 0;
+  border-bottom-right-radius: 9px;
+}
+.win[data-front="true"] .win-size::after {
+  opacity: 0.8;
+}
+.win-size:hover::after,
+.win-size:active::after {
+  opacity: 1;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.win-size.top-left:hover::after,
+.win-size.top-right:hover::after,
+.win-size.bottom-left:hover::after,
+.win-size.bottom-right:hover::after,
+.win-size.top-left:active::after,
+.win-size.top-right:active::after,
+.win-size.bottom-left:active::after,
+.win-size.bottom-right:active::after {
+  background: none;
 }
 
 /* The Dock. */
@@ -352,20 +429,6 @@
 }
 .dock button[data-open="true"]::after {
   opacity: 0.55;
-}
-.doc-mark {
-  font-family: var(--font-num);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--muted);
-}
-.dock-rule {
-  flex: none;
-  width: 36px;
-  height: 1px;
-  margin: 4px 0;
-  background: var(--line);
 }
 @media (prefers-reduced-motion: reduce) {
   .dock button,
