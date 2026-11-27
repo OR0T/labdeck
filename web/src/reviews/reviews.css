@@ -1,41 +1,66 @@
-.review {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-right: 14px;
+.review-group {
+  margin: 14px 0 28px;
 }
-.review-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 0 10px 16px;
-  color: inherit;
-  text-decoration: none;
+.review-group h2 {
+  margin: 0 0 6px;
+  padding-left: 10px;
+  border-left: 5px solid var(--accent);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.3;
 }
-.review-name {
-  font-weight: 700;
-  font-size: 15px;
+.review-group.pages h2 {
+  border-left-color: var(--waiting);
 }
-.review-meta {
-  font-size: 12px;
+.review-count {
+  margin-left: 4px;
+  font-weight: 400;
   color: var(--muted);
 }
-.review-meta .num {
+.review-group table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.review-group th,
+.review-group td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.review-group th {
+  font-size: 13px;
+  font-weight: 700;
+}
+.review-group td a {
+  color: var(--accent);
+  font-weight: 700;
+}
+.review-folder {
+  color: var(--muted);
+}
+.review-port {
+  width: 64px;
   font-family: var(--font-num);
 }
+.review-state {
+  width: 92px;
+}
+.review-on {
+  color: var(--good-ink);
+  font-weight: 700;
+}
+.review-busy {
+  color: var(--muted);
+  font-weight: 700;
+}
 .review-tag {
-  flex: none;
-  padding: 3px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--bg);
+  display: block;
   font-size: 12px;
   font-weight: 700;
-  color: var(--muted);
-}
-.review-tag.open {
-  background: var(--warn-bg);
   color: var(--waiting);
 }
 

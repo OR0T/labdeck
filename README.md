@@ -167,8 +167,9 @@ them. Other users' command lines are never read.
 
 ## Paper and slide review
 
-The "검토" screen lists the tools you have running (tex-mcp-web, html-mcp-web, Sunlight) with
-their files, open comments and ports, and opens one inside the app.
+The "검토" screen lists the review servers you have running, one table for html-mcp-web and
+one for tex-mcp-web, with each one's folder, port, state and open comments, and opens one inside
+the app. Sunlight is opened from the "논문" screen.
 
 Open the app as `http://labdeck.localhost:8770` (or `http://localhost:8770`) and only labdeck's port has to be forwarded: each
 tool is then reached through labdeck under a name of its own,

@@ -34,16 +34,21 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     await page.goto(lab.oneSite);
     await page.getByRole("link", { name: "검토", exact: true }).click();
     await expect(page).toHaveURL(/\/reviews$/);
-    const row = page.getByTestId("review").filter({ hasText: "main.tex" });
-    await expect(row).toContainText("논문");
+    // One table for each tool, as the review hub shows them: name, folder, port, state.
+    const group = page.getByRole("region", { name: "LaTeX 논문 (tex-mcp)" });
+    await expect(group.getByRole("heading")).toContainText("1");
+    await expect(group.getByRole("columnheader")).toHaveText(["이름", "내용", "포트", "상태"]);
+    const row = group.getByTestId("review");
+    await expect(row.getByRole("link")).toHaveText("fusion cell");
     await expect(row).toContainText("…/papers/fusion cell");
     await expect(row).toContainText("댓글 3");
     await expect(row).toContainText(String(port));
+    await expect(row).toContainText("켜짐");
     await row.getByRole("link").click();
 
     await expect(page).toHaveURL(/\/reviews\/open\?/);
-    await expect(page.getByRole("heading", { name: "main.tex" })).toBeVisible();
-    await expect(page.frameLocator('iframe[title="main.tex"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "fusion cell" })).toBeVisible();
+    await expect(page.frameLocator('iframe[title="fusion cell"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
     // Through labdeck's own port, under the tool's own name: nothing else has to be forwarded.
     const address = new RegExp(`^http://p${port}-[0-9a-f]{32}\\.labdeck\\.localhost:${lab.port}/$`);
     await expect(page.locator("iframe")).toHaveAttribute("src", address);
@@ -76,8 +81,7 @@ test("tells which port to forward when the review server cannot be reached", asy
   lab.review(200, "html-mcp", port);
   await page.goto(`${lab.url}/reviews`);
   // It does not answer the server either, so only its kind and port are known.
-  const row = page.getByTestId("review");
-  await expect(row).toContainText("슬라이드·보고서");
+  const row = page.getByRole("region", { name: "HTML 페이지 (html-mcp)" }).getByTestId("review");
   await expect(row).toContainText(String(port));
   await row.getByRole("link").click();
   const hint = page.getByRole("alert");
@@ -109,18 +113,18 @@ test("opens only review servers that are on the list", async ({ lab, signedIn: p
   }
 });
 
-test("lists a reader that tells nothing about itself by its title, and opens it", async ({ lab, signedIn: page }) => {
+test("leaves the reader out of the list, where only what is reviewed belongs", async ({ lab, signedIn: page }) => {
   const server = await fakePaper();
+  const paper = await fakePaper();
   try {
-    const port = (server.address() as AddressInfo).port;
-    lab.review(300, "sunlight", port);
+    lab.review(300, "sunlight", (server.address() as AddressInfo).port);
+    lab.review(100, "tex-mcp", (paper.address() as AddressInfo).port);
     await page.goto(`${lab.url}/reviews`);
-    const row = page.getByTestId("review").filter({ hasText: "Sunlight" });
-    await expect(row).toContainText("리더");
-    await row.getByRole("link").click();
-    await expect(page.frameLocator('iframe[title="Sunlight"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
+    await expect(page.getByTestId("review")).toHaveCount(1);
+    await expect(page.getByRole("main")).not.toContainText("Sunlight");
   } finally {
     server.close();
+    paper.close();
   }
 });
 

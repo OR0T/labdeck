@@ -27,13 +27,16 @@ export interface Review {
   items: Item[];
 }
 
-function kindOf(review: Review, item: Item | null): string {
-  if (review.kind === "paper") return t.paper;
-  if (item?.layout === "slides") return t.slides;
-  if (item?.layout === "report") return t.report;
-  if (review.kind === "pages") return t.pages;
-  if (review.kind === "reader") return t.reader;
-  return review.kind;
+/** The tables of the list, in the order they are shown. The reader is opened from the papers. */
+const GROUPS = [
+  { kind: "pages", title: t.pages },
+  { kind: "paper", title: t.paper },
+];
+
+/** A server with one document is known by its folder; documents of one server by their own names. */
+function nameOf(review: Review, item: Item | null): string {
+  const folder = review.items.length < 2 ? review.folder?.split("/").filter(Boolean).pop() : undefined;
+  return folder ?? item?.name ?? review.title;
 }
 
 export function openPath(port: number, name: string, path: string, from?: "papers"): string {
@@ -78,9 +81,15 @@ export default function Reviews() {
   }, []);
 
   // A server that told nothing about itself is still one row, known by its port.
-  const rows = (reviews ?? []).flatMap((review) =>
-    review.items.length > 0 ? review.items.map((item) => ({ review, item: item as Item | null })) : [{ review, item: null }],
-  );
+  const groups = GROUPS.map((group) => {
+    const rows = (reviews ?? [])
+      .filter((review) => review.kind === group.kind)
+      .flatMap((review) =>
+        review.items.length > 0 ? review.items.map((item) => ({ review, item: item as Item | null })) : [{ review, item: null }],
+      );
+    const tools = [...new Set(rows.map(({ review }) => review.tool))].join(", ");
+    return { ...group, rows, label: `${group.title} (${tools})` };
+  }).filter((group) => group.rows.length > 0);
   return (
     <div className="page reviews">
       <header className="page-head">
@@ -93,27 +102,44 @@ export default function Reviews() {
           {error}
         </div>
       )}
-      {reviews && rows.length === 0 && <p className="empty-note">{t.none}</p>}
-      {rows.length > 0 && (
-        <div className="group">
-          {rows.map(({ review, item }) => {
-            const name = item?.name ?? review.title;
-            return (
-              <div className="review" data-testid="review" key={`${review.port}:${item?.id ?? ""}`}>
-                <Link className="review-body" to={openPath(review.port, name, item?.path ?? "/")}>
-                  <span className="review-name ellipsis">{name}</span>
-                  <span className="review-meta ellipsis">
-                    {kindOf(review, item)}
-                    {review.folder && ` · ${shortFolder(review.folder)}`} · <span className="num">{review.port}</span>
-                  </span>
-                </Link>
-                {item?.busy && <span className="review-tag">{t.compiling}</span>}
-                {item && item.open > 0 && <span className="review-tag open">{t.open(item.open)}</span>}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {reviews && groups.length === 0 && <p className="empty-note">{t.none}</p>}
+      {groups.map((group) => (
+        <section className={`review-group ${group.kind}`} aria-label={group.label} key={group.kind}>
+          <h2>
+            {group.label} <span className="review-count">{group.rows.length}</span>
+          </h2>
+          <table>
+            <thead>
+              <tr>
+                <th>{t.name}</th>
+                <th>{t.folder}</th>
+                <th className="review-port">{t.portHead}</th>
+                <th className="review-state">{t.state}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {group.rows.map(({ review, item }) => {
+                const name = nameOf(review, item);
+                return (
+                  <tr data-testid="review" key={`${review.port}:${item?.id ?? ""}`}>
+                    <td>
+                      <Link to={openPath(review.port, name, item?.path ?? "/")}>{name}</Link>
+                    </td>
+                    <td className="review-folder" title={review.folder ?? undefined}>
+                      {review.folder ? shortFolder(review.folder) : ""}
+                    </td>
+                    <td className="review-port">{review.port}</td>
+                    <td className="review-state">
+                      <span className={item?.busy ? "review-busy" : "review-on"}>{item?.busy ? t.compiling : t.on}</span>
+                      {item && item.open > 0 && <span className="review-tag">{t.open(item.open)}</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+      ))}
     </div>
   );
 }
