@@ -170,7 +170,7 @@ them. Other users' command lines are never read.
 The "검토" screen lists the review servers you have running in two groups, "HTML" for
 html-mcp-web and "TeX" for tex-mcp-web, with each one's folder, port, state and open comments,
 and opens one inside the app. Sunlight is opened from the "논문" screen and is never part of
-this list or its windows.
+this list, its tabs or its windows.
 
 Open the app as `http://labdeck.localhost:8770` (or `http://localhost:8770`) and only labdeck's port has to be forwarded: each
 tool is then reached through labdeck under a name of its own,
@@ -265,6 +265,8 @@ side. A link to a session, a file or a paper opens its window in front.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
   What is reviewed carries HTML or TeX after its name, in search, in its window's title and over
   its page, as the same paper can be under both tools.
+- A document under review has the other documents of its tool as tabs over it on a wide screen:
+  TeX with TeX, HTML with HTML. Command with a number stays with the browser.
 - The menu bar shows how busy the server is (CPU, memory, GPU); its menu has the disks too and
   opens the server screen.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.

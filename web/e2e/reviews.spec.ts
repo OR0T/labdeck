@@ -47,10 +47,10 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     await row.getByRole("link").click();
 
     await expect(page).toHaveURL(/\/reviews\/open\?/);
-    // The tool is told with the name, as the same paper can be under both.
-    await expect(page.getByRole("heading", { name: "fusion cell" })).toContainText("TeX");
-    // Going between what is reviewed is left to the browser's own tabs.
-    await expect(page.getByRole("tablist")).toHaveCount(0);
+    // The tool is told with the name, as the same paper can be under both: over the page on a
+    // phone, before the tabs of its own group on a wide screen.
+    if ((page.viewportSize()?.width ?? 0) < 900) await expect(page.getByRole("heading", { name: "fusion cell" })).toContainText("TeX");
+    else await expect(page.getByRole("tablist", { name: "TeX" }).getByRole("tab", { name: "fusion cell" })).toHaveAttribute("aria-selected", "true");
     await expect(page.frameLocator('iframe[title="fusion cell"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
     // Through labdeck's own port, under the tool's own name: nothing else has to be forwarded.
     const address = new RegExp(`^http://p${port}-[0-9a-f]{32}\\.labdeck\\.localhost:${lab.port}/$`);
@@ -59,7 +59,7 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     // The frame keeps no cookie: the name alone is the pass, which is what a new tab gets too.
     expect((await page.context().cookies()).filter((cookie) => cookie.domain.startsWith("p"))).toEqual([]);
     // On a wide screen the sidebar has a link of the same name; this is the way back above the frame.
-    await page.locator(".review-head").getByRole("link", { name: "검토", exact: true }).click();
+    await page.locator(".review-head, .review-tabs").getByRole("link", { name: "검토", exact: true }).click();
     await expect(page).toHaveURL(/\/reviews$/);
   } finally {
     server.close();
@@ -128,5 +128,60 @@ test("leaves the reader out of the list, where only what is reviewed belongs", a
   } finally {
     server.close();
     paper.close();
+  }
+});
+
+/** A stand-in for a review server of the paper in `folder`. */
+function paperIn(folder: string): Promise<Server> {
+  const server = createServer((request, response) => {
+    if (request.url === "/paper") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ main_file: "main.tex", watch_dir: folder, compiling: false, comments: { open: 0, resolved: 0, archived: 0, stale: 0 } }));
+    } else {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html><title>paper</title><h1>${folder}</h1>`);
+    }
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+test("on a wide screen the documents of one tool are tabs: TeX with TeX, HTML with HTML", async ({ lab, signedIn: page, viewport }) => {
+  const [one, two, pages, reader] = [await paperIn("/work/alpha"), await paperIn("/work/beta"), await paperIn("/work/gamma"), await fakePaper()];
+  try {
+    lab.review(100, "tex-mcp", (one.address() as AddressInfo).port);
+    lab.review(101, "tex-mcp", (two.address() as AddressInfo).port);
+    lab.review(200, "html-mcp", (pages.address() as AddressInfo).port);
+    lab.review(300, "sunlight", (reader.address() as AddressInfo).port);
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/reviews`);
+    await page.getByRole("link", { name: "alpha" }).click();
+    await expect(page.frameLocator('iframe[title="alpha"]').getByRole("heading", { name: "/work/alpha" })).toBeVisible();
+    if ((viewport?.width ?? 0) < 900) {
+      await expect(page.getByRole("tablist")).toHaveCount(0);
+      return;
+    }
+    const tabs = page.getByRole("tablist", { name: "TeX" });
+    // The group is named before its tabs; the pages of html-mcp and the reader are not among them.
+    await expect(page.locator(".review-tabs .review-mark")).toHaveText("TeX");
+    await expect(tabs.getByRole("tab")).toHaveText(["alpha", "beta"]);
+    await expect(tabs.getByRole("tab", { name: "alpha" })).toHaveAttribute("aria-selected", "true");
+    await tabs.getByRole("tab", { name: "beta" }).click();
+    await expect(page.frameLocator('iframe[title="beta"]').getByRole("heading", { name: "/work/beta" })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "beta" })).toHaveAttribute("aria-selected", "true");
+    // Command with a number stays the browser's.
+    const asked = await page.evaluate(() => {
+      const key = new KeyboardEvent("keydown", { code: "Digit1", key: "1", metaKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(key);
+      return key.defaultPrevented;
+    });
+    expect(asked).toBe(false);
+
+    // An HTML page has the HTML pages as its tabs.
+    await page.locator(".review-tabs").getByRole("link", { name: "검토", exact: true }).click();
+    await page.getByRole("region", { name: "HTML (html-mcp)" }).getByRole("link").click();
+    await expect(page.getByRole("tablist", { name: "HTML" }).getByRole("tab")).toHaveText(["html-mcp"]);
+    await expect(page.getByRole("tablist", { name: "TeX" })).toHaveCount(0);
+  } finally {
+    for (const server of [one, two, pages, reader]) server.close();
   }
 });

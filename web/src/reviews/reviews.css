@@ -85,6 +85,10 @@
   font-weight: 800;
 }
 /* Which tool has it: the same paper can be under both. */
+.review-tabs .review-mark {
+  flex: none;
+  margin: 0 2px 0 0;
+}
 .review-mark {
   margin-left: 4px;
   padding: 1px 6px;

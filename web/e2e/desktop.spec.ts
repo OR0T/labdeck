@@ -379,7 +379,8 @@ test("the Dock has the applications only; a document is found from 검토 or sea
     await search.getByRole("combobox").fill("fusion");
     await search.getByRole("option", { name: /fusion · TeX/ }).click();
     await expect(win(page, "fusion · TeX")).toHaveAttribute("data-front", "true");
-    await expect(win(page, "fusion · TeX").getByRole("heading", { name: "fusion" })).toContainText("TeX");
+    // Over its page are the TeX documents as tabs.
+    await expect(win(page, "fusion · TeX").getByRole("tablist", { name: "TeX" }).getByRole("tab", { name: "fusion" })).toHaveAttribute("aria-selected", "true");
   } finally {
     server.close();
     pages.close();
