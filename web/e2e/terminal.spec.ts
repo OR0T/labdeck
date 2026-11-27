@@ -418,3 +418,37 @@ test("a program that already had the whole screen and the mouse gets the wheel",
   // The wheel as a terminal tells it to a program: button 64, in the SGR form.
   await expect.poll(() => lab.screen("main:0")).toContain("^[[<64;");
 });
+
+test("what a program copies into tmux's buffer after a drag is in the device's clipboard too", async ({ lab, signedIn: page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "the clipboard is read back through Chromium's permission");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // A program that reads the mouse, as Claude Code does: it takes the drag for itself.
+  lab.tmux("send-keys", "-t", "main:0.0", "clear; printf '\\033[?1002h\\033[?1006h'; echo COPY-ME-$((20+3))", "Enter");
+  await open(lab, page);
+  await expect(screen(page)).toContainText("COPY-ME-23");
+  await expect(page.locator(".xterm.enable-mouse-events")).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText("before"));
+  const row = (await page.locator(".xterm-rows > div", { hasText: "COPY-ME-23" }).last().boundingBox())!;
+  await page.mouse.move(row.x + 2, row.y + row.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(row.x + 120, row.y + row.height / 2, { steps: 5 });
+  await page.mouse.up();
+  // Such a program puts what was selected into tmux's buffer, where the device's paste does not look.
+  lab.tmux("set-buffer", "COPY-ME-23");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("COPY-ME-23");
+
+  // A click that selects nothing leaves the clipboard alone.
+  await page.evaluate(() => navigator.clipboard.writeText("kept"));
+  await page.mouse.click(row.x + 30, row.y + row.height / 2);
+  await page.waitForTimeout(1200);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("kept");
+});
+
+test("the Tab button completes the line that is being written", async ({ lab, signedIn: page }) => {
+  lab.tmux("send-keys", "-t", "main:0.0", "mkdir -p /tmp/labdeck-tab-e2e/github && cd /tmp/labdeck-tab-e2e && exec bash --norc", "Enter");
+  await open(lab, page);
+  await line(page).fill("cd git");
+  await page.getByRole("button", { name: "Tab", exact: true }).click();
+  await expect(screen(page)).toContainText("cd github/");
+  await expect(line(page)).toHaveValue("");
+});

@@ -50,3 +50,22 @@ pub async fn paste(tmux: &Tmux, pane: &PaneId, text: &str) -> Result<()> {
 pub async fn send_key(tmux: &Tmux, pane: &PaneId, key: &str) -> Result<()> {
     tmux.run(&["send-keys", "-t", pane.as_str(), key]).await.map(drop)
 }
+
+/// What tmux copied within the last few seconds (a drag over a pane with the mouse on, a copy
+/// in copy mode), so the device that made it can have it in its own clipboard as well.
+pub async fn just_copied(tmux: &Tmux, now: i64) -> Option<String> {
+    const JUST: i64 = 5;
+    let listed = tmux.run(&["list-buffers", "-F", "#{buffer_created} #{buffer_name}"]).await.ok()?;
+    let (made, name) = listed
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter_map(|(made, name)| Some((made.parse::<i64>().ok()?, name)))
+        // tmux lists the newest first.
+        .find(|(_, name)| !name.starts_with("labdeck-"))?;
+    if now - made > JUST {
+        return None;
+    }
+    let text = tmux.run(&["show-buffer", "-b", name]).await.ok()?;
+    // A line copied whole ends in a newline, which pasted into a shell would run it.
+    Some(text.strip_suffix('\n').unwrap_or(&text).to_string())
+}

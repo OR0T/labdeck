@@ -28,6 +28,8 @@ export interface TypingHost {
 export interface Typing {
   /** Sends what the field still holds; for keys that come from buttons. */
   flush(): void;
+  /** Tab from a button: the line being written goes with it, for the shell to complete. */
+  tab(): void;
   dispose(): void;
 }
 
@@ -54,7 +56,10 @@ function modified(sequence: string, modifiers: number): string {
   return tilde ? `\x1b[${tilde[1]};${modifiers}~` : `\x1b[1;${modifiers}${sequence.slice(-1)}`;
 }
 
-export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: TypingHost): Typing {
+export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, given: TypingHost): Typing {
+  // Some keyboards type a space that does not break (Option and Space on a Mac); a shell
+  // reads it as part of the word, and "cd folder" becomes one unknown command.
+  const host: TypingHost = { ...given, send: (text) => given.send(text.replaceAll("\u00a0", " ")) };
   let composing = false;
   // Enter pressed on an unfinished syllable: it follows the syllable.
   let enterWaits = false;
@@ -237,6 +242,7 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, host: 
   for (const [name, listener] of listeners) field.addEventListener(name, listener);
   return {
     flush,
+    tab: () => host.send(`${take()}\t`),
     dispose() {
       for (const [name, listener] of listeners) field.removeEventListener(name, listener);
     },

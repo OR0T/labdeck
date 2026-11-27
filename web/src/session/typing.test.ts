@@ -272,3 +272,18 @@ it("does not offer a key while a syllable is being composed", () => {
   field.dispatchEvent(new KeyboardEvent("keydown", { key: "q", code: "KeyQ", isComposing: true, bubbles: true }));
   expect(offered).toEqual([]);
 });
+
+it("takes the line along when Tab comes from a button, so the shell completes what was written", () => {
+  direct = false;
+  field.value = "cd git";
+  typing.tab();
+  expect(sent).toEqual(["cd git\t"]);
+  expect(field.value).toBe("");
+});
+
+it("sends a space where a keyboard typed one that does not break", () => {
+  direct = false;
+  field.value = "cd github";
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  expect(sent).toEqual(["cd github\r"]);
+});

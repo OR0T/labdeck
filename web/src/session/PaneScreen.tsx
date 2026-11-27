@@ -8,10 +8,26 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import { terminalFontSize } from "../prefs";
 import { strings } from "../strings";
 import { terminalColours, terminalFont, THEME_CHANGED } from "../theme";
+import { api } from "../api";
 import { bytes } from "./keys";
 import { termSocket, type TermMode } from "./termSocket";
 import { wireTyping } from "./typing";
 import "./terminal.css";
+
+/** A press that moved this far before it was let go was a drag. */
+const DRAG_PX = 4;
+const COPIED_TRIES = 6;
+const COPIED_EVERY_MS = 150;
+
+/** What tmux copied just now; it is asked a few times, as tmux copies after the release reaches it. */
+async function justCopied(): Promise<string> {
+  for (let attempt = 0; attempt < COPIED_TRIES; attempt += 1) {
+    await new Promise((done) => setTimeout(done, COPIED_EVERY_MS));
+    const { text } = await api.get<{ text: string | null }>("/api/tmux/copied");
+    if (text) return text;
+  }
+  throw new Error("nothing was copied");
+}
 
 const t = strings.terminal;
 const RESIZE_WAIT_MS = 150;
@@ -247,6 +263,25 @@ export function PaneScreen(props: Props) {
     // Before the emulator's own listeners, which are further in.
     element.addEventListener("wheel", onWheel, { capture: true, passive: false });
 
+    // A program that reads the mouse gets the drag, and tmux copies what it went over into a
+    // buffer of its own, where the device's paste does not look. The clipboard is written
+    // while the release is still the user's doing, with the text that tmux then tells.
+    let pressedAt: { x: number; y: number } | null = null;
+    const onDown = (down: PointerEvent) => {
+      pressedAt = term.modes.mouseTrackingMode === "none" ? null : { x: down.clientX, y: down.clientY };
+    };
+    const onUp = (up: PointerEvent) => {
+      const from = pressedAt;
+      pressedAt = null;
+      const dragged = from && Math.hypot(up.clientX - from.x, up.clientY - from.y) > DRAG_PX;
+      if (!dragged && up.detail < 2) return;
+      if (!from || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") return;
+      const text = justCopied().then((copied) => new Blob([copied], { type: "text/plain" }));
+      navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]).catch(() => undefined);
+    };
+    element.addEventListener("pointerdown", onDown, { capture: true });
+    element.addEventListener("pointerup", onUp, { capture: true });
+
     const typed = term.onData((text) => link.send(bytes(text)));
     const binary = term.onBinary((text) => link.send(Uint8Array.from(text, (ch) => ch.charCodeAt(0))));
 
@@ -281,6 +316,8 @@ export function PaneScreen(props: Props) {
       handle.current = null;
       current.current = null;
       link.close();
+      element.removeEventListener("pointerdown", onDown, { capture: true });
+      element.removeEventListener("pointerup", onUp, { capture: true });
       term.dispose();
     };
   }

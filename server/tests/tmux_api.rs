@@ -232,3 +232,21 @@ async fn paste_delivers_multiline_text_as_one_paste() {
     assert!(screen.lines().any(|l| l == "a"), "{screen}");
     assert!(tmux.run(&["list-buffers"]).is_empty(), "the paste buffer is removed afterwards");
 }
+
+#[tokio::test]
+async fn what_tmux_just_copied_is_told_and_what_is_old_is_not() {
+    let tmux = TestTmux::start();
+    let (app, client) = app_on(&tmux).await;
+    let copied = || async { client.get(app.url("/api/tmux/copied")).send().await.unwrap().json::<Value>().await.unwrap() };
+    // Nothing was copied.
+    assert_eq!(copied().await, json!({"text": null}));
+    tmux.run(&["set-buffer", "첫 줄\nsecond line"]);
+    assert_eq!(copied().await, json!({"text": "첫 줄\nsecond line"}));
+    // The newest one counts.
+    tmux.run(&["set-buffer", "newer"]);
+    assert_eq!(copied().await, json!({"text": "newer"}));
+    // A while later it is no longer what was "just" copied.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(copied().await, json!({"text": null}));
+    assert_eq!(app.client.get(app.url("/api/tmux/copied")).send().await.unwrap().status(), 401);
+}

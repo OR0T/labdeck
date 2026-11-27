@@ -56,7 +56,7 @@ export function TermTools({ screen, ctrl, onCtrl, tmux, children }: Props) {
   return (
     <div className="term-tools">
       <SavedCommands saving={saving} draft={line.current?.value ?? ""} onSavingDone={() => setSaving(false)} onRun={(text) => press(`${text}\r`)} />
-      <KeyRow ctrl={ctrl} onCtrl={() => onCtrl(!ctrl)} prefix={tmux.armed} onPrefix={() => tmux.keys.arm()} onText={press} onArrow={onArrow} />
+      <KeyRow ctrl={ctrl} onCtrl={() => onCtrl(!ctrl)} prefix={tmux.armed} onPrefix={() => tmux.keys.arm()} onText={(text) => (text === "\t" ? typing.current?.tab() : press(text))} onArrow={onArrow} />
       <div className="term-line">
         <input
           className="num"

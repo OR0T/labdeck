@@ -21,6 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/tmux/sessions/{session}/windows", post(create_window))
         .route("/api/tmux/windows/{window}", patch(rename_window).delete(delete_window))
         .route("/api/tmux/prefix", get(prefix_keys))
+        .route("/api/tmux/copied", get(copied))
         .route("/api/panes/{pane}/prefix", post(prefix))
         .route("/api/panes/{pane}/select", post(select))
         .route("/api/panes/{pane}/size", post(size))
@@ -136,6 +137,12 @@ async fn delete_window(
 
 async fn prefix_keys(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
     Ok(Json(json!({"keys": prefix::keys(&state.tmux).await.map_err(tmux_error)?})))
+}
+
+/// The text tmux has just copied, for the clipboard of the device that selected it.
+async fn copied(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    Json(json!({"text": ops::just_copied(&state.tmux, now).await}))
 }
 
 #[derive(Deserialize)]
