@@ -34,7 +34,7 @@ const GROUPS = [
 ];
 
 /** A server with one document is known by its folder; documents of one server by their own names. */
-function nameOf(review: Review, item: Item | null): string {
+export function nameOf(review: Review, item: Item | null): string {
   const folder = review.items.length < 2 ? review.folder?.split("/").filter(Boolean).pop() : undefined;
   return folder ?? item?.name ?? review.title;
 }

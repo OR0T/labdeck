@@ -1,6 +1,5 @@
-import { chosenDock, onLayout } from "./layout";
 import { warm } from "../reviews/warm";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useEvents } from "../events-context";
@@ -9,7 +8,7 @@ import { HostContext } from "../host";
 import { useUsage } from "../machine/usage";
 import { readPref, writePref } from "../prefs";
 import type { Library } from "../papers/Papers";
-import { openPath, type Review } from "../reviews/Reviews";
+import { nameOf, openPath, type Review } from "../reviews/Reviews";
 import { screenRoutes } from "../screens/routes";
 import { waitingAgent } from "../screens/Sessions";
 import { sessionPath } from "../session/select";
@@ -32,11 +31,6 @@ const EDGE = 6;
 /** What the review tools have open is asked for this often, and this many of them fit in the Dock. */
 const TOOLS_EVERY_MS = 10_000;
 const TOOLS_MOST = 6;
-/** Under a window that fills the screen the Dock comes up this close to the bottom edge, and stays within this. */
-const DOCK_EDGE = 8;
-const DOCK_REACH = 110;
-/** How long the Dock stays after its handle was touched and nothing is on it. */
-const DOCK_STAYS_MS = 4000;
 /** What stands on the icon of a document, so that it tells which tool has it. */
 const TOOL_MARKS: Record<string, string> = { "tex-mcp": "TeX", "html-mcp": "HTML", sunlight: "Sun" };
 /** The windows go to the server this long after they last changed. */
@@ -92,10 +86,12 @@ interface FrameProps {
   /** Where it is while all windows are shown at once, and what choosing it there does. */
   spot?: Spot;
   onPick: () => void;
+  /** The menu bar, for the window in front. */
+  bar?: ReactNode;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, bar, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
@@ -161,7 +157,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, children }: Fr
         ...(spot && { left: spot.x, top: spot.y, transform: `scale(${spot.scale})` }),
         zIndex: order,
       }}
-      onPointerDownCapture={() => !spot && change((now) => desk.front(now, win.id))}
+      onPointerDownCapture={() => !spot && !isFront && change((now) => desk.front(now, win.id))}
       onClick={() => spot && onPick()}
     >
       <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
@@ -171,6 +167,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, children }: Fr
           <button className="light full" aria-label={t.full} title={t.full} onClick={() => change((now) => desk.toggleFull(now, win.id))} />
         </div>
         <div className="win-title ellipsis">{title}</div>
+        {bar}
       </header>
       <div className="win-body shell-main">{children}</div>
       {!win.full && <div className="win-size" aria-label={t.resize} onPointerDown={resize} />}
@@ -323,7 +320,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     };
   }, []);
   const docs = reviews
-    .flatMap((review) => (review.items.length > 0 ? review.items.map((item) => ({ review, name: item.name, path: item.path })) : [{ review, name: review.title, path: "/" }]))
+    .flatMap((review) => (review.items.length > 0 ? review.items.map((item) => ({ review, name: nameOf(review, item), path: item.path })) : [{ review, name: nameOf(review, null), path: "/" }]))
     .slice(0, TOOLS_MOST)
     .map((doc) => ({ ...doc, to: openPath(doc.review.port, doc.name, doc.path) }));
 
@@ -355,30 +352,6 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, []);
-
-  // A window has the screen to itself: the Dock waits below the bottom edge. One that fills
-  // the screen always does; any other does unless the settings keep the Dock in sight.
-  const dockMode = useSyncExternalStore(onLayout, chosenDock);
-  const immersed = Boolean(top && (top.full || dockMode === "hide")) && !overview;
-  const [peek, setPeek] = useState(false);
-  useEffect(() => {
-    if (!immersed) return setPeek(false);
-    // It comes up for a pointer at the bottom edge and stays while the pointer is on it.
-    const near = (event: PointerEvent) => setPeek((now) => innerHeight - event.clientY <= (now ? DOCK_REACH : DOCK_EDGE));
-    window.addEventListener("pointermove", near);
-    window.addEventListener("pointerdown", near);
-    return () => {
-      window.removeEventListener("pointermove", near);
-      window.removeEventListener("pointerdown", near);
-    };
-  }, [immersed]);
-  // Brought up by its handle, it has no pointer to follow away: left alone, it goes again.
-  const onDock = useRef(false);
-  useEffect(() => {
-    if (!peek) return;
-    const timer = setInterval(() => !onDock.current && setPeek(false), DOCK_STAYS_MS);
-    return () => clearInterval(timer);
-  }, [peek]);
 
   const [menu, setMenu] = useState("");
   const menuOf = (name: string) => ({ name, open: menu === name, follow: menu !== "" && menu !== name, onOpen: (open: boolean) => setMenu(open ? name : "") });
@@ -415,42 +388,49 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     },
   ];
 
+  // One line at the top: the window in front carries the menu bar in its own bar. With no
+  // window in front, or with all of them laid out, it is a line of its own.
+  const inWindow = Boolean(top) && !overview;
+  const bar = (
+  <header className="menubar" role="banner" aria-label={t.menuBar} data-own={!inWindow} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+    {!inWindow && <span className="menubar-brand">{strings.appName}</span>}
+    <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
+    <span className="spacer" />
+    {tools.length > 0 && <Menu {...menuOf(t.usage(Math.round(fullest)))} entries={usageEntries} side="right" />}
+    {waiting > 0 && (
+      <span className="menubar-waiting" title={t.waiting(waiting)} aria-label={t.waiting(waiting)}>
+        <i /> {waiting}
+      </span>
+    )}
+    <button className="menu-name bar-icon" aria-label={t.all} title={`${t.all} ${shown(KEYS.all)}`} aria-pressed={overview} onClick={() => act("all")}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3.5" y="5" width="7.5" height="6" rx="1.2" />
+        <rect x="13" y="5" width="7.5" height="6" rx="1.2" />
+        <rect x="3.5" y="13" width="7.5" height="6" rx="1.2" />
+        <rect x="13" y="13" width="7.5" height="6" rx="1.2" />
+      </svg>
+    </button>
+    <button className="menu-name bar-icon" aria-label={t.search} title={`${t.search} ${shown(KEYS.search)}`} onClick={() => act("search")}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="6" />
+        <path d="M15 15l5 5" />
+      </svg>
+    </button>
+    {host && <span className="menubar-host ellipsis">{host}</span>}
+    <Clock />
+  </header>
+  );
+
   return (
-    <div className="desk" data-immersed={immersed} data-peek={peek}>
-      <header className="menubar" aria-label={t.menuBar}>
-        <span className="menubar-brand">{strings.appName}</span>
-        {top && <span className="menubar-app">{t.apps[appOf(top.path)]}</span>}
-        {top && <span className="menubar-title ellipsis">{titleOf(top.path) !== t.apps[appOf(top.path)] && titleOf(top.path)}</span>}
-        <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
-        <span className="spacer" />
-        {tools.length > 0 && <Menu {...menuOf(t.usage(Math.round(fullest)))} entries={usageEntries} side="right" />}
-        {waiting > 0 && (
-          <span className="menubar-waiting" title={t.waiting(waiting)} aria-label={t.waiting(waiting)}>
-            <i /> {waiting}
-          </span>
-        )}
-        <button className="menu-name bar-icon" aria-label={t.all} title={`${t.all} ${shown(KEYS.all)}`} aria-pressed={overview} onClick={() => act("all")}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3.5" y="5" width="7.5" height="6" rx="1.2" />
-            <rect x="13" y="5" width="7.5" height="6" rx="1.2" />
-            <rect x="3.5" y="13" width="7.5" height="6" rx="1.2" />
-            <rect x="13" y="13" width="7.5" height="6" rx="1.2" />
-          </svg>
-        </button>
-        <button className="menu-name bar-icon" aria-label={t.search} title={`${t.search} ${shown(KEYS.search)}`} onClick={() => act("search")}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-            <circle cx="10.5" cy="10.5" r="6" />
-            <path d="M15 15l5 5" />
-          </svg>
-        </button>
-        {host && <span className="menubar-host ellipsis">{host}</span>}
-        <Clock />
-      </header>
+    <div className="desk">
+      {!inWindow && bar}
       <div className="desk-area" ref={space} data-overview={overview} data-moving={moving}>
         {area &&
           loaded &&
-          state.windows.map((win, index) => (
-            <Frame key={win.id} win={win} order={index + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onPick={() => {
+          // Always in the order they were opened: a window moved in the page while it is being
+          // pressed loses the click. Which is over which is told by `order` alone.
+          [...state.windows].sort((one, other) => one.id - other.id).map((win) => (
+            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} bar={inWindow && win === top && bar} onPick={() => {
               showAll(false);
               change((now) => desk.front(now, win.id));
             }}>
@@ -461,12 +441,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           ))}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
-      {immersed && !peek && (
-        <button className="dock-handle" aria-label={t.showDock} onPointerEnter={() => setPeek(true)} onClick={() => setPeek(true)}>
-          <span />
-        </button>
-      )}
-      <nav className="dock" aria-label={t.dock} onPointerEnter={() => (onDock.current = true)} onPointerLeave={() => (onDock.current = false)}>
+      <nav className="dock" aria-label={t.dock}>
         {APPS.map((app) => (
           <button
             key={app}

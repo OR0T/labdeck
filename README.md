@@ -242,7 +242,7 @@ and "Mac 그대로": the system's own fonts (SF, SF Mono), small corners, plain 
 terminal with colours like iTerm's, so the app looks like the Mac tools beside it. All three are
 kept per device.
 
-A wide screen (900 px or more) is a desktop: a menu bar, a Dock and windows. "화면 구성" in
+A wide screen (900 px or more) is a desktop: a Dock down the left edge and windows. "화면 구성" in
 "설정" goes back to the menu at the side ("기본"). Every screen of the app opens in a window that
 fills the space at first and is moved by its title bar, resized at its lower right corner, filled, put away into the Dock or
 closed with the three buttons, and takes half the screen when it is let go at the left or right
@@ -255,9 +255,10 @@ side. A link to a session, a file or a paper opens its window in front.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
 - What tex-mcp, html-mcp and Sunlight have open is in the Dock beside the applications.
-- The Dock names each application under its mark. While a window is open the Dock is
-  out of sight ("Dock" in "설정" keeps it in sight, except under a window in "전체 화면"); the bar left at the bottom edge brings it up when it is touched or the
-  pointer reaches it, and it goes again when it is left alone.
+- The Dock names each application under its mark and stays along the left edge; the bottom
+  edge is left to the device (an iPad has its own Dock there).
+- The window in front carries the menu bar in its own title bar, so the top of the screen is
+  one line. With no window open the menu bar is a line of its own.
 - The windows, their places and what each shows are kept on the server per account, so another
   device continues where this one stopped.
 

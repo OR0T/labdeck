@@ -280,8 +280,6 @@ export const test = base.extend<{ lab: Lab; signedIn: Page }>({
   signedIn: async ({ lab, page }, use) => {
     // The side menu, unless a test asks for the desktop: most screens are tested in it.
     await page.addInitScript(() => localStorage.getItem("labdeck.layout") ?? localStorage.setItem("labdeck.layout", '"classic"'));
-    // The Dock in sight, unless a test is about hiding it: the tests reach for its icons.
-    await page.addInitScript(() => localStorage.getItem("labdeck.dock") ?? localStorage.setItem("labdeck.dock", '"show"'));
     await lab.signIn(page);
     await page.goto(lab.url);
     await use(page);

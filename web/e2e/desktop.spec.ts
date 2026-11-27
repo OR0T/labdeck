@@ -30,13 +30,13 @@ test("applications open in windows, and the one touched last is in front", async
   // It starts with what the address asks for.
   await expect(windows(page)).toHaveCount(1);
   await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
-  await expect(bar(page)).toContainText("터미널");
+  await expect(win(page, "터미널").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
 
   await dock(page).getByRole("button", { name: "서버" }).click();
   await expect(windows(page)).toHaveCount(2);
   await expect(win(page, "서버")).toHaveAttribute("data-front", "true");
   await expect(win(page, "서버").getByRole("heading", { name: "서버" })).toBeVisible();
-  await expect(bar(page)).toContainText("서버");
+  await expect(win(page, "서버").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
   await expect(page).toHaveURL(/\/machine$/);
   await expect(dock(page).getByRole("button", { name: "서버" })).toHaveAttribute("data-open", "true");
   await expect(dock(page).getByRole("button", { name: "파일" })).toHaveAttribute("data-open", "false");
@@ -45,7 +45,7 @@ test("applications open in windows, and the one touched last is in front", async
   await dock(page).getByRole("button", { name: "터미널" }).click();
   await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
   await expect(win(page, "서버")).toHaveAttribute("data-front", "false");
-  await expect(bar(page)).toContainText("터미널");
+  await expect(win(page, "터미널").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
 
   // The icon of an application that has a window shows that window, and opens no second one.
   await dock(page).getByRole("button", { name: "서버" }).click();
@@ -99,7 +99,7 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
 
   await today.getByRole("button", { name: "전체 화면" }).click();
   await expect(today).toHaveAttribute("data-full", "true");
-  await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(page.viewportSize()!.width);
+  await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round((await page.locator(".desk-area").boundingBox())!.width));
   await today.getByRole("button", { name: "전체 화면" }).click();
   await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(sized.width));
 
@@ -282,23 +282,24 @@ test("search finds applications, windows and sessions", async ({ lab, signedIn: 
 test("what the review tools have open is in the Dock, and opens in a window of its own", async ({ lab, signedIn: page }) => {
   const server = createServer((request, response) => {
     response.setHeader("content-type", request.url === "/paper" ? "application/json" : "text/html");
-    response.end(request.url === "/paper" ? JSON.stringify({ main_file: "main.tex", watch_dir: "/work/p", compiling: false, comments: { open: 0, resolved: 0, archived: 0, stale: 0 } }) : "<h1>paper</h1>");
+    response.end(request.url === "/paper" ? JSON.stringify({ main_file: "main.tex", watch_dir: "/work/fusion", compiling: false, comments: { open: 0, resolved: 0, archived: 0, stale: 0 } }) : "<h1>paper</h1>");
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   try {
     lab.review(100, "tex-mcp", (server.address() as AddressInfo).port);
     await desktop(lab, page);
-    const icon = dock(page).getByRole("button", { name: "main.tex" });
+    // A server with one document is known by its folder, as in the list.
+    const icon = dock(page).getByRole("button", { name: "fusion" });
     await expect(icon).toHaveAttribute("data-open", "false");
     await icon.click();
-    await expect(win(page, "main.tex")).toHaveAttribute("data-front", "true");
+    await expect(win(page, "fusion")).toHaveAttribute("data-front", "true");
     await expect(icon).toHaveAttribute("data-open", "true");
-    await expect(bar(page)).toContainText("검토");
+    await expect(page.locator('[data-testid="window"][data-front="true"]').getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
     // Its icon again is the same window, not a second one.
     await dock(page).getByRole("button", { name: "터미널" }).click();
     await icon.click();
-    await expect(win(page, "main.tex")).toHaveCount(1);
-    await expect(win(page, "main.tex")).toHaveAttribute("data-front", "true");
+    await expect(win(page, "fusion")).toHaveCount(1);
+    await expect(win(page, "fusion")).toHaveAttribute("data-front", "true");
   } finally {
     server.close();
   }
@@ -324,68 +325,41 @@ test("every icon of the Dock says what it is", async ({ lab, signedIn: page }) =
   for (const name of ["터미널", "파일", "서버", "검토", "논문", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
 });
 
-test("a window that fills the screen has it to itself: the Dock goes and comes back at the edge", async ({ lab, signedIn: page }) => {
+test("the Dock stands along the left edge and leaves the bottom of the screen alone", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const screen = page.viewportSize()!;
+  const strip = (await dock(page).boundingBox())!;
+  expect(strip.x).toBe(0);
+  expect(strip.width).toBeLessThanOrEqual(72);
+  expect(Math.round(strip.height)).toBe(screen.height);
+  // The windows have everything to its right, down to the bottom edge.
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  expect(Math.round(area.x)).toBe(Math.round(strip.width));
+  expect(Math.round(area.y + area.height)).toBe(screen.height);
+
+  // It stays where it is under a window that fills the screen, and nothing has to bring it up.
+  const term = win(page, "터미널");
+  await term.getByRole("button", { name: "전체 화면" }).click();
+  await expect(term).toHaveAttribute("data-full", "true");
+  await expect(dock(page).getByRole("button", { name: "서버" })).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Dock 보이기" })).toHaveCount(0);
+  expect((await box(term)).x).toBe(strip.width);
+});
+
+test("the window in front has the menu bar in its own bar, so the top of the screen is one line", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const term = win(page, "터미널");
-  const screen = page.viewportSize()!;
-  await term.getByRole("button", { name: "전체 화면" }).click();
-  await expect(dock(page)).not.toBeInViewport();
-  // The window reaches the bottom of the screen.
-  await expect.poll(async () => Math.round((await box(term)).y + (await box(term)).height)).toBe(screen.height);
-
-  // The pointer at the bottom edge brings the Dock up; away from it, it goes again.
-  await page.mouse.move(screen.width / 2, screen.height - 1);
-  await expect(dock(page)).toBeInViewport();
-  await page.mouse.move(screen.width / 2, screen.height / 2);
-  await expect(dock(page)).not.toBeInViewport();
-
-  await page.keyboard.press("Control+Alt+KeyF");
-  await expect(dock(page)).toBeInViewport();
-});
-
-test("a handle at the bottom brings the Dock of a filled screen up, where no pointer is felt", async ({ lab, signedIn: page }) => {
-  await desktop(lab, page);
-  const screen = page.viewportSize()!;
-  await win(page, "터미널").getByRole("button", { name: "전체 화면" }).click();
-  await expect(dock(page)).not.toBeInViewport();
-  // Over a tool's own page, or under a finger, the app hears of no pointer at the edge: the
-  // handle is there to be touched.
-  const handle = page.getByRole("button", { name: "Dock 보이기" });
-  await expect(handle).toBeInViewport();
-  await page.mouse.move(screen.width / 2, screen.height / 2);
-  await handle.evaluate((button: HTMLElement) => button.click());
-  await expect(dock(page)).toBeInViewport();
-  await expect(dock(page).getByRole("button", { name: "서버" })).toBeVisible();
-  // Left alone, it goes again.
-  await expect(dock(page)).not.toBeInViewport({ timeout: 8000 });
-  // With the window no longer filling the screen there is nothing to bring up.
-  await page.keyboard.press("Control+Alt+KeyF");
-  await expect(handle).toHaveCount(0);
-});
-
-test("the Dock is out of the way while a window is open, unless the settings keep it", async ({ lab, signedIn: page }) => {
-  await page.goto(lab.url);
-  // The other tests keep the Dock in sight; this is what a device that chose nothing gets.
-  await page.evaluate(() => localStorage.setItem("labdeck.dock", '"hide"'));
-  await desktop(lab, page, "/settings");
-  // Hidden is how it starts: a window that does not fill the screen has the bottom too.
-  await expect(win(page, "설정")).toBeVisible();
-  await expect(dock(page)).not.toBeInViewport();
-  const screen = page.viewportSize()!;
-  await expect.poll(async () => Math.round((await box(win(page, "설정"))).y + (await box(win(page, "설정"))).height)).toBe(screen.height);
-  await page.getByRole("button", { name: "Dock 보이기" }).evaluate((button: HTMLElement) => button.click());
-  await expect(dock(page)).toBeInViewport();
-
-  // It can be kept in sight.
-  await win(page, "설정").getByLabel("Dock", { exact: true }).selectOption({ label: "항상 보이기" });
-  await expect(dock(page)).toBeInViewport();
-  await expect(page.getByRole("button", { name: "Dock 보이기" })).toHaveCount(0);
-  await win(page, "설정").getByLabel("Dock", { exact: true }).selectOption({ label: "자동으로 숨기기" });
-  await page.mouse.move(screen.width / 2, screen.height / 3);
-  await expect(dock(page)).not.toBeInViewport({ timeout: 8000 });
-
-  // With no window open there is nothing to make room for.
-  await win(page, "설정").getByRole("button", { name: "닫기" }).click();
+  await expect(term.getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
+  await expect(bar(page)).toHaveCount(1);
+  expect((await box(term)).y).toBe(0);
+  // It goes with whichever window is in front.
+  await dock(page).getByRole("button", { name: "서버" }).click();
+  await expect(win(page, "서버").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
+  await expect(bar(page)).toHaveCount(1);
+  // With no window left it is a line of its own at the top.
+  await win(page, "서버").getByRole("button", { name: "닫기" }).click();
+  await win(page, "터미널").getByRole("button", { name: "닫기" }).click();
   await expect(windows(page)).toHaveCount(0);
-  await expect(dock(page)).toBeInViewport();
+  await expect(bar(page)).toBeVisible();
+  expect((await bar(page).boundingBox())!.y).toBe(0);
 });

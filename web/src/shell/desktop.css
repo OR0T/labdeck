@@ -1,37 +1,47 @@
-/* The desktop: a menu bar, the space the windows live in, and a Dock. */
+/* The desktop: the Dock down the left edge, and beside it the space the windows live in. The
+   bottom edge is left to the device (an iPad has its own Dock there). */
 .desk {
+  position: relative;
   height: var(--app-height, 100%);
-  display: flex;
-  flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   background: color-mix(in srgb, var(--ink) 7%, var(--bg));
   overflow: hidden;
 }
 
 .menubar {
-  flex: none;
-  height: calc(28px + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 14px;
   font-size: 13px;
   color: var(--ink);
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   user-select: none;
   -webkit-user-select: none;
+}
+/* A line of its own, while no window is in front. */
+.menubar[data-own="true"] {
+  grid-column: 2;
+  height: 32px;
+  padding: 0 max(14px, env(safe-area-inset-right, 0px)) 0 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+/* In the bar of the window in front, after its title. */
+.win-bar .menubar {
+  grid-column: 3;
+  justify-self: stretch;
+  gap: 12px;
+  padding-left: 12px;
+  font-size: 12.5px;
 }
 .menubar-brand {
   font-family: var(--font-num);
   font-weight: 600;
   color: var(--muted);
 }
-.menubar-app {
-  font-weight: 700;
-}
-.menubar-title,
 .menubar-host {
   min-width: 0;
   color: var(--muted);
@@ -153,7 +163,8 @@
 }
 
 .desk-area {
-  flex: 1;
+  grid-column: 2;
+  grid-row: 2;
   min-height: 0;
   position: relative;
 }
@@ -224,9 +235,15 @@
   position: absolute;
   inset: -10px -4px;
 }
-/* Grey until they are reached for: three coloured dots on every window are a lot of colour. */
-.win[data-front="true"] .light {
-  background: color-mix(in srgb, var(--ink) 30%, transparent);
+/* Coloured on the window in front, so that each is told apart where nothing hovers. */
+.win[data-front="true"] .light.close {
+  background: #e0655b;
+}
+.win[data-front="true"] .light.min {
+  background: #dfa93f;
+}
+.win[data-front="true"] .light.full {
+  background: #57b04c;
 }
 .win-lights:hover .light.close,
 .light.close:active {
@@ -271,23 +288,24 @@
 
 /* The Dock. */
 .dock {
-  flex: none;
-  align-self: center;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  width: calc(64px + env(safe-area-inset-left, 0px));
+  padding: 8px 4px 8px calc(4px + env(safe-area-inset-left, 0px));
   display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 4px;
-  margin: 6px 0 calc(8px + env(safe-area-inset-bottom, 0px));
-  padding: 6px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--line);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
 }
 .dock button {
   position: relative;
-  width: 60px;
-  padding: 6px 0 9px;
+  flex: none;
+  width: 56px;
+  padding: 6px 0 7px;
   border: 0;
   border-radius: 11px;
   background: none;
@@ -295,7 +313,7 @@
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--ink) 78%, var(--muted));
   transition: background 150ms ease;
 }
 .dock button:hover,
@@ -307,14 +325,14 @@
   background: color-mix(in srgb, var(--ink) 12%, transparent);
 }
 .dock .app-mark {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   flex: none;
 }
 .dock-name {
   max-width: 56px;
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 600;
   line-height: 1;
   white-space: nowrap;
 }
@@ -322,12 +340,12 @@
 .dock button::after {
   content: "";
   position: absolute;
-  left: 50%;
-  bottom: 3px;
+  left: 1px;
+  top: 50%;
   width: 3px;
-  height: 3px;
-  margin-left: -1.5px;
-  border-radius: 50%;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 2px;
   background: var(--ink);
   opacity: 0;
   transition: opacity 200ms ease;
@@ -343,9 +361,10 @@
   color: var(--muted);
 }
 .dock-rule {
-  align-self: stretch;
-  width: 1px;
-  margin: 4px 2px;
+  flex: none;
+  width: 36px;
+  height: 1px;
+  margin: 4px 0;
   background: var(--line);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -466,53 +485,4 @@
   padding: 12px 18px 16px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-}
-
-/* A window that fills the screen: the Dock is over it, below the edge until it is asked for. */
-.desk {
-  position: relative;
-}
-.desk[data-immersed="true"] .dock {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  z-index: 250;
-  transform: translate(-50%, calc(100% + 30px));
-  transition: transform 260ms cubic-bezier(0.2, 0.9, 0.25, 1);
-}
-/* What is left of the Dock while a window has the screen: a place to touch at the bottom
-   edge, above whatever the window shows (a tool's own page takes the pointer for itself). */
-.dock-handle {
-  position: absolute;
-  /* Only the middle, so what the window has along its bottom can still be touched. */
-  left: 50%;
-  width: 220px;
-  transform: translateX(-50%);
-  bottom: 0;
-  z-index: 240;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  background: none;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-.dock-handle span {
-  width: 120px;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--muted);
-  opacity: 0.55;
-}
-.dock-handle:hover span {
-  opacity: 0.9;
-}
-.desk[data-immersed="true"][data-peek="true"] .dock {
-  transform: translate(-50%, 0);
-}
-@media (prefers-reduced-motion: reduce) {
-  .desk[data-immersed="true"] .dock {
-    transition: none;
-  }
 }
