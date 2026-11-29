@@ -209,6 +209,12 @@ The palette starts folded into two buttons, "필기" to unfold it and "지우개
 the eraser and the tool held before it in one press. A Pencil's double tap does that in a notes
 app, but Safari does not tell a web page about it.
 
+Two fingers, and a trackpad's pinch (Chrome's, Edge's and Safari's), zoom the paper from 50% to
+400% around the point between them; the browser does not zoom the whole app. While they move the
+pages are only scaled on screen, and they are drawn anew at the new size when they let go. The −
+and + buttons step through 50, 75, 100, 150, 200, 300 and 400%. A second finger on a page that a
+finger is writing on makes it a pinch, and the stroke is dropped.
+
 A PDF opened from the "파일" screen is drawn the same way, every page, without handwriting.
 
 The notes of `name.pdf` are saved as `name.notes.json` beside it; the PDF is never changed. If

@@ -149,7 +149,7 @@ export default function FileView() {
   const name = baseName(path);
   const kind = viewAs(name);
   const [actual, setActual] = useState(false);
-  const [zoom, setZoom] = useState(0);
+  const [zoom, setZoom] = useState(1);
   const [broken, setBroken] = useState(false);
   const url = contentUrl(path);
 
@@ -181,7 +181,7 @@ export default function FileView() {
       )}
       {kind === "pdf" && (
         <Suspense fallback={null}>
-          <PdfPages url={url} zoom={zoom} onError={() => setBroken(true)} />
+          <PdfPages url={url} zoom={zoom} onZoom={setZoom} onError={() => setBroken(true)} />
         </Suspense>
       )}
       {broken && (

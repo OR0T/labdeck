@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
 import { drawScale } from "../ink/model";
+import { keepInPlace, pinch, type Focus } from "./pinch";
 import { strings } from "../strings";
 import "./pdf.css";
 
@@ -13,7 +14,10 @@ export type Overlay = (host: HTMLElement, page: number) => () => void;
 
 /** A4 until the page itself says. */
 const USUAL_ASPECT = 1.414;
-export const ZOOMS = [1, 1.5, 2, 3];
+/** The zooms the buttons step through; a pinch may stop anywhere between the first and the last. */
+export const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4];
+const LEAST = ZOOMS[0];
+const MOST = ZOOMS[ZOOMS.length - 1];
 
 function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?: Overlay }) {
   const holder = useRef<HTMLDivElement>(null);
@@ -85,10 +89,29 @@ function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?:
 }
 
 /** Every page of a PDF, one under the other, drawn as it comes near the screen. */
-export default function PdfPages({ url, zoom, overlay, onError }: { url: string; zoom: number; overlay?: Overlay; onError?: () => void }) {
+export default function PdfPages({ url, zoom, onZoom, overlay, onError }: { url: string; zoom: number; onZoom: (zoom: number) => void; overlay?: Overlay; onError?: () => void }) {
   const [doc, setDoc] = useState<Doc | null>(null);
   const failed = useRef(onError);
   failed.current = onError;
+  const scroller = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  const now = useRef({ zoom, onZoom });
+  now.current = { zoom, onZoom };
+  /** Where to scroll once the sheet has the size a pinch gave it. */
+  const focus = useRef<Focus | null>(null);
+
+  useEffect(
+    () =>
+      pinch(scroller.current!, sheet.current!, () => now.current.zoom, (next, at) => {
+        focus.current = at;
+        now.current.onZoom(next);
+      }, LEAST, MOST),
+    [],
+  );
+  useLayoutEffect(() => {
+    if (focus.current) keepInPlace(scroller.current!, sheet.current!, focus.current);
+    focus.current = null;
+  }, [zoom]);
 
   useEffect(() => {
     let over = false;
@@ -105,8 +128,8 @@ export default function PdfPages({ url, zoom, overlay, onError }: { url: string;
   }, [url]);
 
   return (
-    <div className="pdf-pages">
-      <div className="pdf-sheet" style={{ width: `${ZOOMS[zoom] * 100}%` }}>
+    <div className="pdf-pages" ref={scroller}>
+      <div className="pdf-sheet" ref={sheet} style={{ width: `${zoom * 100}%` }}>
         {doc && Array.from({ length: doc.numPages }, (_, n) => <PdfPage key={n + 1} doc={doc} number={n + 1} overlay={overlay} />)}
       </div>
     </div>
@@ -117,11 +140,11 @@ export function ZoomButtons({ zoom, onZoom }: { zoom: number; onZoom: (zoom: num
   const t = strings.papers;
   return (
     <span className="pdf-zoom">
-      <button className="btn icon" aria-label={t.smaller} disabled={zoom === 0} onClick={() => onZoom(zoom - 1)}>
+      <button className="btn icon" aria-label={t.smaller} disabled={zoom <= LEAST} onClick={() => onZoom([...ZOOMS].reverse().find((step) => step < zoom - 0.01) ?? LEAST)}>
         −
       </button>
-      <span className="num">{Math.round(ZOOMS[zoom] * 100)}%</span>
-      <button className="btn icon" aria-label={t.larger} disabled={zoom === ZOOMS.length - 1} onClick={() => onZoom(zoom + 1)}>
+      <span className="num">{Math.round(zoom * 100)}%</span>
+      <button className="btn icon" aria-label={t.larger} disabled={zoom >= MOST} onClick={() => onZoom(ZOOMS.find((step) => step > zoom + 0.01) ?? MOST)}>
         +
       </button>
     </span>

@@ -631,3 +631,98 @@ test("a palm that lands while the Pencil writes does not scroll the page", async
   await pointer(page, [["pointerup", 11, "pen", 0.3, 0.2, 0]]);
   expect(await held()).toBe(false);
 });
+
+/** What the paper's zoom says it is. */
+const zoomShown = (page: Page) => page.locator(".pdf-zoom .num");
+/** Where the point a fraction `fx`, `fy` into the first page is on the screen. */
+const pointOf = (page: Page, fx: number, fy: number) =>
+  page.getByTestId("page").first().evaluate((element, [fx, fy]) => {
+    const box = element.getBoundingClientRect();
+    return [box.left + box.width * fx, box.top + box.height * fy];
+  }, [fx, fy]);
+
+test("two fingers zoom the paper, not the page, and what is between them stays there", async ({ lab, signedIn: page }) => {
+  shelve(lab, "paper.pdf", 3);
+  await openPaper(page, lab, "paper.pdf");
+  await expect(zoomShown(page)).toHaveText("100%");
+  const sheet = page.locator(".pdf-sheet");
+  const before = (await sheet.boundingBox())!.width;
+  const [cx, cy] = await pointOf(page, 0.4, 0.3);
+  const prevented = await page.locator(".pdf-pages").evaluate((scroller, [cx, cy]) => {
+    const touch = (identifier: number, x: number) => new Touch({ identifier, target: scroller, clientX: x, clientY: cy });
+    const send = (type: string, touches: Touch[], changed: Touch[]) => {
+      const event = new TouchEvent(type, { touches, targetTouches: touches, changedTouches: changed, bubbles: true, cancelable: true });
+      scroller.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    send("touchstart", [touch(1, cx - 40)], [touch(1, cx - 40)]);
+    send("touchstart", [touch(1, cx - 40), touch(2, cx + 40)], [touch(2, cx + 40)]);
+    const moved = send("touchmove", [touch(1, cx - 60), touch(2, cx + 60)], [touch(1, cx - 60), touch(2, cx + 60)]);
+    send("touchmove", [touch(1, cx - 80), touch(2, cx + 80)], [touch(1, cx - 80), touch(2, cx + 80)]);
+    send("touchend", [touch(1, cx - 80)], [touch(2, cx + 80)]);
+    send("touchend", [], [touch(1, cx - 80)]);
+    return moved;
+  }, [cx, cy]);
+  // The browser is told not to zoom the whole app.
+  expect(prevented).toBe(true);
+  await expect(zoomShown(page)).toHaveText("200%");
+  await expect.poll(async () => Math.round((await sheet.boundingBox())!.width / before)).toBe(2);
+  const [x, y] = await pointOf(page, 0.4, 0.3);
+  expect(Math.abs(x - cx)).toBeLessThan(16);
+  expect(Math.abs(y - cy)).toBeLessThan(16);
+  expect(await page.evaluate(() => window.visualViewport?.scale ?? 1)).toBe(1);
+});
+
+test("a trackpad's pinch zooms the paper, in Chrome and in Safari, and the buttons step", async ({ lab, signedIn: page }) => {
+  shelve(lab, "paper.pdf", 2);
+  await openPaper(page, lab, "paper.pdf");
+  const [cx, cy] = await pointOf(page, 0.5, 0.2);
+  // Chrome and Edge tell a pinch as a wheel with Control held.
+  const prevented = await page.locator(".pdf-pages").evaluate((scroller, [cx, cy]) => {
+    let all = true;
+    for (let n = 0; n < 5; n++) {
+      const event = new WheelEvent("wheel", { deltaY: -8, ctrlKey: true, clientX: cx, clientY: cy, bubbles: true, cancelable: true });
+      scroller.dispatchEvent(event);
+      all &&= event.defaultPrevented;
+    }
+    return all;
+  }, [cx, cy]);
+  expect(prevented).toBe(true);
+  await expect.poll(async () => parseInt((await zoomShown(page).textContent()) ?? "0")).toBeGreaterThan(120);
+  // Safari tells it as gesture events with a scale.
+  await page.getByRole("button", { name: "작게" }).click();
+  await expect(zoomShown(page)).toHaveText("100%");
+  await page.locator(".pdf-pages").evaluate((scroller, [cx, cy]) => {
+    const gesture = (type: string, scale: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { scale, clientX: cx, clientY: cy });
+      scroller.dispatchEvent(event);
+    };
+    gesture("gesturestart", 1);
+    gesture("gesturechange", 1.2);
+    gesture("gesturechange", 1.5);
+    gesture("gestureend", 1.5);
+  }, [cx, cy]);
+  await expect(zoomShown(page)).toHaveText("150%");
+  await page.getByRole("button", { name: "크게" }).click();
+  await expect(zoomShown(page)).toHaveText("200%");
+});
+
+test("a second finger makes a pinch of what the first began writing, and leaves no mark", async ({ lab, signedIn: page }) => {
+  shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  await page.getByRole("button", { name: "손가락으로 쓰기" }).click();
+  await pointer(page, [
+    ["pointerdown", 71, "touch", 0.3, 0.3, 0.5],
+    ["pointermove", 71, "touch", 0.35, 0.3, 0.5],
+    ["pointerdown", 72, "touch", 0.6, 0.3, 0.5],
+    ["pointermove", 71, "touch", 0.25, 0.3, 0.5],
+    ["pointerup", 72, "touch", 0.7, 0.3, 0],
+    ["pointerup", 71, "touch", 0.2, 0.3, 0],
+  ]);
+  await written(page, 0);
+  // One finger alone still writes.
+  await pointer(page, [["pointerdown", 73, "touch", 0.3, 0.6, 0.5], ["pointermove", 73, "touch", 0.6, 0.6, 0.5], ["pointerup", 73, "touch", 0.6, 0.6, 0]]);
+  await written(page, 1);
+});

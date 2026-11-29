@@ -35,7 +35,7 @@ export default function Reader() {
   const book = useMemo(() => bookOf(path), [path]);
   const tools = useMemo(() => new InkTools(), []);
   const [error, setError] = useState("");
-  const [zoom, setZoom] = useState(0);
+  const [zoom, setZoom] = useState(1);
   const [reader, setReader] = useState<number | null>(null);
   /** Sunlight has this paper already: opening it there sends nothing and starts nothing. */
   const [known, setKnown] = useState(false);
@@ -140,7 +140,7 @@ export default function Reader() {
           {notice}
         </div>
       )}
-      {status !== "loading" && <PdfPages url={contentUrl(path)} zoom={zoom} overlay={overlay} onError={() => setError(t.cannotOpen)} />}
+      {status !== "loading" && <PdfPages url={contentUrl(path)} zoom={zoom} onZoom={setZoom} overlay={overlay} onError={() => setError(t.cannotOpen)} />}
       {asking && (
         <Dialog title={t.sendTitle} onClose={() => !sending && setAsking(false)}>
           <p>{t.sendAsk}</p>

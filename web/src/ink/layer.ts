@@ -29,6 +29,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;max-width:none}`;
 
 interface Writing_ {
   pointer: number;
+  /** Written with a finger: a second finger makes it a pinch instead. */
+  finger: boolean;
   tool: Writing;
   stroke: Stroke;
   /** Whether the pen told a pressure that is worth keeping. */
@@ -262,6 +264,12 @@ export class InkLayer {
   }
 
   private down(event: PointerEvent) {
+    // Two fingers zoom: what the first one began is no stroke.
+    if (this.writing?.finger && event.pointerType === "touch") {
+      this.writing = null;
+      this.sketch();
+      return;
+    }
     // A second pointer (a palm, another finger) does not take over the stroke being written.
     if (this.writing || (event.pointerType === "mouse" && event.button !== 0)) return;
     const tool = toolFor(event.pointerType, this.tools);
@@ -277,7 +285,7 @@ export class InkLayer {
     const { lean, azimuth } = leanOf(event);
     const stroke: Stroke = { tool: kind, colour: this.tools.colour(kind), width: this.tools.width(kind), points: [x, y], pressure: [event.pressure], tilt: [lean], azimuth: [azimuth] };
     this.hover = null;
-    this.writing = { pointer: event.pointerId, tool, stroke, pressed: false, leaned: event.pointerType === "pen" && lean > UPRIGHT, ahead: [], tapped: [event.clientX, event.clientY] };
+    this.writing = { pointer: event.pointerId, finger: event.pointerType === "touch", tool, stroke, pressed: false, leaned: event.pointerType === "pen" && lean > UPRIGHT, ahead: [], tapped: [event.clientX, event.clientY] };
     if (tool === "eraser") this.erase(x, y, this.writing);
     else {
       this.fit(this.live);

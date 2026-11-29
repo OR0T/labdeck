@@ -4,6 +4,8 @@
   overflow: auto;
   background: var(--well);
   -webkit-overflow-scrolling: touch;
+  /* Two fingers zoom the paper (pinch.ts), not the whole app. */
+  touch-action: pan-x pan-y;
 }
 .pdf-sheet {
   display: flex;
@@ -13,6 +15,7 @@
   box-sizing: border-box;
   margin: 0 auto;
   max-width: none;
+  will-change: transform;
 }
 .pdf-page {
   position: relative;
