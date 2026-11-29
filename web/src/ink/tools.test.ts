@@ -43,3 +43,41 @@ it("survives what it cannot read", () => {
   localStorage.setItem("labdeck.ink", "{nonsense");
   expect(new InkTools().width("pen")).toBe(WIDTHS.pen[1]);
 });
+
+it("keeps the pencil's own colour and width, and makes it the tool a Pencil writes with", () => {
+  const tools = new InkTools();
+  tools.pick("pencil");
+  tools.setWidth(2);
+  expect(tools.lastWriting).toBe("pencil");
+  expect(tools.shown).toBe("pencil");
+  expect(tools.width("pencil")).toBe(WIDTHS.pencil[2]);
+  expect(tools.width("pen")).toBe(WIDTHS.pen[1]);
+  tools.pick("eraser");
+  expect(tools.shown).toBe("pencil");
+});
+
+it("starts folded, and remembers being opened", () => {
+  const tools = new InkTools();
+  expect(tools.open).toBe(false);
+  tools.setOpen(true);
+  expect(new InkTools().open).toBe(true);
+});
+
+it("swaps between the eraser and what was held before, as a Pencil's double tap does in a notes app", () => {
+  const tools = new InkTools();
+  tools.pick("pencil");
+  tools.swap();
+  expect(tools.tool).toBe("eraser");
+  tools.swap();
+  expect(tools.tool).toBe("pencil");
+  // With the hand chosen a Pencil writes with the last tool; the swap gives the hand back.
+  tools.pick("hand");
+  tools.swap();
+  expect(tools.tool).toBe("eraser");
+  tools.swap();
+  expect(tools.tool).toBe("hand");
+  // The eraser picked from the palette goes back to the last writing tool.
+  tools.pick("eraser");
+  tools.swap();
+  expect(tools.tool).toBe("pencil");
+});

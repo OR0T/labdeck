@@ -1,10 +1,10 @@
 // Handwriting on a page. Points are fractions of the page's width and height, so the same
 // notes fit any zoom and any screen.
 
-export type Tool = "hand" | "pen" | "marker" | "eraser";
+export type Tool = "hand" | "pen" | "pencil" | "marker" | "eraser";
 
 export interface Stroke {
-  tool: "pen" | "marker";
+  tool: "pen" | "pencil" | "marker";
   colour: string;
   /** A fraction of the page width. */
   width: number;
@@ -12,6 +12,10 @@ export interface Stroke {
   points: number[];
   /** How hard the pen pressed at each point, 0 to 1. Absent for a mouse or a finger. */
   pressure?: number[];
+  /** How far the pen leaned at each point, 0 upright to 1 flat. Absent where nothing leaned. */
+  tilt?: number[];
+  /** Which way it leaned at each point, in radians on the page. Kept with `tilt`. */
+  azimuth?: number[];
 }
 
 export interface Notes {
@@ -55,6 +59,21 @@ export function hit(stroke: Stroke, x: number, y: number, reach: number, aspect:
 }
 
 export type Writing = Exclude<Tool, "hand">;
+
+/**
+ * How far a pen leans, 0 upright to 1 flat on the page, and which way, from a pointer event.
+ * Browsers that know the angles give them; the others give the two tilts, in degrees.
+ */
+export function leanOf(event: { altitudeAngle?: number; azimuthAngle?: number; tiltX: number; tiltY: number }): { lean: number; azimuth: number } {
+  if (typeof event.altitudeAngle === "number" && typeof event.azimuthAngle === "number") {
+    return { lean: Math.min(1, Math.max(0, 1 - event.altitudeAngle / (Math.PI / 2))), azimuth: event.azimuthAngle };
+  }
+  if (!event.tiltX && !event.tiltY) return { lean: 0, azimuth: 0 };
+  const x = Math.tan((event.tiltX * Math.PI) / 180);
+  const y = Math.tan((event.tiltY * Math.PI) / 180);
+  const altitude = Math.atan(1 / Math.hypot(x, y));
+  return { lean: 1 - altitude / (Math.PI / 2), azimuth: Math.atan2(y, x) };
+}
 
 /**
  * What this kind of pointer does on a page, if anything. A Pencil always writes, as in a

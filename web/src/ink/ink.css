@@ -1,16 +1,6 @@
 /* Handwriting over a page, and its palette. Self-contained: it is also put into pages of
    other tools, where none of the app's own styles exist. */
-.ink-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  pointer-events: none;
-  /* Ink soaks into the page: a highlighter leaves the print under it readable. */
-  mix-blend-mode: multiply;
-  z-index: 5;
-}
+/* The canvases themselves are styled in the shadow root that holds them (layer.ts). */
 .ink-page.ink-writing {
   cursor: crosshair;
   user-select: none;
@@ -56,6 +46,8 @@
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+  flex: none;
+  white-space: nowrap;
 }
 .ink-bar button:disabled {
   opacity: 0.35;
@@ -94,6 +86,43 @@
   padding: 0 8px;
 }
 
+.ink-palette {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.ink-palette .ink-bar[hidden],
+.ink-palette button[hidden] {
+  display: none;
+}
+.ink-palette > button {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: 14px/1.2 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.ink-palette > .ink-swap[aria-pressed="true"] {
+  background: var(--ink-fg, #1d1d1f);
+  color: var(--ink-bg, #ffffff);
+}
+.ink-palette:not(.folded) > .ink-toggle {
+  color: var(--ink-muted, #6e6e73);
+}
+.ink-palette .ink-bar {
+  min-width: 0;
+}
+
 /* Over another tool's page: the palette floats at the bottom, like a notes app's. */
 .ink-float {
   position: fixed;
@@ -112,6 +141,17 @@
   backdrop-filter: saturate(180%) blur(18px);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 28px rgba(0, 0, 0, 0.16);
   color: #1d1d1f;
+}
+/* Folded, it keeps to the corner, out of the text's way. */
+.ink-float:has(.ink-palette.folded) {
+  left: auto;
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  transform: none;
+  padding: 2px 10px 2px 2px;
+  gap: 4px;
+}
+.ink-float .ink-palette {
+  min-width: 0;
 }
 .ink-float .ink-bar {
   flex-wrap: nowrap;

@@ -67,7 +67,10 @@ function start(settings: Settings) {
     // Layers come once the notes are here, so nothing is written on an empty copy of them.
     if (!open || open.book.status === "loading") return;
     for (const [element, layer] of open.layers) {
-      if (element.isConnected) continue;
+      if (element.isConnected) {
+        layer.keep();
+        continue;
+      }
       layer.destroy();
       open.layers.delete(element);
     }

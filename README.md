@@ -197,10 +197,17 @@ renames its command or a field, copy its description there and edit it. No rebui
 
 The "논문" screen walks the folders under `~/papers` (`LABDECK_PAPERS` picks another folder), four
 folders deep, newest first in each, and searches the whole library by name. A paper opens in a reader where an Apple Pencil, a mouse or, when
-"손가락" is on, a finger writes on the pages with a pen, a highlighter and an eraser, each in four
-colours and three widths, with undo and redo. A Pencil writes even while the hand is chosen, with
-the tool it wrote with last, and its pressure shapes the line (drawn with
-[perfect-freehand](https://github.com/steveruizok/perfect-freehand), MIT).
+"손가락" is on, a finger writes on the pages with a pen, a pencil, a highlighter and an eraser,
+each in four colours and three widths, with undo and redo. A Pencil writes even while the hand is
+chosen, with the tool it wrote with last, and its pressure shapes the line (the pen is drawn with
+[perfect-freehand](https://github.com/steveruizok/perfect-freehand), MIT). The pencil leaves
+grains of graphite, darker the harder it presses; laid on its side it shades a broad, light band
+the way it leans. A Pencil that hovers above the page (on iPads that sense it) shows where it
+would write.
+
+The palette starts folded into two buttons, "필기" to unfold it and "지우개", which swaps between
+the eraser and the tool held before it in one press. A Pencil's double tap does that in a notes
+app, but Safari does not tell a web page about it.
 
 A PDF opened from the "파일" screen is drawn the same way, every page, without handwriting.
 

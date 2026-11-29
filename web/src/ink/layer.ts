@@ -6,10 +6,13 @@
 // away when the real ones come (`getPredictedEvents`), the stroke being written lives on a
 // canvas of its own so the page's other strokes are not drawn again, and that canvas asks
 // for the low-latency path where the browser has one.
+//
+// The canvases are kept in a shadow root of their own: a tool that looks for "the canvas" of
+// its page (Sunlight puts its PDF in place of the first one) cannot take the ink for it.
 
 import { paint } from "./draw";
 import { inkStyle } from "./style";
-import { hit, toolFor, type Stroke, type Writing } from "./model";
+import { hit, leanOf, toolFor, type Stroke, type Writing } from "./model";
 import type { Notebook } from "./notebook";
 import { ERASER_REACH, type InkTools } from "./tools";
 
@@ -18,6 +21,11 @@ const LARGEST = 5_000_000;
 
 /** A pointer that stays within this many pixels of where it came down has not moved. */
 const TAP_REACH = 4;
+/** A pen that leans less than this is held upright; its lean is not kept. */
+const UPRIGHT = 0.05;
+
+const SHEET_STYLE = `:host{position:absolute;inset:0;pointer-events:none;z-index:5;mix-blend-mode:multiply}
+canvas{position:absolute;inset:0;width:100%;height:100%;max-width:none}`;
 
 interface Writing_ {
   pointer: number;
@@ -25,6 +33,8 @@ interface Writing_ {
   stroke: Stroke;
   /** Whether the pen told a pressure that is worth keeping. */
   pressed: boolean;
+  /** Whether the pen leaned anywhere along the stroke. */
+  leaned: boolean;
   /** Points the system expects next; drawn, never kept. */
   ahead: number[];
   /** The eraser has taken something in this drag already. */
@@ -35,6 +45,8 @@ interface Writing_ {
 }
 
 export class InkLayer {
+  /** Holds the canvases, out of reach of the page's own scripts and styles. */
+  private sheet = document.createElement("div");
   private base = document.createElement("canvas");
   private live = document.createElement("canvas");
   private drawn: Stroke[] = [];
@@ -48,6 +60,8 @@ export class InkLayer {
   private width = 0;
   private height = 0;
   private quietUntil = 0;
+  /** Where a Pencil hovers above the page, before it touches it. */
+  private hover: [number, number] | null = null;
 
   constructor(
     private host: HTMLElement,
@@ -58,7 +72,12 @@ export class InkLayer {
     inkStyle();
     this.base.className = "ink-canvas";
     this.live.className = "ink-canvas";
-    host.append(this.base, this.live);
+    this.sheet.className = "ink-sheet";
+    const root = this.sheet.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = SHEET_STYLE;
+    root.append(style, this.base, this.live);
+    host.append(this.sheet);
     this.sized = new ResizeObserver(() => this.resize());
     this.sized.observe(host);
     this.seen = new IntersectionObserver(
@@ -85,6 +104,11 @@ export class InkLayer {
     on("pointermove", (event) => this.move(event));
     on("pointerup", (event) => this.up(event));
     on("pointercancel", (event) => this.cancel(event));
+    on("pointerleave", (event) => {
+      if (event.pointerType !== "pen" || !this.hover) return;
+      this.hover = null;
+      this.ask();
+    });
     // Capture that goes without an up or a cancel must not leave the layer deaf to the next pen.
     on("lostpointercapture", (event) => this.cancel(event));
     // A Pencil is a touch to Safari and would scroll the page; stopping the touch here
@@ -119,8 +143,14 @@ export class InkLayer {
       canvas.height = 0;
       canvas.remove();
     }
+    this.sheet.remove();
     this.host.classList.remove("ink-page", "ink-writing", "ink-finger");
     this.host.removeAttribute("data-strokes");
+  }
+
+  /** Puts the ink back on its page if the page's own script took it off. */
+  keep() {
+    if (this.sheet.parentNode !== this.host) this.host.append(this.sheet);
   }
 
   /** How the page behaves under a finger and a mouse follows the tool. */
@@ -180,10 +210,37 @@ export class InkLayer {
     if (!ctx) return;
     ctx.clearRect(0, 0, this.width, this.height);
     const now = this.writing;
-    if (!now || now.tool === "eraser") return;
+    if (!now) {
+      if (this.hover) this.preview(ctx, this.hover);
+      return;
+    }
+    if (now.tool === "eraser") return;
     const points = now.ahead.length ? [...now.stroke.points, ...now.ahead] : now.stroke.points;
-    const pressure = now.pressed ? padded(now.stroke.pressure!, points.length / 2) : undefined;
-    paint(ctx, { ...now.stroke, points, pressure }, this.width, this.height, false);
+    const count = points.length / 2;
+    const pressure = now.pressed ? padded(now.stroke.pressure!, count) : undefined;
+    const tilt = now.leaned ? padded(now.stroke.tilt!, count) : undefined;
+    const azimuth = now.leaned ? padded(now.stroke.azimuth!, count) : undefined;
+    paint(ctx, { ...now.stroke, points, pressure, tilt, azimuth }, this.width, this.height, false);
+  }
+
+  /** Where a hovering Pencil would land, and how wide it would write: a faint dot, or a ring for the eraser. */
+  private preview(ctx: CanvasRenderingContext2D, [x, y]: [number, number]) {
+    const tool = toolFor("pen", this.tools);
+    if (!tool) return;
+    ctx.save();
+    ctx.beginPath();
+    if (tool === "eraser") {
+      ctx.arc(x * this.width, y * this.height, ERASER_REACH * this.width, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(60, 60, 67, 0.5)";
+      ctx.lineWidth = Math.max(1, this.width / 600);
+      ctx.stroke();
+    } else {
+      ctx.arc(x * this.width, y * this.height, Math.max(1.5, (this.tools.width(tool) * this.width) / 2), 0, Math.PI * 2);
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = this.tools.colour(tool);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private ask() {
@@ -217,8 +274,10 @@ export class InkLayer {
     }
     const [x, y] = this.where(event);
     const kind = tool === "eraser" ? this.tools.lastWriting : tool;
-    const stroke: Stroke = { tool: kind, colour: this.tools.colour(kind), width: this.tools.width(kind), points: [x, y], pressure: [event.pressure] };
-    this.writing = { pointer: event.pointerId, tool, stroke, pressed: false, ahead: [], tapped: [event.clientX, event.clientY] };
+    const { lean, azimuth } = leanOf(event);
+    const stroke: Stroke = { tool: kind, colour: this.tools.colour(kind), width: this.tools.width(kind), points: [x, y], pressure: [event.pressure], tilt: [lean], azimuth: [azimuth] };
+    this.hover = null;
+    this.writing = { pointer: event.pointerId, tool, stroke, pressed: false, leaned: event.pointerType === "pen" && lean > UPRIGHT, ahead: [], tapped: [event.clientX, event.clientY] };
     if (tool === "eraser") this.erase(x, y, this.writing);
     else {
       this.fit(this.live);
@@ -228,6 +287,13 @@ export class InkLayer {
 
   private move(event: PointerEvent) {
     const now = this.writing;
+    // A Pencil above the page, not touching it, shows where it would write.
+    if (!now && event.pointerType === "pen" && event.buttons === 0) {
+      this.hover = this.where(event);
+      this.fit(this.live);
+      this.ask();
+      return;
+    }
     if (!now || now.pointer !== event.pointerId) return;
     if (now.tapped && Math.hypot(event.clientX - now.tapped[0], event.clientY - now.tapped[1]) > TAP_REACH) now.moved = true;
     const events = event.getCoalescedEvents?.() ?? [];
@@ -239,6 +305,10 @@ export class InkLayer {
       }
       now.stroke.points.push(x, y);
       now.stroke.pressure!.push(one.pressure);
+      const { lean, azimuth } = leanOf(one);
+      now.stroke.tilt!.push(lean);
+      now.stroke.azimuth!.push(azimuth);
+      if (event.pointerType === "pen" && lean > UPRIGHT) now.leaned = true;
       // A mouse and a finger report a constant; only a pen's changing pressure is kept.
       if (event.pointerType === "pen" && one.pressure > 0 && one.pressure !== 0.5) now.pressed = true;
     }
@@ -266,6 +336,13 @@ export class InkLayer {
       const stroke: Stroke = { ...now.stroke, points: now.stroke.points.map((value) => round(value, 1e5)) };
       if (now.pressed) stroke.pressure = now.stroke.pressure!.map((value) => round(value, 100));
       else delete stroke.pressure;
+      if (now.leaned) {
+        stroke.tilt = now.stroke.tilt!.map((value) => round(value, 100));
+        stroke.azimuth = now.stroke.azimuth!.map((value) => round(value, 100));
+      } else {
+        delete stroke.tilt;
+        delete stroke.azimuth;
+      }
       // Onto the lower canvas first, then off the upper one, so the stroke never blinks.
       this.book.add(this.page, stroke);
     }

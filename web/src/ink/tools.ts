@@ -5,10 +5,11 @@ import type { Stroke, Tool } from "./model";
 
 export const COLOURS: Record<Stroke["tool"], string[]> = {
   pen: ["#1c1c1c", "#d1343b", "#1f5fd1", "#1e8a4c"],
+  pencil: ["#3a3a3c", "#c23a3a", "#2f5fae", "#2f7d50"],
   marker: ["#ffd400", "#ff7a90", "#5cc8ff", "#8ee37d"],
 };
 /** Fractions of the page width. */
-export const WIDTHS: Record<Stroke["tool"], number[]> = { pen: [0.0016, 0.0025, 0.0042], marker: [0.011, 0.018, 0.028] };
+export const WIDTHS: Record<Stroke["tool"], number[]> = { pen: [0.0016, 0.0025, 0.0042], pencil: [0.0018, 0.0028, 0.0045], marker: [0.011, 0.018, 0.028] };
 /** How near the eraser has to come, as a fraction of the page width. */
 export const ERASER_REACH = 0.012;
 
@@ -17,13 +18,19 @@ interface Kept {
   colour: Record<Stroke["tool"], number>;
   width: Record<Stroke["tool"], number>;
   finger: boolean;
+  /** Whether the palette is unfolded; folded it keeps out of the paper's way. */
+  open: boolean;
 }
 
 const KEY = "labdeck.ink";
 
+const writes = (tool: Tool): tool is Stroke["tool"] => tool === "pen" || tool === "pencil" || tool === "marker";
+
 export class InkTools {
   tool: Tool = "hand";
-  private kept: Kept = { lastWriting: "pen", colour: { pen: 0, marker: 0 }, width: { pen: 1, marker: 1 }, finger: false };
+  private kept: Kept = { lastWriting: "pen", colour: { pen: 0, pencil: 0, marker: 0 }, width: { pen: 1, pencil: 1, marker: 1 }, finger: false, open: false };
+  /** What the swap to the eraser goes back to. */
+  private before: Tool | null = null;
   private listeners = new Set<() => void>();
 
   constructor() {
@@ -41,9 +48,12 @@ export class InkTools {
   get finger() {
     return this.kept.finger;
   }
+  get open() {
+    return this.kept.open;
+  }
   /** The tool whose colour and width the palette shows. */
   get shown(): Stroke["tool"] {
-    return this.tool === "pen" || this.tool === "marker" ? this.tool : this.kept.lastWriting;
+    return writes(this.tool) ? this.tool : this.kept.lastWriting;
   }
   colourIndex(tool: Stroke["tool"]) {
     return Math.min(this.kept.colour[tool] ?? 0, COLOURS[tool].length - 1);
@@ -59,8 +69,9 @@ export class InkTools {
   }
 
   pick(tool: Tool) {
+    this.before = null;
     this.tool = tool;
-    if (tool === "pen" || tool === "marker") this.kept.lastWriting = tool;
+    if (writes(tool)) this.kept.lastWriting = tool;
     this.changed();
   }
   setColour(index: number) {
@@ -69,6 +80,18 @@ export class InkTools {
   }
   setWidth(index: number) {
     this.kept.width[this.shown] = index;
+    this.changed();
+  }
+  /** To the eraser and back to what was held before it, in one press. */
+  swap() {
+    if (this.tool !== "eraser") {
+      const before = this.tool;
+      this.pick("eraser");
+      this.before = before;
+    } else this.pick(this.before ?? this.kept.lastWriting);
+  }
+  setOpen(open: boolean) {
+    this.kept.open = open;
     this.changed();
   }
   setFinger(on: boolean) {

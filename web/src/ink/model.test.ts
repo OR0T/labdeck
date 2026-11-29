@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { drawScale, hit, pathOf, toolFor, type Stroke } from "./model";
+import { drawScale, hit, leanOf, pathOf, toolFor, type Stroke } from "./model";
 
 const line: Stroke = { tool: "pen", colour: "#111", width: 0.003, points: [0.1, 0.1, 0.5, 0.1] };
 
@@ -41,4 +41,15 @@ it("a page is drawn sharp for the screen but never larger than a phone can hold"
   expect(595 * scale).toBeLessThanOrEqual(4096);
   expect(595 * scale * 842 * scale).toBeLessThanOrEqual(12_000_000 + 1);
   expect(scale).toBeGreaterThan(4);
+});
+
+it("tells how far a pen leans, and which way, from what the browser gives", () => {
+  expect(leanOf({ tiltX: 0, tiltY: 0 })).toEqual({ lean: 0, azimuth: 0 });
+  const half = leanOf({ altitudeAngle: Math.PI / 4, azimuthAngle: Math.PI / 2, tiltX: 0, tiltY: 45 });
+  expect(half.lean).toBeCloseTo(0.5);
+  expect(half.azimuth).toBeCloseTo(Math.PI / 2);
+  // Only the tilts: sixty degrees to the right is thirty above the page.
+  const tilted = leanOf({ tiltX: 60, tiltY: 0 });
+  expect(tilted.lean).toBeCloseTo(2 / 3);
+  expect(tilted.azimuth).toBeCloseTo(0);
 });

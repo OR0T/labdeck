@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { FrameLocator, Locator, Page } from "@playwright/test";
 import { expect, test, type Lab } from "./fixtures";
 
 /** A small PDF with one blank A5 page per entry. */
@@ -30,10 +30,18 @@ function shelve(lab: Lab, name: string, pages = 2): string {
 
 const notesOf = (pdf: string) => pdf.replace(/\.pdf$/, ".notes.json");
 
+/** Unfolds the handwriting palette, which starts folded. */
+async function unfold(scope: Page | FrameLocator) {
+  const toggle = scope.getByRole("button", { name: /^필기 도구 (펼치기|접기)$/ });
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await expect(scope.getByRole("toolbar", { name: "필기 도구" })).toBeVisible();
+}
+
 async function openPaper(page: Page, lab: Lab, name: string) {
   await page.goto(`${lab.url}/papers`);
   await page.getByTestId("paper").filter({ hasText: name }).click();
   await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
+  await unfold(page);
 }
 
 /** Drags the mouse across the first page, in fractions of its size. */
@@ -48,17 +56,27 @@ async function drag(page: Page, from: [number, number], to: [number, number]) {
 
 /** How many strokes the first page holds. */
 const written = (page: Page, count: number) => expect(page.getByTestId("page").first()).toHaveAttribute("data-strokes", String(count));
-/** How much ink the first page shows: the sum of its ink canvases' opacity. */
-const ink = (page: Page) =>
-  page.getByTestId("page").first().evaluate((element) => {
+/** How much ink a page shows: the sum of the opacity of the ink canvases within it, wherever they are kept. */
+const inkOn = (target: Locator) =>
+  target.evaluate((element) => {
+    const canvases: HTMLCanvasElement[] = [];
+    const walk = (root: Element | ShadowRoot) => {
+      for (const one of root.querySelectorAll("*")) {
+        if (one instanceof HTMLCanvasElement && one.classList.contains("ink-canvas")) canvases.push(one);
+        if (one.shadowRoot) walk(one.shadowRoot);
+      }
+    };
+    walk(element);
     let sum = 0;
-    for (const canvas of element.querySelectorAll<HTMLCanvasElement>("canvas.ink-canvas")) {
+    for (const canvas of canvases) {
       if (!canvas.width) continue;
       const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
       for (let i = 3; i < data.length; i += 4) sum += data[i];
     }
     return sum;
   });
+/** How much ink the first page shows. */
+const ink = (page: Page) => inkOn(page.getByTestId("page").first());
 
 test("lists the PDFs of the papers folder and opens one", async ({ lab, signedIn: page }) => {
   await page.goto(lab.url);
@@ -219,14 +237,87 @@ test("a paper is handed to the running reader after asking", async ({ lab, signe
 });
 
 /** Sends pointer events of a made-up pointer to the first page, in fractions of its size. */
-async function pointer(page: Page, steps: [string, number, string, number, number, number?][]) {
+async function pointer(page: Page, steps: [string, number, string, number, number, number?, Record<string, number | boolean>?][]) {
   await page.getByTestId("page").first().evaluate((element, steps) => {
     const box = element.getBoundingClientRect();
-    for (const [type, pointerId, pointerType, x, y, pressure] of steps) {
-      element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType, button: 0, pressure, clientX: box.left + box.width * x, clientY: box.top + box.height * y }));
+    for (const [type, pointerId, pointerType, x, y, pressure, more] of steps) {
+      element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType, button: 0, pressure, clientX: box.left + box.width * x, clientY: box.top + box.height * y, ...more }));
     }
   }, steps);
 }
+
+test("the pencil keeps how far the Pencil leaned and which way, and draws grains of graphite", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.getByRole("button", { name: "연필", exact: true }).click();
+  // Sixty degrees to the right: laid well over, as for shading.
+  const side = { tiltX: 60, tiltY: 0, buttons: 1 };
+  await pointer(page, [
+    ["pointerdown", 21, "pen", 0.2, 0.4, 0.5, side],
+    ["pointermove", 21, "pen", 0.35, 0.42, 0.6, side],
+    ["pointermove", 21, "pen", 0.5, 0.4, 0.7, side],
+    ["pointerup", 21, "pen", 0.5, 0.4, 0, side],
+  ]);
+  await written(page, 1);
+  expect(await ink(page)).toBeGreaterThan(0);
+  await expect.poll(() => existsSync(notesOf(pdf))).toBe(true);
+  const [stroke] = JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"];
+  expect(stroke.tool).toBe("pencil");
+  expect(stroke.pressure).toEqual([0.5, 0.6, 0.7]);
+  expect(stroke.tilt).toEqual([0.67, 0.67, 0.67]);
+  expect(stroke.azimuth).toEqual([0, 0, 0]);
+
+  // Held upright, nothing about leaning is kept.
+  const upright = { tiltX: 0, tiltY: 0, buttons: 1 };
+  await pointer(page, [["pointerdown", 22, "pen", 0.2, 0.7, 0.5, upright], ["pointermove", 22, "pen", 0.5, 0.72, 0.5, upright], ["pointerup", 22, "pen", 0.5, 0.72, 0, upright]]);
+  await written(page, 2);
+  await expect.poll(() => JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"]?.length).toBe(2);
+  expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"][1].tilt).toBeUndefined();
+});
+
+test("the palette starts folded in a corner, and one press swaps the eraser and what was held before", async ({ lab, signedIn: page }) => {
+  shelve(lab, "paper.pdf");
+  await page.goto(`${lab.url}/papers`);
+  await page.getByTestId("paper").click();
+  await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
+  const toggle = page.getByRole("button", { name: "필기 도구 펼치기" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("toolbar", { name: "필기 도구" })).toBeHidden();
+  // Folded, a Pencil still writes, and the swap makes it rub out instead.
+  const pen = (id: number, y: number): [string, number, string, number, number, number?, Record<string, number | boolean>?][] => [
+    ["pointerdown", id, "pen", 0.2, y, 0.5, { buttons: 1 }],
+    ["pointermove", id, "pen", 0.5, y, 0.5, { buttons: 1 }],
+    ["pointerup", id, "pen", 0.5, y, 0, { buttons: 0 }],
+  ];
+  await pointer(page, pen(41, 0.3));
+  await written(page, 1);
+  const swap = page.getByRole("button", { name: "지우개와 펜 바꾸기" });
+  await swap.click();
+  await expect(swap).toHaveAttribute("aria-pressed", "true");
+  await pointer(page, pen(42, 0.3));
+  await written(page, 0);
+  await swap.click();
+  await expect(swap).toHaveAttribute("aria-pressed", "false");
+  await pointer(page, pen(43, 0.6));
+  await written(page, 1);
+  // Unfolded, the whole palette is there, and it stays so on the next visit.
+  await toggle.click();
+  await expect(page.getByRole("toolbar", { name: "필기 도구" })).toBeVisible();
+  await expect(swap).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "필기 도구 접기" })).toHaveAttribute("aria-expanded", "true");
+});
+
+test("a Pencil above the page shows where it would write, and leaves nothing", async ({ lab, signedIn: page }) => {
+  shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  expect(await ink(page)).toBe(0);
+  await pointer(page, [["pointermove", 31, "pen", 0.5, 0.5, 0, { buttons: 0 }]]);
+  await expect.poll(() => ink(page)).toBeGreaterThan(0);
+  await pointer(page, [["pointerleave", 31, "pen", 1.2, 0.5, 0, { buttons: 0, bubbles: false }]]);
+  await expect.poll(() => ink(page)).toBe(0);
+  await written(page, 0);
+});
 
 test("a Pencil writes without a tool being picked, and how hard it pressed is kept", async ({ lab, signedIn: page }) => {
   const pdf = shelve(lab, "paper.pdf");
@@ -358,6 +449,17 @@ function build() {
     box.appendChild(row);
   }
 }
+// As Sunlight does: the page's first canvas is the PDF's, put in place of the one there, and
+// taken away when the page is far from the screen.
+window.paint = (i) => {
+  const el = document.querySelector('.page[data-page="' + i + '"]');
+  const canvas = document.createElement('canvas');
+  canvas.width = 300; canvas.height = 400;
+  const old = el.querySelector('canvas');
+  if (old) old.replaceWith(canvas); else el.prepend(canvas);
+};
+window.release = (i) => el(i).querySelector('canvas')?.remove();
+const el = (i) => document.querySelector('.page[data-page="' + i + '"]');
 window.addEventListener('hashchange', build);
 window.rebuild = build;
 build();
@@ -389,6 +491,7 @@ test("what is written in the reader shows over Sunlight's pages, and the other w
     await page.goto(`${lab.oneSite}/papers`);
     await page.getByTestId("paper").click();
     await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
+    await unfold(page);
     await page.getByRole("button", { name: "펜", exact: true }).click();
     await drag(page, [0.2, 0.2], [0.6, 0.3]);
     await written(page, 1);
@@ -403,7 +506,7 @@ test("what is written in the reader shows over Sunlight's pages, and the other w
     await expect(frame.locator('.page[data-page="1"]')).toHaveAttribute("data-strokes", "0");
 
     // The same palette, floating over the tool's page; the tool chosen is the device's own.
-    await expect(frame.getByRole("toolbar", { name: "필기 도구" })).toBeVisible();
+    await unfold(frame);
     const across = async (target: typeof first) => {
       const box = (await target.boundingBox())!;
       await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.6);
@@ -440,6 +543,49 @@ test("what is written in the reader shows over Sunlight's pages, and the other w
     await row.getByRole("link", { name: "원본" }).click();
     await expect(page).toHaveURL(/\/papers\/view\?/);
     await written(page, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("ink over Sunlight's page stays when Sunlight draws the page or lets it go", async ({ lab, signedIn: page }) => {
+  const server = await sunlightLike();
+  try {
+    shelve(lab, "paper.pdf");
+    lab.review(300, "sunlight", (server.address() as AddressInfo).port);
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/papers`);
+    await page.getByTestId("paper").click();
+    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "보내고 열기" }).click();
+    const frame = page.frameLocator('iframe[title="Sunlight"]');
+    const first = frame.locator('.page[data-page="0"][data-kind="original"]');
+    await unfold(frame);
+    await frame.getByRole("button", { name: "펜", exact: true }).click();
+    const box = (await first.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.6);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.65, { steps: 6 });
+    await page.mouse.up();
+    await expect(first).toHaveAttribute("data-strokes", "1");
+    expect(await inkOn(first)).toBeGreaterThan(0);
+
+    const sunlight = (call: string) => first.evaluate((_, call) => (window as unknown as Record<string, (i: number) => void>)[call](0), call);
+    // The PDF arrives after the ink, then goes and comes back as the page is scrolled past.
+    await sunlight("paint");
+    expect(await inkOn(first)).toBeGreaterThan(0);
+    await sunlight("release");
+    await sunlight("paint");
+    expect(await inkOn(first)).toBeGreaterThan(0);
+    // What is written afterwards shows too.
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.35, { steps: 6 });
+    await page.mouse.up();
+    await expect(first).toHaveAttribute("data-strokes", "2");
+    await sunlight("release");
+    await sunlight("paint");
+    expect(await inkOn(first)).toBeGreaterThan(0);
   } finally {
     server.close();
   }

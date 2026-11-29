@@ -51,9 +51,18 @@
   --ink-fg: var(--ink);
   --ink-bg: var(--surface);
   --ink-line: var(--line);
-  flex-wrap: wrap;
   padding-top: 4px;
   padding-bottom: 4px;
+}
+/* One row whatever the palette holds: it scrolls sideways rather than push the page down. */
+.reader-tools > div:first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.reader-tools .ink-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .reader-tools .spacer {
   flex: 1;
