@@ -452,3 +452,30 @@ test("the Tab button completes the line that is being written", async ({ lab, si
   await expect(screen(page)).toContainText("cd github/");
   await expect(line(page)).toHaveValue("");
 });
+
+test("a finger drawn down the terminal goes back through what scrolled away, and up comes back", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/s/main?view=term`);
+  const term = page.getByTestId("terminal");
+  await expect(term).toHaveAttribute("data-cols", /\d+/);
+  await term.locator(".xterm-screen").click();
+  await page.keyboard.type("seq 1 300");
+  await page.keyboard.press("Enter");
+  await expect(term.locator(".xterm-rows")).toContainText("300");
+  const first = async () => Number((await term.locator(".xterm-rows > div").first().innerText()).trim());
+  const before = await first();
+  const box = (await term.locator(".xterm-screen").boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  /** A finger put down, drawn `by` pixels down (negative: up) in small steps, and lifted. */
+  const swipe = async (by: number) => {
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2 - by / 2;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let n = 1; n <= 10; n++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + (by * n) / 10 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  await swipe(box.height / 2);
+  await expect.poll(first).toBeLessThan(before - 3);
+  const back = await first();
+  await swipe(-box.height / 4);
+  await expect.poll(first).toBeGreaterThan(back);
+});

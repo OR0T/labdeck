@@ -16,6 +16,8 @@ import "./terminal.css";
 
 /** A press that moved this far before it was let go was a drag. */
 const DRAG_PX = 4;
+/** A finger has to move this many pixels up or down before it scrolls rather than taps. */
+const TOUCH_SLOP = 8;
 const COPIED_TRIES = 6;
 const COPIED_EVERY_MS = 150;
 
@@ -263,6 +265,62 @@ export function PaneScreen(props: Props) {
     // Before the emulator's own listeners, which are further in.
     element.addEventListener("wheel", onWheel, { capture: true, passive: false });
 
+    // A finger drawn up or down is a wheel turned as far, so it goes where the wheel goes: back
+    // through what scrolled away, or to a program that reads the mouse. Let go while moving,
+    // it rolls on and slows, as a list does on a phone. Sideways is left to the page (the
+    // terminal kept at its size scrolls sideways), and a tap stays a tap.
+    let finger: { id: number; x: number; y: number; moved: boolean; at: number; speed: number } | null = null;
+    let rolling = 0;
+    /** Where the finger was last: a program that reads the mouse is told where the wheel turned. */
+    let fingerAt = { x: 0, y: 0 };
+    const turn = (by: number) => {
+      const screen = element.querySelector(".xterm-screen");
+      screen?.dispatchEvent(new WheelEvent("wheel", { deltaY: by, deltaMode: WheelEvent.DOM_DELTA_PIXEL, clientX: fingerAt.x, clientY: fingerAt.y, bubbles: true, cancelable: true }));
+    };
+    const onTouchStart = (touch: TouchEvent) => {
+      cancelAnimationFrame(rolling);
+      const one = touch.touches.length === 1 ? touch.touches[0] : null;
+      finger = one ? { id: one.identifier, x: one.clientX, y: one.clientY, moved: false, at: touch.timeStamp, speed: 0 } : null;
+    };
+    const onTouchMove = (touch: TouchEvent) => {
+      const one = finger && Array.from(touch.touches).find((t) => t.identifier === finger!.id);
+      if (!finger || !one || touch.touches.length !== 1) return;
+      const dx = one.clientX - finger.x;
+      const dy = one.clientY - finger.y;
+      if (!finger.moved) {
+        if (Math.abs(dy) < TOUCH_SLOP || Math.abs(dy) < Math.abs(dx)) return;
+        finger.moved = true;
+      }
+      touch.preventDefault();
+      const gap = Math.max(1, touch.timeStamp - finger.at);
+      finger.speed = 0.8 * (-dy / gap) + 0.2 * finger.speed;
+      finger.x = one.clientX;
+      finger.y = one.clientY;
+      finger.at = touch.timeStamp;
+      fingerAt = { x: one.clientX, y: one.clientY };
+      turn(-dy);
+    };
+    const onTouchEnd = () => {
+      const done = finger;
+      finger = null;
+      if (!done?.moved || Math.abs(done.speed) < 0.1) return;
+      let speed = done.speed;
+      let last = performance.now();
+      const roll = (now: number) => {
+        const gap = now - last;
+        last = now;
+        speed *= Math.pow(0.95, gap / 16);
+        if (Math.abs(speed) < 0.05) return;
+        turn(speed * gap);
+        rolling = requestAnimationFrame(roll);
+      };
+      rolling = requestAnimationFrame(roll);
+    };
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: false });
+    element.addEventListener("touchend", onTouchEnd, { passive: true });
+    element.addEventListener("touchcancel", onTouchEnd, { passive: true });
+
     // A program that reads the mouse gets the drag, and tmux copies what it went over into a
     // buffer of its own, where the device's paste does not look. The clipboard is written
     // while the release is still the user's doing, with the text that tmux then tells.
@@ -312,6 +370,11 @@ export function PaneScreen(props: Props) {
       moved.dispose();
       element.removeEventListener("click", toCapture);
       element.removeEventListener("wheel", onWheel, { capture: true });
+      cancelAnimationFrame(rolling);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("touchend", onTouchEnd);
+      element.removeEventListener("touchcancel", onTouchEnd);
       typing.dispose();
       handle.current = null;
       current.current = null;
