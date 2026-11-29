@@ -3,9 +3,12 @@
 // The terminal emulator's hidden field loses Hangul on iPad: syllables arrive as separate
 // jamo. So the keyboard is read from a plain field here, and the rule is the one that works
 // across browsers and keyboards: while an input method says it is composing, nothing leaves;
-// when it is done, the whole field is sent and emptied in one step. A keyboard that rewrites
-// the last syllable in place without saying so gets its last Hangul character held back
-// until the next key shows it is finished.
+// when it is done, the whole field is sent and emptied in one step. That step waits until the
+// browser is through with the key that ended the composing: Safari writes the finished text,
+// or the space that ended it, into the field after it says composing ended, and a field
+// emptied before then gets that text again (typed twice) or keeps the space (lost). A keyboard
+// that rewrites the last syllable in place without saying so gets its last Hangul character
+// held back until the next key shows it is finished.
 
 import { arrowSequence, ctrlByte, held, type Arrow } from "./keys";
 import { tmuxKey } from "./prefix";
@@ -61,6 +64,8 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, given:
   // reads it as part of the word, and "cd folder" becomes one unknown command.
   const host: TypingHost = { ...given, send: (text) => given.send(text.replaceAll("\u00a0", " ")) };
   let composing = false;
+  /** Settling once the browser is through with the key that ended composing. */
+  let after: ReturnType<typeof setTimeout> | undefined;
   // Enter pressed on an unfinished syllable: it follows the syllable.
   let enterWaits = false;
   let enterSent = -Infinity;
@@ -155,6 +160,13 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, given:
         enterSent = -Infinity;
         return;
       }
+      // Told again before the syllable it ended was sent: that Enter, once, after the syllable.
+      if (enterWaits) {
+        enterWaits = false;
+        enterSent = Date.now();
+        enter();
+        return;
+      }
       // Shift+Enter is a new line inside the program's own input, where it has one.
       enter(key.shiftKey ? "\x1b\r" : "\r");
     } else if (key.key === "Escape") {
@@ -210,12 +222,19 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, given:
   };
 
   const onCompositionStart = () => {
+    // One key may end a syllable and begin the next: the field is sent once both are done.
+    if (after === undefined) enterWaits = false;
+    clearTimeout(after);
+    after = undefined;
     composing = true;
-    enterWaits = false;
   };
   const onCompositionEnd = () => {
     composing = false;
-    settle(true);
+    clearTimeout(after);
+    after = setTimeout(() => {
+      after = undefined;
+      if (!composing) settle(true);
+    }, 0);
   };
 
   const onPaste = (event: Event) => {
@@ -244,6 +263,7 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, given:
     flush,
     tab: () => host.send(`${take()}\t`),
     dispose() {
+      clearTimeout(after);
       for (const [name, listener] of listeners) field.removeEventListener(name, listener);
     },
   };

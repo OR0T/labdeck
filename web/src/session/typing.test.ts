@@ -66,6 +66,8 @@ function composed() {
   field.dispatchEvent(new CompositionEvent("compositionend"));
   // Safari reports the finished text once more, no longer composing.
   field.dispatchEvent(new InputEvent("input", { isComposing: false, bubbles: true }));
+  // The browser is done with the key that ended the syllable.
+  vi.advanceTimersByTime(0);
 }
 
 it("sends plain characters one by one and leaves the field empty", () => {
@@ -286,4 +288,56 @@ it("sends a space where a keyboard typed one that does not break", () => {
   field.value = "cd github";
   field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(sent).toEqual(["cd github\r"]);
+});
+
+it("sends a syllable once when Safari writes it into the field again after composing ended", () => {
+  compose(["ㅎ", "하", "한"]);
+  field.dispatchEvent(new CompositionEvent("compositionend"));
+  // WebKit puts the finished text in place after telling that composing ended.
+  field.value = "한";
+  field.dispatchEvent(new InputEvent("input", { data: "한", inputType: "insertFromComposition", isComposing: false, bubbles: true }));
+  vi.advanceTimersByTime(0);
+  expect(sent.join("")).toBe("한");
+  expect(field.value).toBe("");
+  type("a");
+  expect(sent.join("")).toBe("한a");
+});
+
+it("keeps the space that ended a syllable, told while still composing", () => {
+  compose(["ㄱ", "가"]);
+  key(" ", { isComposing: true, keyCode: 229 });
+  field.dispatchEvent(new CompositionEvent("compositionend"));
+  field.value = "가 ";
+  field.dispatchEvent(new InputEvent("input", { data: " ", inputType: "insertText", isComposing: true, bubbles: true }));
+  vi.advanceTimersByTime(0);
+  expect(sent.join("")).toBe("가 ");
+  expect(field.value).toBe("");
+});
+
+it("sends nothing of a jamo rubbed out while it was being composed", () => {
+  type("ls ");
+  compose(["ㅎ"]);
+  // Backspace on the only jamo: composing ends while it is still in the field, then it goes.
+  key("Backspace", { isComposing: true, keyCode: 229 });
+  field.dispatchEvent(new CompositionEvent("compositionend"));
+  field.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+  field.value = "";
+  field.dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward", bubbles: true }));
+  vi.advanceTimersByTime(0);
+  expect(sent.join("")).toBe("ls ");
+  // Backspace on the empty field now rubs out in the terminal.
+  key("Backspace");
+  expect(sent.join("")).toBe("ls \x7f");
+});
+
+it("sends the syllable before the next one when one key ends it and begins the next", () => {
+  compose(["ㅎ", "하", "한"]);
+  // The macOS input method ends one syllable and begins the next with the same key.
+  field.dispatchEvent(new CompositionEvent("compositionend"));
+  compose(["ㄱ"], "한");
+  vi.advanceTimersByTime(0);
+  expect(sent).toEqual([]);
+  compose(["그", "글"], "한");
+  composed();
+  expect(sent.join("")).toBe("한글");
 });
