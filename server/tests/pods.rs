@@ -71,3 +71,52 @@ async fn pods_are_told_as_the_monitor_left_them() {
     let text = told.to_string();
     assert!(!text.contains("train.py") && !text.contains("secret") && !text.contains("10.0.0.1"), "{text}");
 }
+
+#[tokio::test]
+async fn licenses_are_told_as_the_monitor_left_them() {
+    let app = spawn_app_with(|_| {}).await;
+    let client = app.login().await;
+    let ask = || async { client.get(app.url("/api/licenses")).send().await.unwrap().json::<Value>().await.unwrap() };
+    assert_eq!(app.client.get(app.url("/api/licenses")).send().await.unwrap().status(), 401);
+    // No scan yet: nothing to tell, and no error.
+    assert_eq!(ask().await, json!({"at": null, "sections": []}));
+
+    let dir = app.state_dir.path().join("pods");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("lic.json"),
+        json!({
+            "scanned_at": 5000.7,
+            "sections": [
+                {"title": "Vendor A", "server": "27000@10.0.0.9", "ok": true, "rows": [
+                    {"label": "Router", "ours": 0, "issued": 10, "inuse": 4, "users": []},
+                    {"label": "Placer", "ours": 3, "issued": 30, "inuse": 5, "users": [["kim", 2], ["lee", 1]]},
+                ]},
+                {"title": "Vendor B", "server": "27001@10.0.0.9", "ok": false, "rows": []},
+                {"title": "Vendor C", "server": "27002@10.0.0.9", "ok": false, "pending": true, "rows": []},
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let told = ask().await;
+    assert_eq!(
+        told,
+        json!({
+            "at": 5000,
+            "sections": [
+                {"title": "Vendor A", "ok": true, "pending": false, "rows": [
+                    {"label": "Router", "issued": 10, "inuse": 4, "ours": 0, "users": []},
+                    {"label": "Placer", "issued": 30, "inuse": 5, "ours": 3, "users": [{"name": "kim", "seats": 2}, {"name": "lee", "seats": 1}]},
+                ]},
+                {"title": "Vendor B", "ok": false, "pending": false, "rows": []},
+                {"title": "Vendor C", "ok": false, "pending": true, "rows": []},
+            ],
+        })
+    );
+    // Where the license servers are is not passed on.
+    assert!(!told.to_string().contains("10.0.0.9"), "{told}");
+
+    std::fs::write(dir.join("lic.json"), "{ cut short").unwrap();
+    assert_eq!(ask().await, json!({"at": null, "sections": []}));
+}

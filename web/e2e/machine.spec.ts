@@ -281,3 +281,39 @@ test("shows the cloud pods as the lab's monitor scanned them", async ({ lab, sig
   // A pod that could not be reached says so, with how old that is.
   await expect(page.getByRole("region", { name: "pods · pod-2-0" })).toContainText("연결되지 않음");
 });
+
+test("shows the license seats as the lab's monitor scanned them, the lab's own first", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용량")).toBeVisible();
+  await expect(page.getByRole("region", { name: "라이선스" })).toHaveCount(0);
+
+  lab.pod("lic.json", {
+    scanned_at: Date.now() / 1000,
+    sections: [
+      { title: "Vendor A", server: "27000@10.0.0.9", ok: true, rows: [
+        { label: "Router", ours: 0, issued: 10, inuse: 10, users: [] },
+        { label: "Placer", ours: 3, issued: 30, inuse: 5, users: [["kim", 2], ["lee", 1]] },
+      ] },
+      { title: "Vendor B", server: "27001@10.0.0.9", ok: false, rows: [] },
+      { title: "Vendor C", server: "27002@10.0.0.9", ok: false, pending: true, rows: [] },
+    ],
+  });
+
+  const licenses = page.getByRole("region", { name: "라이선스" });
+  // Asked for every ten seconds: a scan is made a minute or so apart.
+  await expect(licenses).toContainText("우리 3석 사용 중", { timeout: 15_000 });
+  const vendor = licenses.getByRole("group", { name: "Vendor A" });
+  const rows = vendor.getByTestId("license");
+  await expect(rows).toHaveCount(2);
+  // Seats the lab holds come first, with who holds them.
+  await expect(rows.first()).toContainText("Placer");
+  await expect(rows.first()).toContainText("5 / 30");
+  await expect(rows.first()).toContainText("25석 남음");
+  await expect(rows.first()).toContainText("kim ×2, lee");
+  await expect(rows.first().getByRole("progressbar", { name: "Placer" })).toHaveAttribute("aria-valuenow", "17");
+  await expect(rows.nth(1)).toContainText("0석 남음");
+  await expect(licenses.getByRole("group", { name: "Vendor B" })).toContainText("응답 없음");
+  await expect(licenses.getByRole("group", { name: "Vendor C" })).toContainText("조회 중");
+  await expect(licenses).not.toContainText("10.0.0.9");
+});

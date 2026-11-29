@@ -7,6 +7,7 @@ import { unwatch, watch, watched } from "../notices/jobs";
 import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { cores, lasted, percent, points, ranked, used } from "./format";
+import { Licenses } from "./Licenses";
 import { Pods } from "./Pods";
 import { useUsage } from "./usage";
 import "../screens/screens.css";
@@ -300,6 +301,8 @@ export default function Machine() {
           </section>
 
           <Pods />
+
+          <Licenses />
 
           <section aria-label={t.jobs}>
             <p className="group-label">{t.jobs}</p>
