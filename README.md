@@ -1,5 +1,6 @@
 # labdeck
 
+[![tests](https://github.com/OR0T/labdeck/actions/workflows/tests.yml/badge.svg)](https://github.com/OR0T/labdeck/actions/workflows/tests.yml)
 [![license](https://img.shields.io/github/license/OR0T/labdeck)](LICENSE)
 [![release](https://img.shields.io/github/v/release/OR0T/labdeck)](https://github.com/OR0T/labdeck/releases/latest)
 [![rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](server/Cargo.toml)
