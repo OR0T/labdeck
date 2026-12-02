@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNAUTHORIZED } from "./api";
-import { askIfSignedOut, SILENT_MS, silenceWatch } from "./live";
+import { ANSWER_MS, askIfSignedOut, SILENT_MS, silenceWatch } from "./live";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -39,6 +39,22 @@ describe("silenceWatch", () => {
     watch.heard();
     vi.setSystemTime(Date.now() + SILENT_MS + 1);
     expect(watch.silent()).toBe(true);
+    watch.stop();
+  });
+
+  it("reports a connection that does not answer a ping in time, and not one that does", () => {
+    const dead = vi.fn();
+    const watch = silenceWatch(dead);
+    const sent: string[] = [];
+    watch.ask((text) => sent.push(text));
+    expect(sent.map((text) => JSON.parse(text))).toEqual([{ type: "ping" }]);
+    vi.advanceTimersByTime(ANSWER_MS - 1);
+    watch.heard();
+    vi.advanceTimersByTime(ANSWER_MS);
+    expect(dead).not.toHaveBeenCalled();
+    watch.ask(() => {});
+    vi.advanceTimersByTime(ANSWER_MS);
+    expect(dead).toHaveBeenCalledTimes(1);
     watch.stop();
   });
 });

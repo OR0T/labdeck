@@ -13,7 +13,7 @@ use tokio::sync::{broadcast, Notify};
 use crate::app::AppState;
 use crate::auth::Authed;
 use crate::claude::transcript;
-use crate::live::Liveness;
+use crate::live::{self, Liveness};
 use crate::tmux::ids::PaneId;
 use crate::tmux::list;
 
@@ -171,7 +171,11 @@ async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
                 match incoming {
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                     Some(Ok(Message::Text(text))) => {
-                        if let Ok(Incoming::Watch { panes }) = serde_json::from_str(&text) {
+                        if let Some(pong) = live::answer(&text) {
+                            if socket.send(pong).await.is_err() {
+                                return;
+                            }
+                        } else if let Ok(Incoming::Watch { panes }) = serde_json::from_str(&text) {
                             watching.retain(|w| panes.contains(&w.pane));
                             for pane in panes.into_iter().take(MAX_WATCHED) {
                                 if !watching.iter().any(|w| w.pane == pane) {

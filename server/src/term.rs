@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::app::AppState;
 use crate::auth::Authed;
 use crate::error::ApiError;
-use crate::live::Liveness;
+use crate::live::{self, Liveness};
 use crate::tmux::control::{Event, Session, Subscription};
 use crate::tmux::ids::{PaneId, SessionId, WindowId};
 use crate::tmux::Tmux;
@@ -284,7 +284,11 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                 match incoming {
                     Some(Ok(Message::Binary(bytes))) => control.input(&pane, &bytes),
                     Some(Ok(Message::Text(text))) => {
-                        if let (true, Ok(Incoming::Resize { cols, rows })) = (sizes, serde_json::from_str(&text)) {
+                        if let Some(pong) = live::answer(&text) {
+                            if socket.send(pong).await.is_err() {
+                                break None;
+                            }
+                        } else if let (true, Ok(Incoming::Resize { cols, rows })) = (sizes, serde_json::from_str(&text)) {
                             if valid_size(cols, rows) {
                                 control.resize(&place.window, cols, rows).await;
                                 registry.release_viewer_only(&control, &pane, subscription.id);

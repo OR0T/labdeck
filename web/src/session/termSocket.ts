@@ -95,6 +95,7 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
   const wake = () => {
     if (document.visibilityState !== "visible" || finished) return;
     if (socket && silence?.silent()) drop();
+    if (socket?.readyState === WebSocket.OPEN) silence?.ask((text) => socket?.send(text));
     if (socket) return;
     if (timer) clearTimeout(timer);
     retry = FIRST_RETRY_MS;

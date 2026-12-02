@@ -64,10 +64,12 @@ export class EventsClient {
     this.set({ connected: false });
   }
 
-  /** Reconnects now instead of at the end of the current wait. */
+  /** Reconnects now instead of at the end of the current wait; an open socket is asked whether
+   *  it still reaches the server. */
   wake() {
     if (this.stopped) return;
     if (this.socket && this.silence?.silent()) this.drop();
+    if (this.state.connected) this.silence?.ask((text) => this.socket?.send(text));
     if (this.state.connected || this.socket) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
