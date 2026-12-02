@@ -1,5 +1,11 @@
 # labdeck
 
+[![license](https://img.shields.io/github/license/OR0T/labdeck)](LICENSE)
+[![rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](server/Cargo.toml)
+[![node](https://img.shields.io/badge/node-22-339933?logo=nodedotjs&logoColor=white)](web/package.json)
+[![tmux](https://img.shields.io/badge/tmux-3.2%2B-1BB91F?logo=tmux&logoColor=white)](#requirements)
+[![platform](https://img.shields.io/badge/platform-linux-lightgrey?logo=linux&logoColor=white)](#requirements)
+
 A web app for working on a research server from a phone, a tablet or a desktop browser:
 tmux sessions, a live terminal, and Claude Code conversations read as a chat.
 
@@ -333,17 +339,31 @@ Playwright is pinned to 1.58, the last version with a Chromium build for it.
 
 Measurements and how to repeat them are in `docs/perf/`.
 
+## Contributors
+
+| | | |
+|---|---|---|
+| [@OR0T](https://github.com/OR0T) | Junghyun Yoon | labdeck: the server and the web app |
+| [@gyum-lab](https://github.com/gyum-lab) | Gyumin Kim | [tmux-mobile](https://github.com/q-mini/tmux-mobile): tmux from a phone, the idea labdeck started from |
+| [@MiiKiyoshi](https://github.com/MiiKiyoshi) | Kijung Kong | [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web): the paper and slide review servers behind the "검토" screen |
+| [@suffier1](https://github.com/suffier1) | Won | [Sunlight](https://github.com/suffier1/sunlight): the paper reader behind translation, summaries and questions on the "논문" screen |
+
 ## Credits
 
 labdeck puts other people's tools on one screen and owes its shape to them.
 
-- [tmux-mobile](https://github.com/q-mini/tmux-mobile) by q-mini: tmux from a phone, the idea
-  labdeck started from. No code of it is in this repository.
+- [tmux-mobile](https://github.com/q-mini/tmux-mobile) by Gyumin Kim: tmux from a phone, the
+  idea labdeck started from. No code of it is in this repository.
 - [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and
-  [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web) by MiiKiyoshi (MIT): the paper and
+  [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web) by Kijung Kong (MIT): the paper and
   slide review servers labdeck lists and opens. They run as their own programs; labdeck talks
   to them over HTTP.
-- Sunlight: the paper reader labdeck sends PDFs to. It is its author's program and is not
-  part of this repository; `scripts/sunlight.sh` builds it from a source folder you have.
+- [Sunlight](https://github.com/suffier1/sunlight) by Won: the paper reader labdeck sends PDFs
+  to. It is its author's program and is not part of this repository; `scripts/sunlight.sh`
+  builds it from a source folder you have.
 
 Problems with one of these tools belong with its own project.
+
+## License
+
+[MIT](LICENSE)
