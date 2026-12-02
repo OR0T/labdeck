@@ -169,18 +169,15 @@ them. Other users' command lines are never read.
   on it) and each user's part. labdeck measures nothing there itself; it reads the `pod*.json`
   files a monitor of your own leaves in that folder, and a pod the monitor could not reach says
   so. Command lines in those files are not passed on. Without the setting there is no such part.
-- EDA license seats are shown from the `lic.json` the same monitor leaves in that folder: for
-  each license server, every tool with the seats taken of all, the seats left, and who of the
-  lab holds them, the lab's own first. A server that did not answer says so. Where the license
-  servers are is not passed on.
 - "알림" on a job tells you, while the app is open, when that job has ended.
 - Jobs are not stopped from the app; use the pane's terminal.
 
 ## Paper and slide review
 
 The "검토" screen lists the review servers you have running in two groups, "HTML" for
-html-mcp-web and "TeX" for tex-mcp-web, with each one's folder, port, state and open comments,
-and opens one inside the app. Sunlight is opened from the "논문" screen and is never part of
+html-mcp-web and "TeX" for tex-mcp-web, then one group for each other `kind` a tool description
+names, under that tool's title, with each one's folder, port, state and open comments, and opens
+one inside the app. Sunlight is opened from the "논문" screen and is never part of
 this list, its tabs or its windows.
 
 Open the app as `http://labdeck.localhost:8770` (or `http://localhost:8770`) and only labdeck's port has to be forwarded: each
@@ -195,7 +192,9 @@ tool is opened at its own port, which has to be forwarded as well, for example
 the screen says which one.
 
 What labdeck knows about a tool is one TOML file: its process names, the address that lists its
-items, the fields of the answer and the address to open. The three built-in descriptions are in
+items, the fields of the answer and the address to open. With `whole = true` under `[list]` the
+server is one row, its folder, opened at `/` with the open comments of all its items together, for
+a tool whose own page has its items as tabs. The three built-in descriptions are in
 `server/tools/`. A file of the same `name` in `~/.config/labdeck/tools/` replaces the built-in
 one, and any other file there adds a tool; restart labdeck after changing one. So when a tool
 renames its command or a field, copy its description there and edit it. No rebuild is needed.

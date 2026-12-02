@@ -51,6 +51,10 @@ pub struct List {
     /// Seconds the items are remembered; 0 asks every time.
     #[serde(default)]
     pub keep: i64,
+    /// The server is listed as one item, its folder, opened at `/`, with the open comments of
+    /// all its items together.
+    #[serde(default)]
+    pub whole: bool,
 }
 
 /// One GET per item whose array length is the number of open comments.

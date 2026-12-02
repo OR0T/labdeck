@@ -1,10 +1,8 @@
-//! The cloud pods the lab shares and the EDA license seats, as the lab's own monitor last
-//! scanned them.
+//! The cloud pods the lab shares, as the lab's own monitor last scanned them.
 //!
-//! labdeck scans nothing itself: the monitor's service writes one file per pod and one for the
-//! licenses, and those are read here. Of each pod, the load, the GPUs and who uses how much are
-//! passed on; what people run and why a pod could not be reached are not. Of the licenses, the
-//! seats and who of the lab holds them are; where the license servers are is not.
+//! labdeck scans nothing itself: the monitor's service writes one file per pod, and those are
+//! read here. Of each, the load, the GPUs and who uses how much are passed on; what people
+//! run and why a pod could not be reached are not.
 
 use axum::extract::State;
 use axum::routing::get;
@@ -18,50 +16,7 @@ use crate::auth::Authed;
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/pods", get(pods)).route("/api/licenses", get(licenses))
-}
-
-async fn licenses(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {
-    let scan = match state.config.pods_dir.clone() {
-        Some(dir) => tokio::task::spawn_blocking(move || seats(&dir.join("lic.json"))).await.ok().flatten(),
-        None => None,
-    };
-    Json(scan.unwrap_or_else(|| json!({"at": null, "sections": []})))
-}
-
-fn seats(file: &std::path::Path) -> Option<Value> {
-    if std::fs::metadata(file).ok()?.len() > MAX_FILE {
-        return None;
-    }
-    let scan: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-    let sections: Vec<Value> = scan["sections"]
-        .as_array()?
-        .iter()
-        .map(|section| {
-            let rows: Vec<Value> = section["rows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|row| {
-                    let users: Vec<Value> = row["users"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|user| Some(json!({"name": user[0].as_str()?, "seats": user[1].as_u64().unwrap_or(1)})))
-                        .collect();
-                    let count = |key: &str| row[key].as_u64().unwrap_or(0);
-                    json!({"label": row["label"], "issued": count("issued"), "inuse": count("inuse"), "ours": count("ours"), "users": users})
-                })
-                .collect();
-            json!({
-                "title": section["title"],
-                "ok": section["ok"].as_bool().unwrap_or(false),
-                "pending": section["pending"].as_bool().unwrap_or(false),
-                "rows": rows,
-            })
-        })
-        .collect();
-    Some(json!({"at": scan["scanned_at"].as_f64().unwrap_or(0.0) as i64, "sections": sections}))
+    Router::new().route("/api/pods", get(pods))
 }
 
 async fn pods(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {

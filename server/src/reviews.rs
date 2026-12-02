@@ -237,6 +237,11 @@ async fn describe(tool: Tool, port: u16, projects: Arc<Projects>, now: i64) -> O
         }
         review.items.push(Item { path: fill(&tool.open, id), name: entry.name, id: entry.id, layout: entry.layout, open, busy: entry.busy });
     }
+    if list.whole && !review.items.is_empty() {
+        let name = review.folder.as_deref().and_then(|folder| Path::new(folder).file_name()).map_or_else(|| tool.title.clone(), |name| name.to_string_lossy().into_owned());
+        let (open, busy) = review.items.iter().fold((0, false), |(open, busy), item| (open + item.open, busy || item.busy));
+        review.items = vec![Item { name, id: None, layout: None, open, busy, path: "/".to_string() }];
+    }
     Some(review)
 }
 
