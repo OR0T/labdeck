@@ -48,7 +48,7 @@ The screens are named in Korean:
 | 세션 (터미널 on a wide screen) | sessions | open a tmux session as a terminal, or read and answer the Claude Code that runs in it |
 | 파일 | files | browse, view, download and upload |
 | 서버 | server | watch CPU, memory, disks, GPUs, your jobs and your AI subscriptions |
-| 검토 | review | open the tex-mcp-web and html-mcp-web servers you have running |
+| 페이지 | review | open the tex-mcp-web and html-mcp-web servers you have running |
 | 논문 | papers | read the PDFs of `~/papers` and write on them |
 | 설정 | settings | theme, layout, password, the authenticator app, the door outside |
 
