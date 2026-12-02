@@ -1,6 +1,7 @@
 # labdeck
 
 [![license](https://img.shields.io/github/license/OR0T/labdeck)](LICENSE)
+[![release](https://img.shields.io/github/v/release/OR0T/labdeck)](https://github.com/OR0T/labdeck/releases/latest)
 [![rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](server/Cargo.toml)
 [![node](https://img.shields.io/badge/node-22-339933?logo=nodedotjs&logoColor=white)](web/package.json)
 [![tmux](https://img.shields.io/badge/tmux-3.2%2B-1BB91F?logo=tmux&logoColor=white)](#requirements)
