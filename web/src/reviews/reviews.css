@@ -119,7 +119,9 @@
     transition: clip-path 0.12s ease 0.35s;
   }
   .review-frame > .review-tabs:hover,
-  .review-frame > .review-tabs:has(:focus-visible) {
+  .review-frame > .review-tabs:has(:focus-visible),
+  /* In a window, its title bar, which names the document, opens them too; its menus do not. */
+  .win:has(> .win-bar:hover):not(:has(> .win-bar .menubar:hover)) .review-frame > .review-tabs {
     clip-path: inset(0 0 -12px 0);
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent);
     transition-delay: 0.1s;

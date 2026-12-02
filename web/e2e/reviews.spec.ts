@@ -172,6 +172,15 @@ test("with a mouse, the tabs over a document are a thin edge that opens while th
     // Away from them, they go back to the edge.
     await page.mouse.move(edge.x + edge.width / 2, edge.y + 400);
     await expect.poll(shown).toBe(false);
+    // The window's title bar, which names the document, opens them too, and the pointer goes on down to them.
+    const title = (await page.getByTestId("window").locator(".win-title").boundingBox())!;
+    await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
+    await expect.poll(shown).toBe(true);
+    await page.mouse.move(edge.x + 60, edge.y + edge.height / 2, { steps: 5 });
+    await page.waitForTimeout(600);
+    expect(await shown()).toBe(true);
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 400);
+    await expect.poll(shown).toBe(false);
   } finally {
     await context.close();
     for (const server of [one, two]) server.close();
