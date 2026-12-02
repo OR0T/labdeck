@@ -111,9 +111,11 @@ async fn locate_falls_back_to_newest_transcript_in_cwd_slug() {
     let work = tempfile::tempdir().unwrap();
     let program = work.path().join("claude");
     std::fs::copy("/bin/cat", &program).unwrap();
-    w.tmux.run(&["new-window", "-d", "-t", "base:", "-n", "f", "-c", work.path().to_str().unwrap(), program.to_str().unwrap()]);
+    // `exec`, so the pane is the program whichever shell tmux starts it with: dash stays in front
+    // of a command it was given, and the pane would be called by the shell's name.
+    w.tmux.run(&["new-window", "-d", "-t", "base:", "-n", "f", "-c", work.path().to_str().unwrap(), &format!("exec {}", program.display())]);
     let pane = w.tmux.run(&["display-message", "-p", "-t", "base:f", "#{pane_id}"]);
-    // The window starts as a shell that then becomes the program; tmux names it by what it is now.
+    // Until the shell has become the program, tmux names the pane by the shell.
     for _ in 0..100 {
         if w.tmux.run(&["display-message", "-p", "-t", "base:f", "#{pane_current_command}"]) == "claude" {
             break;
