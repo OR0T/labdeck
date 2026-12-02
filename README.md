@@ -1,5 +1,6 @@
 # labdeck
 
+[![tests](https://github.com/OR0T/labdeck/actions/workflows/tests.yml/badge.svg)](https://github.com/OR0T/labdeck/actions/workflows/tests.yml)
 [![license](https://img.shields.io/github/license/OR0T/labdeck)](LICENSE)
 [![release](https://img.shields.io/github/v/release/OR0T/labdeck)](https://github.com/OR0T/labdeck/releases/latest)
 [![rust](https://img.shields.io/badge/rust-stable-orange?logo=rust)](server/Cargo.toml)
@@ -13,6 +14,57 @@ tmux sessions, a live terminal, and Claude Code conversations read as a chat.
 The server is one Rust binary with the web app inside it. It listens on `127.0.0.1` only, so it
 is reached through an SSH port forward.
 
+![The desktop of labdeck in a browser. A command typed into a tmux session prints the epochs of a training run. The server screen opens in a second window, with meters for CPU, memory, disks, the AI subscription and two GPUs, and the two windows are then put side by side.](docs/images/desktop.gif)
+
+## Quick start
+
+1. On the server, build and start it (Rust and Node.js 22 are needed for the build):
+
+   ```
+   git clone https://github.com/OR0T/labdeck.git
+   cd labdeck
+   scripts/install.sh --cron
+   ```
+
+2. On the device you hold, forward the port and open the page:
+
+   ```
+   ssh -L 8770:localhost:8770 you@server
+   ```
+
+   then `http://localhost:8770` in a browser.
+
+3. On the server, run `labdeck setup-code`, enter the code on the page and choose a password.
+
+Nothing has to be set for your account: labdeck works from the home folder of whoever starts it
+and finds tmux, Claude Code and the GPUs by itself. The sections below say what can be changed.
+
+## What it looks like
+
+The screens are named in Korean:
+
+| Screen | | What you do there |
+|---|---|---|
+| 세션 (터미널 on a wide screen) | sessions | open a tmux session as a terminal, or read and answer the Claude Code that runs in it |
+| 파일 | files | browse, view, download and upload |
+| 서버 | server | watch CPU, memory, disks, GPUs, your jobs and your AI subscriptions |
+| 검토 | review | open the tex-mcp-web and html-mcp-web servers you have running |
+| 논문 | papers | read the PDFs of `~/papers` and write on them |
+| 설정 | settings | theme, layout, password, the authenticator app, the door outside |
+
+On a phone each screen fills the display and the menu is along the bottom:
+
+![Four screens of labdeck on a phone: the list of tmux sessions, a conversation with Claude Code about a training run that stopped, the terminal of the same session with a row of keys under it, and the server screen with its meters.](docs/images/phone.png)
+
+A pane where Claude Code runs is read as a conversation, and what you write goes to it. Tool
+calls are folded to one line each, and a new turn appears as it is written. "터미널" at the top
+shows the same pane as a terminal.
+
+<img src="docs/images/chat.gif" width="300" alt="A conversation with Claude Code on a phone. A new question appears, then the command Claude runs to answer it, then the answer.">
+
+On a wide screen (900 px or more) every screen is a window, as in the first picture; see
+[Themes](#themes) for the windows and their keys.
+
 ## Requirements
 
 - Linux, tmux 3.2 or newer
@@ -25,7 +77,7 @@ scripts/install.sh            # build, copy to ~/.local/bin/labdeck, start
 scripts/install.sh --cron     # the same, and start after every reboot
 ```
 
-`--port N` picks another port (default: the settings file's, else 8770), `--prefix DIR` another install location, and
+`--sunlight DIR` also builds [Sunlight](#sunlight) from its source folder. `--port N` picks another port (default: the settings file's, else 8770), `--prefix DIR` another install location, and
 `--no-start` only builds and copies. Without `--cron` the script prints the crontab line and
 changes nothing.
 
@@ -211,6 +263,8 @@ grains of graphite, darker the harder it presses; laid on its side it shades a b
 the way it leans. A Pencil that hovers above the page (on iPads that sense it) shows where it
 would write.
 
+![A paper open in the reader. The handwriting palette is unfolded, a highlighter is drawn over a sentence of the abstract, and a pen circles the heading and leaves a check mark in the margin.](docs/images/paper.gif)
+
 The palette starts folded into two buttons, "필기" to unfold it and "지우개", which swaps between
 the eraser and the tool held before it in one press. A Pencil's double tap does that in a notes
 app, but Safari does not tell a web page about it.
@@ -237,14 +291,17 @@ Code or Codex signed in on the server. Build it once from its source folder:
 scripts/sunlight.sh ~/tools/Sunlight-rs-1.1.0-src     # --port N, --prefix DIR
 ```
 
+`scripts/install.sh --sunlight ~/tools/Sunlight-rs-1.1.0-src` does the same while it installs
+labdeck. Either way there is nothing to start by hand afterwards.
+
 This puts it in `~/.local/share/labdeck/tools/sunlight` (port 8785). Run the script again with a
 newer source folder to update; `config.ini` and `data/` are kept. Sunlight has no sign-in of its
 own: like the review servers, anyone with an account on the server can reach its port.
 
 From then on it is part of the "논문" screen:
 
-- Opening the screen starts Sunlight when none is running. It keeps running when labdeck
-  restarts.
+- Opening the screen starts Sunlight when none is running, and so does a window of Sunlight
+  that the desktop kept from last time. It keeps running when labdeck restarts.
 - "Sunlight로 열기" in the reader sends the PDF and opens it there. It asks the first time,
   because Sunlight then starts translating with your subscription. A paper that was sent is
   marked "Sunlight" in the list and opens there directly; "원본" beside it is labdeck's own reader.
@@ -338,6 +395,13 @@ Claude Code files. They do not read `~/.claude` or touch your tmux sessions. On 
 Playwright is pinned to 1.58, the last version with a Chromium build for it.
 
 Measurements and how to repeat them are in `docs/perf/`.
+
+The pictures of this file are taken from a server with made-up sessions, jobs and papers:
+
+```
+cargo build -p labdeck && cd web && npm run build
+npx playwright test -c tour.config.ts && python3 tour/gif.py     # needs Pillow
+```
 
 ## Contributors
 

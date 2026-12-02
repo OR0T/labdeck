@@ -8,6 +8,8 @@ import { ReviewTabs } from "./ReviewTabs";
 import "./reviews.css";
 
 const t = strings.reviews;
+/** How many seconds a reader that was just started is looked for. */
+const START_TRIES = 20;
 
 /** One review server's own page, shown inside the app. */
 export default function ReviewFrame() {
@@ -20,7 +22,9 @@ export default function ReviewFrame() {
   // Opened from the papers screen, the way back leads there.
   const back = params.get("from") === "papers" ? { to: "/papers", label: strings.papers.title } : { to: "/reviews", label: t.title };
   const direct = reviewUrl(window.location.hostname, port, path);
-  const [reach, setReach] = useState<"checking" | "opening" | "yes" | "no" | "failed" | "unlisted">("checking");
+  // The reader is opened from the papers screen, which is also what starts it.
+  const reader = params.get("from") === "papers";
+  const [reach, setReach] = useState<"checking" | "starting" | "opening" | "yes" | "no" | "failed" | "unlisted">("checking");
   const [why, setWhy] = useState("");
   /** Counts the checks, so an answer for an earlier one is dropped. */
   const round = useRef(0);
@@ -43,40 +47,54 @@ export default function ReviewFrame() {
         },
         () => setReach("no"),
       );
-    api.get<{ port: number }[]>("/api/reviews").then(
-      (listed) => {
-        if (!listed.some((review) => review.port === port)) return setReach("unlisted");
-        // Outside, the server starts a tunnel for the tool and is asked until it is up.
-        const ask = (left: number) =>
-          api.post<Opened>("/api/relay/open", { port }).then(
-            (opened) => {
-              if (mine !== round.current) return;
-              const url = toolAddress(opened, window.location.hostname, window.location.port, path);
-              if (url === "wait" && left > 0) {
-                setReach("opening");
-                setTimeout(() => mine === round.current && ask(left - 1), 1500);
-              } else if (url && url !== "wait") {
-                setShown({ frame: url, url });
-                setReach("yes");
-              } else {
-                void straight();
-              }
-            },
-            (error) => {
-              if (mine !== round.current) return;
-              if (error instanceof ApiError && error.status === 409) {
-                setWhy(error.message);
-                setReach("failed");
-              } else {
-                void straight();
-              }
-            },
-          );
-        void ask(80);
-      },
-      () => setReach("unlisted"),
-    );
-  }, [direct, path, port]);
+    const listed = () => api.get<{ port: number }[]>("/api/reviews").then((reviews) => reviews.some((review) => review.port === port));
+    // Outside, the server starts a tunnel for the tool and is asked until it is up.
+    const ask = (left: number) =>
+      api.post<Opened>("/api/relay/open", { port }).then(
+        (opened) => {
+          if (mine !== round.current) return;
+          const url = toolAddress(opened, window.location.hostname, window.location.port, path);
+          if (url === "wait" && left > 0) {
+            setReach("opening");
+            setTimeout(() => mine === round.current && ask(left - 1), 1500);
+          } else if (url && url !== "wait") {
+            setShown({ frame: url, url });
+            setReach("yes");
+          } else {
+            void straight();
+          }
+        },
+        (error) => {
+          if (mine !== round.current) return;
+          if (error instanceof ApiError && error.status === 409) {
+            setWhy(error.message);
+            setReach("failed");
+          } else {
+            void straight();
+          }
+        },
+      );
+    const none = () => mine === round.current && setReach("unlisted");
+    // The reader is started by the papers screen. A window of it that was kept comes back
+    // without that screen, so it starts the reader itself and looks until it listens.
+    const look = (left: number) =>
+      setTimeout(() => {
+        if (mine !== round.current) return;
+        listed().then((there) => {
+          if (mine !== round.current) return;
+          if (there) void ask(80);
+          else if (left > 1) look(left - 1);
+          else none();
+        }, none);
+      }, 1000);
+    listed().then((there) => {
+      if (mine !== round.current) return;
+      if (there) return void ask(80);
+      if (!reader) return none();
+      setReach("starting");
+      api.post("/api/papers/reader/start").then(() => mine === round.current && look(START_TRIES), none);
+    }, none);
+  }, [direct, path, port, reader]);
   useEffect(() => {
     check();
     return () => void round.current++;
@@ -111,6 +129,11 @@ export default function ReviewFrame() {
         </header>
       )}
       {reach === "yes" && <iframe title={name} src={shown.frame} allow="clipboard-read; clipboard-write; fullscreen" />}
+      {reach === "starting" && (
+        <div className="review-hint" role="status">
+          <p>{strings.papers.starting}</p>
+        </div>
+      )}
       {reach === "opening" && (
         <div className="review-hint" role="status">
           <p>{t.opening}</p>

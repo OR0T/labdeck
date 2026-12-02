@@ -327,8 +327,9 @@ async fn the_reader_is_started_when_asked_and_none_runs() {
     let listed: Value = client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap();
     assert_eq!(listed["can_start"], true);
     assert_eq!(client.post(app.url("/api/papers/reader/start")).send().await.unwrap().status(), 200);
+    // The shell makes the file before it writes into it, so the file being there is not enough.
     for _ in 0..50 {
-        if mark.exists() {
+        if std::fs::read_to_string(&mark).is_ok_and(|written| !written.trim().is_empty()) {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

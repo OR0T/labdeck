@@ -613,6 +613,32 @@ test("the papers screen starts Sunlight when none runs", async ({ lab, signedIn:
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
+test("a Sunlight window that finds none running starts it, and opens once it listens", async ({ lab, signedIn: page }) => {
+  const mark = join(lab.home, "started");
+  const script = join(lab.home, "fake-sunlight");
+  writeFileSync(script, `#!/bin/sh\ntouch '${mark}'\n`, { mode: 0o755 });
+  mkdirSync(join(lab.home, ".config/labdeck/tools"), { recursive: true });
+  writeFileSync(
+    join(lab.home, ".config/labdeck/tools/sunlight.toml"),
+    `name = "sunlight"\ntitle = "Sunlight"\nkind = "reader"\ncommands = ["sunlight"]\n[send]\npath = "/api/papers"\nfield = "file"\nid = "id"\nopen = "/#/paper/{id}"\n[start]\ncommand = "${script}"\n`,
+  );
+  lab.stopServer();
+  await lab.start();
+  const server = await fakeReader({ bytes: 0 });
+  try {
+    const port = (server.address() as AddressInfo).port;
+    // A window of the desktop is kept, so it can come back before the papers screen was ever opened.
+    await page.goto(`${lab.url}/reviews/open?port=${port}&name=Sunlight&path=%2F&from=papers`);
+    await expect(page.getByRole("status")).toHaveText("Sunlight를 시작하는 중");
+    await expect.poll(() => existsSync(mark)).toBe(true);
+    lab.review(300, "sunlight", port);
+    await expect(page.frameLocator("iframe").locator("#h")).toContainText("가짜 리더");
+    await expect(page.getByRole("status")).toHaveCount(0);
+  } finally {
+    server.close();
+  }
+});
+
 test("a palm that lands while the Pencil writes does not scroll the page", async ({ lab, signedIn: page }) => {
   shelve(lab, "paper.pdf");
   await openPaper(page, lab, "paper.pdf");

@@ -1,0 +1,35 @@
+name: tests
+
+# The tests read neither the README nor the docs, so a change to those alone runs none.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["README.md", "docs/**", "LICENSE"]
+  pull_request:
+    paths-ignore: ["README.md", "docs/**", "LICENSE"]
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The server tests drive a tmux server of their own; the runner's is 3.4.
+      - name: tmux
+        run: sudo apt-get install -y tmux && tmux -V
+      - name: Web app
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx vitest run
+      - name: Server
+        env:
+          LABDECK_TMUX: /usr/bin/tmux
+        run: cargo test -p labdeck
