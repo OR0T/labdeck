@@ -113,6 +113,13 @@ async fn locate_falls_back_to_newest_transcript_in_cwd_slug() {
     std::fs::copy("/bin/cat", &program).unwrap();
     w.tmux.run(&["new-window", "-d", "-t", "base:", "-n", "f", "-c", work.path().to_str().unwrap(), program.to_str().unwrap()]);
     let pane = w.tmux.run(&["display-message", "-p", "-t", "base:f", "#{pane_id}"]);
+    // The window starts as a shell that then becomes the program; tmux names it by what it is now.
+    for _ in 0..100 {
+        if w.tmux.run(&["display-message", "-p", "-t", "base:f", "#{pane_current_command}"]) == "claude" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let project = w.app.claude_dir.path().join("projects").join(labdeck::claude::locate::slug(work.path().to_str().unwrap()));
     std::fs::create_dir_all(&project).unwrap();
     append_line(&project.join("old.jsonl"), &user("u1", "오래된 세션"));
