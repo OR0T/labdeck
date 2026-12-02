@@ -104,7 +104,7 @@ What to know:
   thirty minutes without use, when the device is signed out and when the door is closed; at
   most four are up at once.
   A tunnel takes ten seconds or more to come up, so it is asked for as soon as the tool is
-  listed (the "검토" screen, or search on a wide screen) and is there when the tool is opened.
+  listed (the "페이지" screen, or search on a wide screen) and is there when the tool is opened.
 - Cloudflare gives quick tunnels no promise of staying up. With a domain on a Cloudflare account
   the address can be one that does not change: run a named tunnel yourself
   (`cloudflared tunnel create`, `route dns`, a `config.yml` whose `ingress` sends your host name
@@ -174,7 +174,7 @@ them. Other users' command lines are never read.
 
 ## Paper and slide review
 
-The "검토" screen lists the review servers you have running in two groups, "HTML" for
+The "페이지" screen lists the review servers you have running in two groups, "HTML" for
 html-mcp-web and "TeX" for tex-mcp-web, then one group for each other `kind` a tool description
 names, under that tool's title, with each one's folder, port, state and open comments, and opens
 one inside the app. Sunlight is opened from the "논문" screen and is never part of
@@ -345,7 +345,7 @@ Measurements and how to repeat them are in `docs/perf/`.
 |---|---|---|
 | [@OR0T](https://github.com/OR0T) | Junghyun Yoon | labdeck: the server and the web app |
 | [@gyum-lab](https://github.com/gyum-lab) | Gyumin Kim | [tmux-mobile](https://github.com/q-mini/tmux-mobile): tmux from a phone, the idea labdeck started from |
-| [@MiiKiyoshi](https://github.com/MiiKiyoshi) | Kijung Kong | [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web): the paper and slide review servers behind the "검토" screen |
+| [@MiiKiyoshi](https://github.com/MiiKiyoshi) | Kijung Kong | [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web): the paper and slide review servers behind the "페이지" screen |
 | [@suffier1](https://github.com/suffier1) | Won | [Sunlight](https://github.com/suffier1/sunlight): the paper reader behind translation, summaries and questions on the "논문" screen |
 
 ## Credits

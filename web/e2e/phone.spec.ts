@@ -5,7 +5,7 @@ test.skip(({ viewport }) => (viewport?.width ?? 0) >= 900, "phones only");
 test("the phone's menu carries the same marks as the Dock", async ({ lab, signedIn: page }) => {
   await page.goto(lab.url);
   const menu = page.getByRole("navigation", { name: "주 메뉴" });
-  for (const [name, app] of [["세션", "terminal"], ["파일", "files"], ["서버", "machine"], ["검토", "reviews"], ["논문", "papers"], ["설정", "settings"]]) {
+  for (const [name, app] of [["세션", "terminal"], ["파일", "files"], ["서버", "machine"], ["페이지", "reviews"], ["논문", "papers"], ["설정", "settings"]]) {
     const link = menu.getByRole("link", { name, exact: true });
     await expect(link.locator(`.app-mark[data-app="${app}"]`)).toBeVisible();
   }

@@ -32,7 +32,7 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     // Opened as labdeck.localhost, the app and the tools it relays are one site.
     await lab.signInOneSite(page);
     await page.goto(lab.oneSite);
-    await page.getByRole("link", { name: "검토", exact: true }).click();
+    await page.getByRole("link", { name: "페이지", exact: true }).click();
     await expect(page).toHaveURL(/\/reviews$/);
     // One table for each tool, as the review hub shows them: name, folder, port, state.
     const group = page.getByRole("region", { name: "TeX (tex-mcp)" });
@@ -59,7 +59,7 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     // The frame keeps no cookie: the name alone is the pass, which is what a new tab gets too.
     expect((await page.context().cookies()).filter((cookie) => cookie.domain.startsWith("p"))).toEqual([]);
     // On a wide screen the sidebar has a link of the same name; this is the way back above the frame.
-    await page.locator(".review-head, .review-tabs").getByRole("link", { name: "검토", exact: true }).click();
+    await page.locator(".review-head, .review-tabs").getByRole("link", { name: "페이지", exact: true }).click();
     await expect(page).toHaveURL(/\/reviews$/);
   } finally {
     server.close();
@@ -98,7 +98,7 @@ test("tells which port to forward when the review server cannot be reached", asy
 
 test("says so when no review server is running", async ({ lab, signedIn: page }) => {
   await page.goto(`${lab.url}/reviews`);
-  await expect(page.getByText("돌고 있는 검토 서버가 없습니다")).toBeVisible();
+  await expect(page.getByText("띄워 둔 페이지가 없습니다")).toBeVisible();
 });
 
 test("opens only review servers that are on the list", async ({ lab, signedIn: page }) => {
@@ -107,10 +107,10 @@ test("opens only review servers that are on the list", async ({ lab, signedIn: p
     // Something else of mine listens there; a link naming its port must not put it in the frame.
     const port = (server.address() as AddressInfo).port;
     await page.goto(`${lab.url}/reviews/open?port=${port}&name=main.tex`);
-    await expect(page.getByRole("alert")).toContainText("검토 서버가 없습니다");
+    await expect(page.getByRole("alert")).toContainText("띄워 둔 페이지가 없습니다");
     await expect(page.locator("iframe")).toHaveCount(0);
     await page.goto(`${lab.url}/reviews/open?port=abc`);
-    await expect(page.getByRole("alert")).toContainText("검토 서버가 없습니다");
+    await expect(page.getByRole("alert")).toContainText("띄워 둔 페이지가 없습니다");
   } finally {
     server.close();
   }
@@ -177,7 +177,7 @@ test("on a wide screen the documents of one tool are tabs: TeX with TeX, HTML wi
     expect(asked).toBe(false);
 
     // An HTML page has the HTML pages as its tabs.
-    await page.locator(".review-tabs").getByRole("link", { name: "검토", exact: true }).click();
+    await page.locator(".review-tabs").getByRole("link", { name: "페이지", exact: true }).click();
     await page.getByRole("region", { name: "HTML (html-mcp)" }).getByRole("link").click();
     await expect(page.getByRole("tablist", { name: "HTML" }).getByRole("tab")).toHaveText(["html-mcp"]);
     await expect(page.getByRole("tablist", { name: "TeX" })).toHaveCount(0);

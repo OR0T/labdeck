@@ -42,7 +42,7 @@ async function desktop(lab: Lab, page: Page, path = "/") {
 
 test("applications open in windows, and the one touched last is in front", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
-  for (const name of ["터미널", "파일", "서버", "검토", "논문", "설정"]) await expect(dock(page).getByRole("button", { name })).toBeVisible();
+  for (const name of ["터미널", "파일", "서버", "페이지", "논문", "설정"]) await expect(dock(page).getByRole("button", { name })).toBeVisible();
   // It starts with what the address asks for.
   await expect(windows(page)).toHaveCount(1);
   await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
@@ -357,7 +357,7 @@ test("search finds applications, windows and sessions", async ({ lab, signedIn: 
   await expect(windows(page)).toHaveCount(2);
 });
 
-test("the Dock has the applications only; a document is found from 검토 or search, and says which tool has it", async ({ lab, signedIn: page }) => {
+test("the Dock has the applications only; a document is found from 페이지 or search, and says which tool has it", async ({ lab, signedIn: page }) => {
   const server = createServer((request, response) => {
     response.setHeader("content-type", request.url === "/paper" ? "application/json" : "text/html");
     response.end(request.url === "/paper" ? JSON.stringify({ main_file: "main.tex", watch_dir: "/work/fusion", compiling: false, comments: { open: 0, resolved: 0, archived: 0, stale: 0 } }) : "<h1>paper</h1>");
@@ -398,13 +398,13 @@ test("a wide screen is a desktop from the start, and the side menu can be had in
   await dock(page).getByRole("button", { name: "설정" }).click();
   await win(page, "설정").getByRole("combobox", { name: "화면 구성" }).selectOption("classic");
   await expect(dock(page)).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "검토", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "페이지", exact: true })).toBeVisible();
   await context.close();
 });
 
 test("every icon of the Dock says what it is", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
-  for (const name of ["터미널", "파일", "서버", "검토", "논문", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["터미널", "파일", "서버", "페이지", "논문", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
 });
 
 test("the Dock stands along the left edge and leaves the bottom of the screen alone", async ({ lab, signedIn: page }) => {
