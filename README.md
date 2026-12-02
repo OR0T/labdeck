@@ -77,7 +77,7 @@ scripts/install.sh            # build, copy to ~/.local/bin/labdeck, start
 scripts/install.sh --cron     # the same, and start after every reboot
 ```
 
-`--port N` picks another port (default: the settings file's, else 8770), `--prefix DIR` another install location, and
+`--sunlight DIR` also builds [Sunlight](#sunlight) from its source folder. `--port N` picks another port (default: the settings file's, else 8770), `--prefix DIR` another install location, and
 `--no-start` only builds and copies. Without `--cron` the script prints the crontab line and
 changes nothing.
 
@@ -288,14 +288,17 @@ Code or Codex signed in on the server. Build it once from its source folder:
 scripts/sunlight.sh ~/tools/Sunlight-rs-1.1.0-src     # --port N, --prefix DIR
 ```
 
+`scripts/install.sh --sunlight ~/tools/Sunlight-rs-1.1.0-src` does the same while it installs
+labdeck. Either way there is nothing to start by hand afterwards.
+
 This puts it in `~/.local/share/labdeck/tools/sunlight` (port 8785). Run the script again with a
 newer source folder to update; `config.ini` and `data/` are kept. Sunlight has no sign-in of its
 own: like the review servers, anyone with an account on the server can reach its port.
 
 From then on it is part of the "논문" screen:
 
-- Opening the screen starts Sunlight when none is running. It keeps running when labdeck
-  restarts.
+- Opening the screen starts Sunlight when none is running, and so does a window of Sunlight
+  that the desktop kept from last time. It keeps running when labdeck restarts.
 - "Sunlight로 열기" in the reader sends the PDF and opens it there. It asks the first time,
   because Sunlight then starts translating with your subscription. A paper that was sent is
   marked "Sunlight" in the list and opens there directly; "원본" beside it is labdeck's own reader.
