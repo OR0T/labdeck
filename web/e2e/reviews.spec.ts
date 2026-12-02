@@ -145,6 +145,39 @@ function paperIn(folder: string): Promise<Server> {
   return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
 }
 
+test("with a mouse, the tabs over a document are a thin edge that opens while the pointer is on it", async ({ lab, signedIn: _setUp, browser }) => {
+  const [one, two] = [await paperIn("/work/alpha"), await paperIn("/work/beta")];
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false });
+  try {
+    lab.review(100, "tex-mcp", (one.address() as AddressInfo).port);
+    lab.review(101, "tex-mcp", (two.address() as AddressInfo).port);
+    const page = await context.newPage();
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/reviews`);
+    await page.getByRole("link", { name: "alpha" }).click();
+    const frame = page.locator('iframe[title="alpha"]');
+    await expect(page.frameLocator('iframe[title="alpha"]').getByRole("heading", { name: "/work/alpha" })).toBeVisible();
+    const tabs = page.locator(".review-frame > .review-tabs");
+    const edge = (await tabs.boundingBox())!;
+    // Whether the tabs are what the pointer would meet halfway down their row, over the document's top.
+    const shown = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".review-tabs") !== null, [edge.x + 60, edge.y + edge.height / 2 + 4]);
+    // Closed, only the edge is left, and the document starts right under it.
+    await expect.poll(shown).toBe(false);
+    expect((await frame.boundingBox())!.y - edge.y).toBeLessThan(10);
+    // The pointer on the edge brings the tabs down over the document, and one can be chosen.
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 3);
+    await expect.poll(shown).toBe(true);
+    await tabs.getByRole("tab", { name: "beta" }).click();
+    await expect(page.frameLocator('iframe[title="beta"]').getByRole("heading", { name: "/work/beta" })).toBeVisible();
+    // Away from them, they go back to the edge.
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 400);
+    await expect.poll(shown).toBe(false);
+  } finally {
+    await context.close();
+    for (const server of [one, two]) server.close();
+  }
+});
+
 test("on a wide screen the documents of one tool are tabs: TeX with TeX, HTML with HTML", async ({ lab, signedIn: page, viewport }) => {
   const [one, two, pages, reader] = [await paperIn("/work/alpha"), await paperIn("/work/beta"), await paperIn("/work/gamma"), await fakePaper()];
   try {
