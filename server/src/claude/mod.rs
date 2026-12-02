@@ -141,6 +141,7 @@ pub async fn annotate(state: &AppState, snapshot: &mut Snapshot) {
 pub async fn inspect(state: &AppState, pane: &PaneId) -> Option<Info> {
     let format = "#{pane_pid}\x1f#{pane_current_command}\x1f#{pane_current_path}";
     let out = state.tmux.run(&["display-message", "-p", "-t", pane.as_str(), format]).await.ok()?;
+    let out = crate::tmux::separated(&out);
     let mut fields = out.trim_end_matches('\n').split('\x1f');
     let reference = PaneRef {
         id: pane.clone(),

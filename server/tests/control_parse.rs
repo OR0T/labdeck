@@ -39,3 +39,14 @@ fn empty_output_is_empty_bytes() {
     let (_, bytes) = decode_output(b"%output %7 ").unwrap();
     assert!(bytes.is_empty());
 }
+
+#[test]
+fn a_listing_whose_separators_tmux_escaped_is_read_like_any_other() {
+    let row = ["$0", "base", "5", "@0", "0", "main", "1", "5", "%0", "0", "sh", "/tmp", "42", "80", "24", "1", "0", "0", "0", "80", "24", "0"];
+    let plain = labdeck::tmux::list::parse(&format!("{}\n", row.join("\x1f")));
+    // tmux 3.4 prints the separator as its octal escape.
+    let escaped = labdeck::tmux::list::parse(&format!("{}\n", row.join("\\037")));
+    assert_eq!(plain.sessions.len(), 1);
+    assert_eq!(plain.sessions[0].windows[0].panes[0].pid, 42);
+    assert_eq!(escaped, plain);
+}

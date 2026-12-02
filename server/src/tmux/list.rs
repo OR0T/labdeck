@@ -86,6 +86,7 @@ pub async fn snapshot(tmux: &Tmux) -> Result<Snapshot> {
 /// tmux lists panes grouped by session and window, in order, so rows only need appending.
 pub fn parse(text: &str) -> Snapshot {
     let mut sessions: Vec<Session> = Vec::new();
+    let text = super::separated(text);
     for line in text.lines() {
         let f: Vec<&str> = line.split(SEP).collect();
         if f.len() != FIELDS.len() {

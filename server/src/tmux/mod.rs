@@ -40,6 +40,17 @@ impl std::fmt::Display for TmuxError {
 
 pub type Result<T> = std::result::Result<T, TmuxError>;
 
+/// What tmux printed, with the separator `\x1f` as it was asked for. tmux 3.4 prints a control
+/// character of a format as its octal escape (`\037`); the versions before and after print it
+/// as it is.
+pub fn separated(printed: &str) -> std::borrow::Cow<'_, str> {
+    if printed.contains("\\037") {
+        printed.replace("\\037", "\x1f").into()
+    } else {
+        printed.into()
+    }
+}
+
 impl Tmux {
     pub fn command(&self) -> Command {
         let mut command = Command::new(&self.bin);

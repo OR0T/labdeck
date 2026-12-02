@@ -22,7 +22,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # The server tests drive a tmux server of their own; the runner's is 3.4.
       - name: tmux
-        run: sudo apt-get install -y tmux && tmux -V
+        run: |
+          sudo apt-get install -y tmux && tmux -V
+          # How this tmux prints a control character of a format, for when a listing reads empty.
+          tmux -L probe -f /dev/null new-session -d -x 80 -y 24 /bin/sh
+          tmux -L probe list-panes -a -F "#{pane_id}$(printf '\037')#{pane_index}" | od -c | head -3
+          tmux -L probe kill-server
       - name: Web app
         working-directory: web
         run: |
