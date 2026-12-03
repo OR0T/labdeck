@@ -31,6 +31,8 @@ const APPS = Object.keys(HOME) as App[];
 /** How far the pointer goes before a window in a zone, or filling the space, is taken out of it:
  *  less is a click, and a double click fills it or gives it back its size. */
 const LIFT = 5;
+/** How wide the line between windows put side by side is to take hold of. */
+const DIVIDER = 12;
 /** What the review tools have open is asked for this often, for search. */
 const TOOLS_EVERY_MS = 10_000;
 /** Where a window that is not full can be taken to change its size. */
@@ -139,7 +141,10 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, c
     const inSpace = (x: number, y: number): [number, number] => [x - space.left, y - space.top];
     /** Where the window is when the pointer is where it went down; none until it is taken out. */
     let from = desk.liftable(win, area) ? null : { x: win.x, y: win.y };
+    let size = { w: win.w, h: win.h };
     let dragged = false;
+    /** The zone shown, which is where the window goes when it is let go. */
+    let zone: desk.Zone | null = null;
     drag(
       event,
       (dx, dy, x, y) => {
@@ -148,23 +153,29 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, c
         frame.current?.setAttribute("data-dragging", "true");
         const at = inSpace(x, y);
         if (!from) {
-          const { w } = desk.floating(win, area);
-          from = { x: Math.round(at[0] - share * w) - dx, y: Math.round(at[1] - down) - dy };
+          size = desk.floating(win, area);
+          from = { x: Math.round(at[0] - share * size.w) - dx, y: Math.round(at[1] - down) - dy };
           change((now) => desk.lift(now, win.id, at, share, down, area));
+          zone = desk.zoneAt(at[0], at[1], area);
         } else {
-          const { x: fx, y: fy } = from;
-          change((now) => desk.place(now, win.id, { x: fx + dx, y: fy + dy }, area));
+          // Where the pointer would take it; the space keeps it within, and pushed on past an
+          // edge it goes to the zone there, as when the pointer itself is at the edge.
+          const want = { x: from.x + dx, y: from.y + dy, ...size };
+          change((now) => desk.place(now, win.id, { x: want.x, y: want.y }, area));
+          zone = desk.zoneAt(at[0], at[1], area) ?? desk.pushedInto(want, area);
         }
-        onZone(desk.zoneAt(at[0], at[1], area));
+        onZone(zone);
       },
       (end) => {
         frame.current?.removeAttribute("data-dragging");
         onZone(null);
-        const zone = end && dragged && desk.zoneAt(...inSpace(...end), area);
-        if (zone) change((now) => desk.snap(now, win.id, zone, area));
+        const to = end && zone;
+        if (to) change((now) => desk.snap(now, win.id, to, area));
       },
     );
   };
+  /** Into its icon in the Dock, and then `then`. */
+  const away = (then: (now: Desk) => Desk) => leave(frame.current, iconOf(app), () => change(then));
   const resize = (event: ReactPointerEvent, handle: desk.Handle) => {
     const start = { x: win.x, y: win.y, w: win.w, h: win.h };
     drag(event, (dx, dy) => change((now) => desk.place(now, win.id, desk.stretch(start, handle, dx, dy, area), area)));
@@ -189,6 +200,18 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, c
       onClick={() => spot && onPick()}
     >
       <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
+        {/* Close, put away and fill, at the left of the bar as on a Mac. */}
+        <div className="win-lights" onDoubleClick={(event) => event.stopPropagation()}>
+          <button className="close" aria-label={t.closeWindow} title={t.closeWindow} onClick={() => away((now) => desk.close(now, win.id))}>
+            ×
+          </button>
+          <button className="min" aria-label={t.minimise} title={t.minimise} onClick={() => away((now) => desk.minimise(now, win.id))}>
+            −
+          </button>
+          <button className="full" aria-label={t.full} title={t.full} onClick={() => change((now) => desk.toggleFull(now, win.id))}>
+            +
+          </button>
+        </div>
         <div className="win-title ellipsis">{title}</div>
         {bar}
       </header>
@@ -320,6 +343,25 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const spots = overview && area ? desk.spread(state.windows, area) : null;
   /** Where the window being dragged would go if it were let go now. */
   const [zone, setZone] = useState<desk.Zone | null>(null);
+  /** The highest of the windows in zones, which the lines between them go just over. */
+  const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && !win.min ? index + 1 : 0)));
+  /** The line between windows put side by side, dragged: every window in a zone follows it. */
+  const divideBy = (event: ReactPointerEvent, axis: keyof desk.Split) => {
+    if (event.button !== 0 || !area || !space.current) return;
+    event.preventDefault();
+    const grip = event.currentTarget as HTMLElement;
+    grip.setPointerCapture(event.pointerId);
+    const box = space.current.getBoundingClientRect();
+    const onMove = (moved: PointerEvent) => change((now) => desk.divide(now, axis, axis === "x" ? moved.clientX - box.left : moved.clientY - box.top, area));
+    const onEnd = () => {
+      grip.removeEventListener("pointermove", onMove);
+      grip.removeEventListener("pointerup", onEnd);
+      grip.removeEventListener("pointercancel", onEnd);
+    };
+    grip.addEventListener("pointermove", onMove);
+    grip.addEventListener("pointerup", onEnd);
+    grip.addEventListener("pointercancel", onEnd);
+  };
 
   const [searching, setSearching] = useState(false);
   const [papers, setPapers] = useState<Library["papers"]>([]);
@@ -483,8 +525,23 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           ))}
         {zone && area && (
           // Over the other windows and under the one being dragged, which is in front.
-          <div className="snap-zone" data-zone={zone} aria-hidden="true" style={(({ x, y, w, h }) => ({ left: x, top: y, width: w, height: h, zIndex: state.windows.length - 1 }))(desk.zoneRect(zone, area))} />
+          <div className="snap-zone" data-zone={zone} aria-hidden="true" style={(({ x, y, w, h }) => ({ left: x, top: y, width: w, height: h, zIndex: state.windows.length - 1 }))(desk.zoneRect(zone, area, state.split))} />
         )}
+        {area &&
+          !spots &&
+          desk.dividers(state, area).map(({ axis, at, from, to }) => (
+            <div
+              key={axis}
+              className="snap-divider"
+              data-axis={axis}
+              role="separator"
+              aria-orientation={axis === "x" ? "vertical" : "horizontal"}
+              aria-label={t.divider}
+              // Over the windows put side by side, under any window in front of them.
+              style={{ ...(axis === "x" ? { left: at - DIVIDER / 2, top: from, width: DIVIDER, height: to - from } : { top: at - DIVIDER / 2, left: from, height: DIVIDER, width: to - from }), zIndex: zoneTop }}
+              onPointerDown={(event) => divideBy(event, axis)}
+            />
+          ))}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
       <nav className="dock" aria-label={t.dock}>

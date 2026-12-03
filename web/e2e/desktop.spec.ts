@@ -90,10 +90,9 @@ test("a window is a place of its own: a terminal in one, files in another", asyn
 test("a window is moved, resized, filled, put away and closed", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const today = win(page, "터미널");
-  // No buttons on its bar: the window menu and its keys do that.
-  await expect(today.getByRole("button", { name: "닫기" })).toHaveCount(0);
-  await expect(today.getByRole("button", { name: "최소화" })).toHaveCount(0);
-  await expect(today.getByRole("button", { name: "전체 화면" })).toHaveCount(0);
+  // Its bar has close, put away and fill at its left, as on a Mac; the window menu and its keys do the same.
+  const lights = today.locator(".win-lights").getByRole("button");
+  expect(await lights.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))).toEqual(["창 닫기", "최소화", "전체 화면"]);
   // It opens with the whole space; taken by its corner it is a window among others.
   const whole = await box(today);
   const area = (await page.locator(".desk-area").boundingBox())!;
@@ -177,6 +176,14 @@ test("taken by its bar, a window comes out of filling the space, and goes where 
   now = await box(today);
   expect([Math.round(now.width), Math.round(now.height)]).toEqual([Math.round(lifted.width), Math.round(lifted.height)]);
 
+  // Pushed on against the right side with the pointer still in the middle of its bar, it takes the right half.
+  await grab();
+  await to(now.x + now.width / 2 + (area.x + area.width - (now.x + now.width)) + 60, now.y + 16);
+  await expect(zone).toHaveAttribute("data-zone", "right");
+  await page.mouse.up();
+  now = await box(today);
+  expect([Math.round(now.x), Math.round(now.width), Math.round(now.height)]).toEqual([Math.round(area.x) + half, Math.round(area.width) - half, Math.round(area.height)]);
+
   // A corner gives a quarter; the top gives all of the space.
   await grab();
   await to(area.x + area.width - 1, area.y + 4);
@@ -202,6 +209,69 @@ test("taken by its bar, a window comes out of filling the space, and goes where 
   const before = await box(today);
   await today.locator(".win-title").click();
   expect(await box(today)).toEqual(before);
+});
+
+test("windows side by side share the line between them; pushed against the bottom or into a corner, a window takes that part", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  const terminal = win(page, "터미널");
+  await page.keyboard.press("Control+Alt+ArrowLeft");
+  await dock(page).getByRole("button", { name: "파일" }).click();
+  const files = win(page, "파일");
+  await page.keyboard.press("Control+Alt+ArrowRight");
+  const line = page.getByRole("separator", { name: "창 사이 경계" });
+  await expect(line).toHaveCount(1);
+  const half = Math.round(area.width / 2);
+
+  // Dragged, both windows follow the line.
+  await dragBy(page, line, 100, 0);
+  const [left, right] = [await box(terminal), await box(files)];
+  expect(Math.round(left.width)).toBe(half + 100);
+  expect(Math.round(right.x)).toBe(Math.round(left.x + left.width));
+  expect(Math.round(right.x + right.width)).toBe(Math.round(area.x + area.width));
+
+  const grab = async (window: Locator) => {
+    await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+    const at = (await window.locator(".win-title").boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+  };
+  // Pushed down against the bottom, the pointer far from any edge, it takes the lower half.
+  await grab(files);
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height * 0.6, { steps: 8 });
+  await expect(page.locator(".snap-zone")).toHaveAttribute("data-zone", "bottom");
+  await page.mouse.up();
+  const lower = await box(files);
+  expect([Math.round(lower.x), Math.round(lower.width), Math.round(lower.y + lower.height)]).toEqual([Math.round(area.x), Math.round(area.width), Math.round(area.y + area.height)]);
+
+  // Pushed up and to the right at once, it takes that corner's quarter.
+  await grab(terminal);
+  await page.mouse.move(area.x + area.width * 0.75, area.y + 10, { steps: 8 });
+  await expect(page.locator(".snap-zone")).toHaveAttribute("data-zone", "top-right");
+  await page.mouse.up();
+  const corner = await box(terminal);
+  expect([Math.round(corner.x + corner.width), Math.round(corner.y)]).toEqual([Math.round(area.x + area.width), Math.round(area.y)]);
+});
+
+test("the lights at the left of a window's bar fill it, put it away and close it", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const today = win(page, "터미널");
+  const light = (name: string) => today.locator(".win-lights").getByRole("button", { name, exact: true });
+  // Red, yellow and green on the window in front.
+  const colours = await today.locator(".win-lights button").evaluateAll((all) => all.map((one) => getComputedStyle(one, "::before").backgroundColor));
+  expect(colours).toEqual(["rgb(255, 95, 87)", "rgb(254, 188, 46)", "rgb(40, 200, 64)"]);
+  await light("전체 화면").click();
+  await expect(today).toHaveAttribute("data-full", "true");
+  // A double click on a light is two presses of it, not a double click on the bar.
+  await light("전체 화면").click();
+  await expect(today).toHaveAttribute("data-full", "false");
+  await light("최소화").click();
+  await expect(today).toBeHidden();
+  await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "true");
+  await dock(page).getByRole("button", { name: "터미널" }).click();
+  await expect(today).toBeVisible();
+  await light("창 닫기").click();
+  await expect(windows(page)).toHaveCount(0);
 });
 
 test("a window is resized by either side and every corner, each shown where it is taken", async ({ lab, signedIn: page }) => {

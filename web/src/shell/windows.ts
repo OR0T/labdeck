@@ -26,7 +26,16 @@ export interface Desk {
   windows: Win[];
   /** The id of the next window: never used twice. */
   next: number;
+  /** Where the zones meet, as shares of the width and the height: the line between two windows
+   *  put side by side, which both follow when it is dragged. Halves until it is. */
+  split?: Split;
 }
+
+export interface Split {
+  x: number;
+  y: number;
+}
+const HALVES: Split = { x: 0.5, y: 0.5 };
 
 /** The space windows live in: the screen without the menu bar and the Dock. */
 export interface Area {
@@ -87,7 +96,7 @@ const change = (desk: Desk, id: number, how: (win: Win) => Win): Desk => ({ ...d
 
 /** A new window has the whole space: one thing at a time, until it is made smaller by hand. */
 export function open(desk: Desk, path: string, area: Area): Desk {
-  return { windows: [...desk.windows, { id: desk.next, path, x: 0, y: 0, w: area.w, h: area.h, min: false, full: false }], next: desk.next + 1 };
+  return { ...desk, windows: [...desk.windows, { id: desk.next, path, x: 0, y: 0, w: area.w, h: area.h, min: false, full: false }], next: desk.next + 1 };
 }
 
 export function front(desk: Desk, id: number): Desk {
@@ -107,30 +116,39 @@ export const place = (desk: Desk, id: number, rect: Partial<Rect>, area: Area): 
   change(desk, id, (win) => within({ ...win, ...rect, full: false, zone: undefined, was: undefined }, area));
 
 /** A part of the space a window is put in, as Windows does: a half by a side, a quarter by a
- *  corner, all of it by the top. */
-export type Zone = "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "full";
+ *  corner, all of it by the top. The bottom gives the lower half. */
+export type Zone = "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "bottom" | "full";
 /** How near an edge of the space the pointer has to be to put a window there. */
 export const EDGE = 8;
-/** How far along a side, from either end, a corner reaches: a share of the height. */
-const CORNER = 0.2;
+/** How far along a side, from either end, the pointer is at a corner. */
+const CORNER = 40;
 
 /** The zone the pointer is at, as a point in the space; past an edge counts as at it. */
 export function zoneAt(x: number, y: number, area: Area): Zone | null {
   const side = x <= EDGE ? "left" : x >= area.w - EDGE ? "right" : null;
-  const corner = Math.max(48, area.h * CORNER);
-  if (side) return y <= corner ? `top-${side}` : y >= area.h - corner ? `bottom-${side}` : side;
-  return y <= EDGE ? "full" : null;
+  if (side) return y <= CORNER ? `top-${side}` : y >= area.h - CORNER ? `bottom-${side}` : side;
+  return y <= EDGE ? "full" : y >= area.h - EDGE ? "bottom" : null;
 }
 
-/** The part of the space a zone is. */
-export function zoneRect(zone: Zone, area: Area): Rect {
-  const [halfW, halfH] = [Math.floor(area.w / 2), Math.floor(area.h / 2)];
+
+/** The zone a window is pushed into as soon as it is pushed against an edge: `want` is where the
+ *  pointer would take it, past the edges it is kept within. Past a side it takes that half, past
+ *  a side and the top or the bottom at once that corner's quarter. */
+export function pushedInto(want: Rect, area: Area): Zone | null {
+  const side = want.x < 0 ? "left" : want.x + want.w > area.w ? "right" : null;
+  const end = want.y < 0 ? "top" : want.y + want.h > area.h ? "bottom" : null;
+  if (side) return end ? `${end}-${side}` : side;
+  return end === "top" ? "full" : end;
+}
+
+/** The part of the space a zone is, the zones meeting at `split`. */
+export function zoneRect(zone: Zone, area: Area, split: Split = HALVES): Rect {
+  const [cx, cy] = [Math.round(area.w * split.x), Math.round(area.h * split.y)];
   const right = zone.endsWith("right");
-  const x = right ? halfW : 0;
-  const w = zone === "full" ? area.w : right ? area.w - halfW : halfW;
+  const [x, w] = zone === "full" || zone === "bottom" ? [0, area.w] : right ? [cx, area.w - cx] : [0, cx];
   if (zone === "full" || zone === "left" || zone === "right") return { x, y: 0, w, h: area.h };
   const bottom = zone.startsWith("bottom");
-  return { x, y: bottom ? halfH : 0, w, h: bottom ? area.h - halfH : halfH };
+  return { x, y: bottom ? cy : 0, w, h: bottom ? area.h - cy : cy };
 }
 
 const rectOf = ({ x, y, w, h }: Rect): Rect => ({ x, y, w, h });
@@ -141,8 +159,45 @@ export function snap(desk: Desk, id: number, zone: Zone, area: Area): Desk {
   return change(desk, id, (win) => {
     if (zone === "full") return { ...win, full: true };
     const was = win.was ?? rectOf(win);
-    return { ...win, full: false, zone, was, ...zoneRect(zone, area) };
+    return { ...win, full: false, zone, was, ...zoneRect(zone, area, desk.split) };
   });
+}
+
+/** A line between windows put side by side: across the width (`x`) or the height (`y`), at `at`,
+ *  running from `from` to `to` along the other way. */
+export interface Divider {
+  axis: keyof Split;
+  at: number;
+  from: number;
+  to: number;
+}
+
+/** The lines between windows put side by side, where a window on the screen is in a zone on each
+ *  side of them. */
+export function dividers(desk: Desk, area: Area): Divider[] {
+  const split = desk.split ?? HALVES;
+  const [cx, cy] = [Math.round(area.w * split.x), Math.round(area.h * split.y)];
+  const on = new Set(desk.windows.filter((win) => !win.min && !win.full && win.zone).map((win) => win.zone));
+  const any = (...zones: Zone[]) => zones.some((zone) => on.has(zone));
+  const found: Divider[] = [];
+  // Between the left and the right: above the line across, below it, or both.
+  const upper = any("left", "top-left") && any("right", "top-right");
+  const lower = any("left", "bottom-left") && any("right", "bottom-right");
+  if (upper || lower) found.push({ axis: "x", at: cx, from: upper ? 0 : cy, to: lower ? area.h : cy });
+  // Between the top and the bottom: on the left, on the right, or both.
+  const left = any("top-left") && any("bottom-left", "bottom");
+  const right = any("top-right") && any("bottom-right", "bottom");
+  if (left || right) found.push({ axis: "y", at: cy, from: left ? 0 : cx, to: right ? area.w : cx });
+  return found;
+}
+
+/** The line between the zones dragged to `at`: every window in a zone follows it, and none is
+ *  made smaller than can be used. */
+export function divide(desk: Desk, axis: keyof Split, at: number, area: Area): Desk {
+  const [size, least] = axis === "x" ? [area.w, MIN_W] : [area.h, MIN_H];
+  const share = clamp(at / size, Math.min(0.5, least / size), Math.max(0.5, 1 - least / size));
+  const split = { ...(desk.split ?? HALVES), [axis]: share };
+  return { ...desk, split, windows: desk.windows.map((win) => (win.zone ? { ...win, ...zoneRect(win.zone, area, split) } : win)) };
 }
 
 /** How much of the space a window that only ever had all of it takes when taken out. */
@@ -186,7 +241,7 @@ export function activate(desk: Desk, app: App, home: string, area: Area): Desk {
 export const fit = (desk: Desk, area: Area, was?: Area): Desk => ({
   ...desk,
   windows: desk.windows.map((win) =>
-    win.zone ? { ...win, ...zoneRect(win.zone, area) } : within(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area),
+    win.zone ? { ...win, ...zoneRect(win.zone, area, desk.split) } : within(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area),
   ),
 });
 

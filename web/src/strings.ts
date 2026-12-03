@@ -14,6 +14,7 @@ export const strings = {
     sides: { left: "왼쪽", right: "오른쪽", top: "위", bottom: "아래", "top-left": "왼쪽 위", "top-right": "오른쪽 위", "bottom-left": "왼쪽 아래", "bottom-right": "오른쪽 아래" },
     waiting: (count: number) => `답을 기다리는 세션 ${count}개`,
     windowMenu: "창",
+    divider: "창 사이 경계",
     newWindow: "새 창",
     closeWindow: "창 닫기",
     left: "왼쪽 반",

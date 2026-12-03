@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activate, appOf, close, EMPTY, fit, front, lift, liftable, minimise, moved, open, place, snap, spread, stretch, toggleFull, topmost, zoneAt, type Desk } from "./windows";
+import { activate, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moved, open, place, pushedInto, snap, spread, stretch, toggleFull, topmost, zoneAt, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -119,6 +119,58 @@ it("knows the zone under the pointer: a side, a corner, the top, or none", () =>
   expect(zoneAt(2, 20, AREA)).toBe("top-left");
   expect(zoneAt(1199, 790, AREA)).toBe("bottom-right");
   expect(zoneAt(600, 2, AREA)).toBe("full");
+});
+
+it("knows the zone a window is pushed into as soon as it is pushed against an edge", () => {
+  const size = { w: 500, h: 400 };
+  expect(pushedInto({ x: 700, y: 200, ...size }, AREA)).toBeNull(); // at the right edge, not past it
+  expect(pushedInto({ x: 701, y: 200, ...size }, AREA)).toBe("right");
+  // Near the top, still the half: the bar is always near the top of its window.
+  expect(pushedInto({ x: 730, y: 10, ...size }, AREA)).toBe("right");
+  expect(pushedInto({ x: -30, y: 200, ...size }, AREA)).toBe("left");
+  expect(pushedInto({ x: 300, y: -30, ...size }, AREA)).toBe("full");
+  expect(pushedInto({ x: 300, y: 430, ...size }, AREA)).toBe("bottom");
+  expect(pushedInto({ x: 300, y: 400, ...size }, AREA)).toBeNull(); // at the bottom, not past it
+  // Pushed into a corner, past both of its edges, whatever the pointer's height.
+  expect(pushedInto({ x: 730, y: 430, ...size }, AREA)).toBe("bottom-right");
+  expect(pushedInto({ x: -30, y: -30, ...size }, AREA)).toBe("top-left");
+});
+
+it("gives the lower half at the bottom edge", () => {
+  expect(zoneAt(600, 798, AREA)).toBe("bottom");
+  const desk = snap(open(EMPTY, "/", AREA), 1, "bottom", AREA);
+  const win = desk.windows[0];
+  expect([win.x, win.y, win.w, win.h]).toEqual([0, 400, 1200, 400]);
+});
+
+it("moves both windows put side by side when the line between them is dragged", () => {
+  let desk = open(open(EMPTY, "/", AREA), "/files", AREA);
+  expect(dividers(desk, AREA)).toEqual([]);
+  desk = snap(snap(desk, 1, "left", AREA), 2, "right", AREA);
+  expect(dividers(desk, AREA)).toEqual([{ axis: "x", at: 600, from: 0, to: 800 }]);
+  desk = divide(desk, "x", 720, AREA);
+  const [left, right] = [desk.windows.find((win) => win.id === 1)!, desk.windows.find((win) => win.id === 2)!];
+  expect([left.x, left.w, right.x, right.w]).toEqual([0, 720, 720, 480]);
+  expect(dividers(desk, AREA)).toEqual([{ axis: "x", at: 720, from: 0, to: 800 }]);
+  // Neither is made smaller than can be used.
+  desk = divide(desk, "x", 1150, AREA);
+  expect(desk.windows.find((win) => win.id === 2)!.w).toBe(360);
+  // A window opened and put in a zone afterwards meets the others at the same line.
+  desk = snap(open(desk, "/machine", AREA), 3, "top-right", AREA);
+  const third = desk.windows.find((win) => win.id === 3)!;
+  expect([third.x, third.w]).toEqual([840, 360]);
+  // Put away, a window leaves no line behind it.
+  expect(dividers(minimise(desk, 1), AREA)).toEqual([]);
+});
+
+it("moves the quarters and the lower half together across the height", () => {
+  let desk = open(open(EMPTY, "/", AREA), "/files", AREA);
+  desk = snap(snap(desk, 1, "top-left", AREA), 2, "bottom", AREA);
+  // Only where they meet: the quarter is on the left, the lower half below all of it.
+  expect(dividers(desk, AREA)).toEqual([{ axis: "y", at: 400, from: 0, to: 600 }]);
+  desk = divide(desk, "y", 300, AREA);
+  const [top, bottom] = [desk.windows.find((win) => win.id === 1)!, desk.windows.find((win) => win.id === 2)!];
+  expect([top.h, bottom.y, bottom.h]).toEqual([300, 300, 500]);
 });
 
 it("puts a window in a quarter by a corner, and back where it was when taken out", () => {
