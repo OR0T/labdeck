@@ -338,6 +338,7 @@ async fn reader() -> u16 {
 }
 
 const INK: &str = r#"<script type="module" src="/__labdeck/ink.js"></script>"#;
+const SCHEME: &str = r#"<script src="/__labdeck/scheme.js"></script>"#;
 
 #[tokio::test]
 async fn a_page_of_a_tool_that_takes_handwriting_gets_the_ink_script() {
@@ -349,10 +350,10 @@ async fn a_page_of_a_tool_that_takes_handwriting_gets_the_ink_script() {
     let get = |path: &'static str| bare().get(app.url(path)).header("host", &host).header("accept", "text/html,*/*").send();
 
     let page = get("/").await.unwrap().text().await.unwrap();
-    assert_eq!(page, format!("<!doctype html><html><head><title>reader</title>{INK}</head><body><div id=pages></div></body></html>"));
+    assert_eq!(page, format!("<!doctype html><html><head>{SCHEME}<title>reader</title>{INK}</head><body><div id=pages></div></body></html>"));
     assert_eq!(get("/bare").await.unwrap().text().await.unwrap(), format!("<p>no head here</p>{INK}"));
     // A page sent in pieces is put together first.
-    assert_eq!(get("/streamed").await.unwrap().text().await.unwrap(), format!("<html><head>{INK}</head><body>streamed</body></html>"));
+    assert_eq!(get("/streamed").await.unwrap().text().await.unwrap(), format!("<html><head>{SCHEME}{INK}</head><body>streamed</body></html>"));
     // What is not a page, or cannot be read, passes as it is.
     assert_eq!(get("/data").await.unwrap().json::<Value>().await.unwrap(), json!({"html": "</head>"}));
     assert_eq!(get("/packed").await.unwrap().bytes().await.unwrap().as_ref(), [0x1f, 0x8b, 0x08]);
@@ -363,14 +364,21 @@ async fn a_page_of_a_tool_that_takes_handwriting_gets_the_ink_script() {
 }
 
 #[tokio::test]
-async fn a_tool_without_handwriting_is_passed_untouched() {
+async fn a_tool_without_handwriting_gets_the_scheme_script_alone() {
     let tool = reader().await;
     let app = spawn_app().await;
     let signed = app.login().await;
     running(&app, "html-mcp", tool);
     let host = open(&app, &signed, tool).await;
-    let page = bare().get(app.url("/")).header("host", &host).send().await.unwrap().text().await.unwrap();
-    assert!(!page.contains("__labdeck"), "{page}");
+    let page = bare().get(app.url("/")).header("host", &host).header("accept", "text/html,*/*").send().await.unwrap().text().await.unwrap();
+    assert_eq!(page, format!("<!doctype html><html><head>{SCHEME}<title>reader</title></head><body><div id=pages></div></body></html>"));
+    let script = bare().get(app.url("/__labdeck/scheme.js")).header("host", &host).send().await.unwrap();
+    assert_eq!(script.status(), 200);
+    assert!(script.headers()["content-type"].to_str().unwrap().contains("javascript"));
+    assert!(script.text().await.unwrap().contains("prefers-color-scheme"));
+    // Asked for as something other than a page, it passes as it is.
+    let untouched = bare().get(app.url("/")).header("host", &host).send().await.unwrap().text().await.unwrap();
+    assert!(!untouched.contains("__labdeck"), "{untouched}");
     assert_eq!(bare().get(app.url("/__labdeck/ink.json")).header("host", &host).send().await.unwrap().status(), 404);
     assert_eq!(bare().get(app.url("/__labdeck/notes?paper=abc")).header("host", &host).send().await.unwrap().status(), 404);
 }

@@ -48,6 +48,9 @@ const PAGE_LIMIT: usize = 4 * 1024 * 1024;
 const NOTES_LIMIT: usize = 16 * 1024 * 1024;
 /// What is added to a page of a tool that takes handwriting.
 const INK_SCRIPT: &[u8] = br#"<script type="module" src="/__labdeck/ink.js"></script>"#;
+/// What is put first in the head of every page of a tool, before its own scripts: it answers the
+/// page's question for the colour scheme with labdeck's, which Safari does not tell a frame.
+const SCHEME_SCRIPT: &[u8] = br#"<script src="/__labdeck/scheme.js"></script>"#;
 
 /// When the running tools were looked up, and which tool listens on which port.
 type Ports = Option<(i64, Vec<(usize, u16)>)>;
@@ -200,8 +203,11 @@ async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Re
     let Some(tool) = tool_at(&state, port).await.map(|tool| &state.tools[tool]) else {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
     };
-    // labdeck's own part of the tool's page: the handwriting.
+    // labdeck's own part of the tool's page: the colour scheme, and the handwriting.
     if let Some(rest) = request.uri().path().strip_prefix("/__labdeck/") {
+        if rest == "scheme.js" && request.method() == Method::GET {
+            return assets::file("scheme.js").unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found"));
+        }
         let rest = rest.to_string();
         return match &tool.ink {
             Some(ink) => own(&state, tool, ink, &rest, request).await,
@@ -261,10 +267,30 @@ async fn own(state: &AppState, tool: &Tool, ink: &Ink, rest: &str, request: Requ
     }
 }
 
-/// The page with the ink script put before the end of its head, or at its end.
-fn with_ink(page: &[u8]) -> Vec<u8> {
-    let at = page.windows(7).position(|window| window.eq_ignore_ascii_case(b"</head>")).unwrap_or(page.len());
-    [&page[..at], INK_SCRIPT, &page[at..]].concat()
+/// The page with the scheme script put first in its head, if it has one, and, for a tool that
+/// takes handwriting, the ink script before the end of its head, or at its end.
+fn added(page: &[u8], ink: bool) -> Vec<u8> {
+    let mut page = page.to_vec();
+    if ink {
+        let at = page.windows(7).position(|window| window.eq_ignore_ascii_case(b"</head>")).unwrap_or(page.len());
+        page.splice(at..at, INK_SCRIPT.iter().copied());
+    }
+    if let Some(at) = head_opened(&page) {
+        page.splice(at..at, SCHEME_SCRIPT.iter().copied());
+    }
+    page
+}
+
+/// Where the opening tag of the page's head ends: `<head>` or `<head …>`, not `<header>`.
+fn head_opened(page: &[u8]) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = page[from..].windows(5).position(|window| window.eq_ignore_ascii_case(b"<head")).map(|found| found + from) {
+        if matches!(page.get(at + 5), Some(b'>' | b' ' | b'\t' | b'\n' | b'\r')) {
+            return page[at..].iter().position(|&byte| byte == b'>').map(|end| at + end + 1);
+        }
+        from = at + 5;
+    }
+    None
 }
 
 /// Passes the request to the tool as if it had come to the tool's own port from the
@@ -286,9 +312,9 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
         .filter(|pair| !pair.is_empty() && !pair.starts_with("labdeck_"))
         .map(str::to_string)
         .collect();
-    // A page that gets the ink script has to come whole and readable, not from the browser's
+    // A page that gets labdeck's scripts has to come whole and readable, not from the browser's
     // own copy and not compressed.
-    let page = ink && request.method() == Method::GET && request.headers().get(ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|accept| accept.contains("text/html"));
+    let page = request.method() == Method::GET && request.headers().get(ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|accept| accept.contains("text/html"));
     let referer = request.headers().get(REFERER).and_then(|v| v.to_str().ok()).map(|referer| referer.replacen(outside.filter(|outside| referer.starts_with(outside)).unwrap_or(&own), &theirs, 1));
     let headers = request.headers_mut();
     if page {
@@ -363,7 +389,7 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     let Ok(body) = axum::body::to_bytes(Body::new(body), PAGE_LIMIT).await else {
         return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.");
     };
-    let body = with_ink(&body);
+    let body = added(&body, ink);
     // The page is whole now, whatever way it came.
     head.headers.remove(TRANSFER_ENCODING);
     head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
