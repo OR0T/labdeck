@@ -84,10 +84,13 @@
   font-size: 16px;
   font-weight: 800;
 }
-/* Which tool has it: the same paper can be under both. */
+/* Which tool has it: the same paper can be under both. A window's title bar already says it. */
 .review-tabs .review-mark {
   flex: none;
   margin: 0 2px 0 0;
+}
+.win .review-tabs .review-mark {
+  display: none;
 }
 .review-mark {
   margin-left: 4px;
