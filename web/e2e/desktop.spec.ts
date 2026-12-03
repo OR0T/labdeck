@@ -27,6 +27,15 @@ async function dragBy(page: Page, what: Locator, dx: number, dy: number) {
   await page.mouse.up();
 }
 
+/** The windows of an application, listed over its icon in the Dock. A right click lists them
+ *  as the pointer on it does, and a finger has no hover. */
+async function windowsOf(page: Page, app: string) {
+  await dock(page).getByRole("button", { name: app, exact: true }).click({ button: "right" });
+  const list = dock(page).getByRole("menu", { name: `${app} 창` });
+  await expect(list).toBeVisible();
+  return list;
+}
+
 /** Where a window is once it has stopped moving. */
 async function box(window: Locator) {
   await expect.poll(() => window.evaluate((element) => element.getAnimations().length)).toBe(0);
@@ -86,15 +95,49 @@ test("applications open in windows, and the one touched last is in front", async
   await expect(dock(page).getByRole("button", { name: "서버" })).toHaveAttribute("data-open", "true");
   await expect(dock(page).getByRole("button", { name: "파일" })).toHaveAttribute("data-open", "false");
 
-  // The window behind comes forward by its icon.
-  await dock(page).getByRole("button", { name: "터미널" }).click();
-  await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
-  await expect(win(page, "서버")).toHaveAttribute("data-front", "false");
-
-  // The icon of an application that has a window shows that window, and opens no second one.
+  // Each press of an icon opens another window of its application.
   await dock(page).getByRole("button", { name: "서버" }).click();
+  await expect(windows(page)).toHaveCount(3);
+
+  // Its windows are listed over it: one chosen comes forward, one closed goes.
+  await (await windowsOf(page, "터미널")).getByRole("menuitem", { name: "터미널", exact: true }).click();
+  await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
+  const servers = await windowsOf(page, "서버");
+  await expect(servers.getByRole("menuitem", { name: "닫기: 서버" })).toHaveCount(2);
+  await servers.getByRole("menuitem", { name: "닫기: 서버" }).first().click();
   await expect(windows(page)).toHaveCount(2);
-  await expect(win(page, "서버")).toHaveAttribute("data-front", "true");
+});
+
+test("windows live on desktops of their own, which are named and chosen in the menu bar", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const spaces = bar(page).getByRole("group", { name: "데스크톱" });
+  await expect(spaces.getByRole("button", { name: "데스크톱 1" })).toHaveAttribute("aria-pressed", "true");
+  await spaces.getByRole("button", { name: "새 데스크톱" }).click();
+  await expect(spaces.getByRole("button", { name: "데스크톱 2" })).toHaveAttribute("aria-pressed", "true");
+  // The new one is empty, and a window opened there stays there.
+  await expect(win(page, "터미널")).toBeHidden();
+  await dock(page).getByRole("button", { name: "파일" }).click();
+  await expect(win(page, "파일")).toBeVisible();
+  // Named by a double click.
+  await spaces.getByRole("button", { name: "데스크톱 2" }).dblclick();
+  await page.getByRole("dialog", { name: "데스크톱 이름 바꾸기" }).getByLabel("이름").fill("papers");
+  await page.getByRole("dialog", { name: "데스크톱 이름 바꾸기" }).getByRole("button", { name: "저장" }).click();
+  await expect(spaces.getByRole("button", { name: "데스크톱 2: papers" })).toHaveText("papers");
+  // The first by its key: its window is there, the other's is not.
+  await page.keyboard.press("Control+Alt+Digit1");
+  await expect(win(page, "터미널")).toBeVisible();
+  await expect(win(page, "파일")).toBeHidden();
+  // A window chosen from the Dock shows its desktop.
+  await (await windowsOf(page, "파일")).getByRole("menuitem", { name: /^파일/ }).click();
+  await expect(spaces.getByRole("button", { name: "데스크톱 2: papers" })).toHaveAttribute("aria-pressed", "true");
+  await expect(win(page, "파일")).toBeVisible();
+  // The window menu takes the window in front to another desktop.
+  await bar(page).getByRole("button", { name: "창", exact: true }).click();
+  await page.getByRole("menuitem", { name: "데스크톱 1", exact: true }).click();
+  await expect(win(page, "파일")).toBeHidden();
+  await page.keyboard.press("Control+Alt+Digit1");
+  await expect(win(page, "파일")).toBeVisible();
+  await expect(win(page, "터미널")).toBeVisible();
 });
 
 test("a window is a place of its own: a terminal in one, files in another", async ({ lab, signedIn: page }) => {
@@ -155,7 +198,7 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   await putAway(page);
   await expect(today).toBeHidden();
   await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "true");
-  await dock(page).getByRole("button", { name: "터미널" }).click();
+  await (await windowsOf(page, "터미널")).getByRole("menuitem", { name: /^터미널/ }).click();
   await expect(today).toBeVisible();
   // It is really there again, not only in name: nothing of its going away is left on it.
   await expect.poll(() => today.evaluate((element) => getComputedStyle(element).opacity)).toBe("1");
@@ -314,7 +357,7 @@ test("the lights at the left of a window's bar fill it, put it away and close it
   await light("최소화").click();
   await expect(today).toBeHidden();
   await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "true");
-  await dock(page).getByRole("button", { name: "터미널" }).click();
+  await (await windowsOf(page, "터미널")).getByRole("menuitem", { name: /^터미널/ }).click();
   await expect(today).toBeVisible();
   await light("창 닫기").click();
   await expect(windows(page)).toHaveCount(0);
@@ -617,7 +660,7 @@ test("the Dock stands at the bottom: in a row of its own on a touch screen, and 
     const mouse = await context.newPage();
     await lab.signInOneSite(mouse);
     await mouse.goto(`${lab.oneSite}/files`);
-    await expect(mouse.getByTestId("window")).toHaveCount(1);
+    await expect(win(mouse, "파일")).toBeVisible();
     const shelf = mouse.getByRole("navigation", { name: "Dock" });
     const top = async () => (await shelf.boundingBox())!.y;
     await expect.poll(top).toBeGreaterThanOrEqual(900);

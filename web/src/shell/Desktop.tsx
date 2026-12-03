@@ -16,6 +16,7 @@ import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
+import { Dialog } from "../ui/Dialog";
 import { arrive, DURATION, leave } from "./motion";
 import { Search, type Found } from "./Search";
 import * as desk from "./windows";
@@ -99,10 +100,12 @@ interface FrameProps {
   along: Set<desk.Handle>;
   /** The zone it goes to at an edge, given the other windows. */
   settle: (zone: desk.Zone) => desk.Zone;
+  /** On the desktop shown. */
+  here: boolean;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, here, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
@@ -202,7 +205,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
       data-testid="window"
       data-front={isFront}
       data-full={win.full}
-      hidden={!shown && !spot}
+      hidden={(!shown || !here) && !spot}
       style={{
         ...(win.full ? { left: 0, top: 0, width: area.w, height: area.h } : { left: win.x, top: win.y, width: win.w, height: win.h }),
         ...(spot && { left: spot.x, top: spot.y, transform: `scale(${spot.scale})` }),
@@ -359,14 +362,28 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [overview]);
-  const spots = overview && area ? desk.spread(state.windows, area) : null;
+  const current = desk.shownSpace(state);
+  const spaces = desk.spacesOf(state);
+  /** What a desktop is called: the name it was given, else its number. */
+  const spaceName = (index: number) => spaces[index] || t.space(index + 1);
+  const spots = overview && area ? desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), area) : null;
+  /** The desktop whose name is being changed. */
+  const [naming, setNaming] = useState<{ space: number; name: string } | null>(null);
+  /** The application whose windows are listed over its icon by a right click: a finger has no hover. */
+  const [listing, setListing] = useState<App | null>(null);
+  useEffect(() => {
+    if (!listing) return;
+    const away = (event: PointerEvent) => !(event.target as Element).closest?.(".dock-item") && setListing(null);
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [listing]);
   /** Where the window being dragged would go if it were let go now. */
   const [zone, setZone] = useState<desk.Zone | null>(null);
   const [wallpaper, setWallpaper] = useState(() => ({ choice: chosenWallpaper(), version: wallpaperVersion() }));
   useEffect(() => onWallpaper(() => setWallpaper({ choice: chosenWallpaper(), version: wallpaperVersion() })), []);
   const lines = area ? desk.dividers(state, area) : [];
   /** The highest of the windows in zones, which the lines between them go just over. */
-  const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && !win.min ? index + 1 : 0)));
+  const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && desk.onScreen(state, win) ? index + 1 : 0)));
   /** The line between windows put side by side, dragged: every window in a zone follows it. */
   const divideBy = (event: ReactPointerEvent, axis: keyof desk.Split) => {
     if (event.button !== 0 || !area || !space.current) return;
@@ -436,6 +453,14 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return;
+      // A number shows that desktop.
+      const number = /^Digit([1-9])$/.exec(event.code);
+      if (number) {
+        event.preventDefault();
+        event.stopPropagation();
+        change((now) => desk.showSpace(now, Number(number[1]) - 1));
+        return;
+      }
       const what = (Object.keys(KEYS) as Act[]).find((name) => KEYS[name] === event.code);
       if (!what) return;
       event.preventDefault();
@@ -453,7 +478,22 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     entry("new", t.newWindow),
     ...(top ? [entry("close", t.closeWindow), entry("minimise", t.minimise, true), entry("full", t.full), entry("left", t.left), entry("right", t.right)] : []),
     entry("all", t.all, true),
-    ...state.windows.map((win, index) => ({ label: titleOf(win.path), checked: win === top, rule: index === 0, run: () => change((now) => desk.front(now, win.id)) })),
+    // The desktops: another, a name, taking this one away, and where the window in front goes.
+    { label: t.addSpace, rule: true, run: () => change(desk.addSpace) },
+    { label: `${t.nameSpace}…`, run: () => setNaming({ space: current, name: spaces[current] }) },
+    ...(spaces.length > 1 ? [{ label: t.removeSpace, run: () => change((now) => desk.removeSpace(now, current)) }] : []),
+    ...(top && spaces.length > 1
+      ? [
+          { label: t.moveTo, rule: true },
+          ...spaces.flatMap((_, index) => (index === current ? [] : [{ label: spaceName(index), run: () => change((now) => desk.moveToSpace(now, top.id, index)) }])),
+        ]
+      : []),
+    ...state.windows.map((win, index) => ({
+      label: spaces.length > 1 ? `${titleOf(win.path)} · ${spaceName(desk.spaceOf(win))}` : titleOf(win.path),
+      checked: win === top,
+      rule: index === 0,
+      run: () => change((now) => desk.front(now, win.id)),
+    })),
   ];
   const found: Found[] = searching
     ? [
@@ -501,6 +541,25 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   <header className="menubar" role="banner" aria-label={t.menuBar} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
     <span className="menubar-brand">{strings.appName}</span>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
+    {/* The desktops, each by its name; a double click names it. */}
+    <span className="menubar-spaces" role="group" aria-label={t.spaces}>
+      {spaces.map((_, index) => (
+        <button
+          key={index}
+          className="menu-name"
+          aria-pressed={index === current}
+          aria-label={spaces[index] ? `${t.space(index + 1)}: ${spaces[index]}` : t.space(index + 1)}
+          title={`${spaceName(index)} ⌃⌥${index + 1}`}
+          onClick={() => change((now) => desk.showSpace(now, index))}
+          onDoubleClick={() => setNaming({ space: index, name: spaces[index] })}
+        >
+          {spaces[index] || index + 1}
+        </button>
+      ))}
+      <button className="menu-name bar-icon" aria-label={t.addSpace} title={t.addSpace} onClick={() => change(desk.addSpace)}>
+        +
+      </button>
+    </span>
     <span className="spacer" />
     {load && <Menu {...menuOf(loadName)} entries={loadEntries} side="right" />}
     {tools.length > 0 && <Menu {...menuOf(t.usage(Math.round(fullest)))} entries={usageEntries} side="right" />}
@@ -544,7 +603,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           // Always in the order they were opened: a window moved in the page while it is being
           // pressed loses the click. Which is over which is told by `order` alone.
           [...state.windows].sort((one, other) => one.id - other.id).map((win) => (
-            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} onPick={() => {
+            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} here={desk.spaceOf(win) === current} onPick={() => {
               showAll(false);
               change((now) => desk.front(now, win.id));
             }}>
@@ -577,21 +636,69 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       {/* With a mouse the Dock waits below the screen, and the pointer at the bottom edge brings it up. */}
       <div className="dock-edge" aria-hidden="true" />
       <nav className="dock" aria-label={t.dock}>
-        {APPS.map((app) => (
-          <button
-            key={app}
-            aria-label={t.apps[app]}
-            title={t.apps[app]}
-            data-dock={app}
-            data-open={state.windows.some((win) => appOf(win.path) === app)}
-            data-front={frontApp === app}
-            onClick={() => area && change((now) => desk.activate(now, app, HOME[app], area))}
-          >
-            <Mark app={app} />
-            <span className="dock-name">{t.apps[app]}</span>
-          </button>
-        ))}
+        {APPS.map((app) => {
+          const mine = state.windows.filter((win) => appOf(win.path) === app);
+          return (
+            <div key={app} className="dock-item" data-listed={listing === app}>
+              {/* An icon opens another window of its application. */}
+              <button
+                className="dock-app"
+                aria-label={t.apps[app]}
+                title={t.apps[app]}
+                data-dock={app}
+                data-open={mine.length > 0}
+                data-front={frontApp === app}
+                onClick={() => area && change((now) => desk.open(now, HOME[app], area))}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setListing(listing === app ? null : app);
+                }}
+              >
+                <Mark app={app} />
+                <span className="dock-name">{t.apps[app]}</span>
+              </button>
+              {/* Its windows, over it while the pointer is on it: one brought forward, or closed. */}
+              {mine.length > 0 && (
+                <div className="dock-list" role="menu" aria-label={t.windowsOf(t.apps[app])}>
+                  {mine.map((win) => (
+                    <div key={win.id} className="dock-window" data-front={win === top}>
+                      <button role="menuitem" className="dock-window-name" onClick={() => (setListing(null), change((now) => desk.front(now, win.id)))}>
+                        <span className="ellipsis">{titleOf(win.path)}</span>
+                        {(spaces.length > 1 || win.min) && <span className="dock-window-where">{[spaces.length > 1 ? spaceName(desk.spaceOf(win)) : "", win.min ? t.putAway : ""].filter(Boolean).join(" · ")}</span>}
+                      </button>
+                      <button role="menuitem" className="dock-window-close" aria-label={t.closeOne(titleOf(win.path))} title={t.closeOne(titleOf(win.path))} onClick={() => change((now) => desk.close(now, win.id))}>
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </nav>
+      {naming && (
+        <Dialog title={t.nameSpace} onClose={() => setNaming(null)}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              change((now) => desk.nameSpace(now, naming.space, naming.name));
+              setNaming(null);
+            }}
+          >
+            <label className="field">
+              <span>{t.spaceName}</span>
+              <input autoFocus value={naming.name} placeholder={t.space(naming.space + 1)} maxLength={40} onChange={(event) => setNaming({ ...naming, name: event.target.value })} />
+            </label>
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setNaming(null)}>
+                {strings.common.cancel}
+              </button>
+              <button className="btn primary">{strings.common.save}</button>
+            </div>
+          </form>
+        </Dialog>
+      )}
     </div>
   );
 }

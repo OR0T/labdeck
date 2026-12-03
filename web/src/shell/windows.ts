@@ -19,6 +19,8 @@ export interface Win {
   zone?: Zone;
   /** Where it was before it was put in a zone, to go back to when it is taken out. */
   was?: Rect;
+  /** The desktop it is on, by its place in the list; the first when none is said. */
+  space?: number;
 }
 
 export interface Desk {
@@ -29,6 +31,10 @@ export interface Desk {
   /** Where the zones meet, as shares of the width and the height: the line between two windows
    *  put side by side, which both follow when it is dragged. Halves until it is. */
   split?: Split;
+  /** The desktops, each by its name ("" until one is given); one until another is added. */
+  spaces?: string[];
+  /** The desktop shown, by its place in the list. */
+  space?: number;
 }
 
 export interface Split {
@@ -56,10 +62,17 @@ export function appOf(path: string): App {
   return PREFIXES.find(([prefix]) => place === prefix || place.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`))?.[1] ?? "terminal";
 }
 
-/** The window in front, if any is on the screen. */
 /** The last one that fits, as `findLast` would give it (Safari 15 has none). */
 export const last = (windows: Win[], fits: (win: Win) => boolean) => [...windows].reverse().find(fits);
-export const topmost = (desk: Desk) => last(desk.windows, (win) => !win.min);
+
+export const spacesOf = (desk: Desk) => (desk.spaces?.length ? desk.spaces : [""]);
+/** The desktop shown. */
+export const shownSpace = (desk: Desk) => Math.min(Math.max(desk.space ?? 0, 0), spacesOf(desk).length - 1);
+export const spaceOf = (win: Win) => win.space ?? 0;
+/** On the desktop shown and not put away. */
+export const onScreen = (desk: Desk, win: Win) => !win.min && spaceOf(win) === shownSpace(desk);
+/** The window in front, if any is on the screen. */
+export const topmost = (desk: Desk) => last(desk.windows, (win) => onScreen(desk, win));
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
 
@@ -95,15 +108,40 @@ export function stretch(start: Rect, handle: Handle, dx: number, dy: number, are
 const change = (desk: Desk, id: number, how: (win: Win) => Win): Desk => ({ ...desk, windows: desk.windows.map((win) => (win.id === id ? how(win) : win)) });
 
 /** A new window has the whole space: one thing at a time, until it is made smaller by hand. */
+/** A new window, on the desktop shown. */
 export function open(desk: Desk, path: string, area: Area): Desk {
-  return { ...desk, windows: [...desk.windows, { id: desk.next, path, x: 0, y: 0, w: area.w, h: area.h, min: false, full: false }], next: desk.next + 1 };
+  const win: Win = { id: desk.next, path, x: 0, y: 0, w: area.w, h: area.h, min: false, full: false, space: shownSpace(desk) };
+  return { ...desk, windows: [...desk.windows, win], next: desk.next + 1 };
 }
 
+/** The window in front, from the Dock if it was put away, and its desktop shown. */
 export function front(desk: Desk, id: number): Desk {
   const win = desk.windows.find((one) => one.id === id);
-  if (!win || (desk.windows.at(-1) === win && !win.min)) return desk;
-  return { ...desk, windows: [...desk.windows.filter((one) => one !== win), { ...win, min: false }] };
+  if (!win) return desk;
+  const shown = { ...desk, space: spaceOf(win) };
+  if (desk.windows.at(-1) === win && !win.min) return shownSpace(desk) === spaceOf(win) ? desk : shown;
+  return { ...shown, windows: [...desk.windows.filter((one) => one !== win), { ...win, min: false }] };
 }
+
+/** Another desktop, shown at once. */
+export const addSpace = (desk: Desk): Desk => ({ ...desk, spaces: [...spacesOf(desk), ""], space: spacesOf(desk).length });
+
+export const showSpace = (desk: Desk, space: number): Desk => (space >= 0 && space < spacesOf(desk).length ? { ...desk, space } : desk);
+
+export const nameSpace = (desk: Desk, space: number, name: string): Desk => ({ ...desk, spaces: spacesOf(desk).map((one, index) => (index === space ? name.trim() : one)) });
+
+/** A desktop taken away: its windows go to the one before it (the next, for the first). */
+export function removeSpace(desk: Desk, space: number): Desk {
+  const spaces = spacesOf(desk);
+  if (spaces.length < 2 || space < 0 || space >= spaces.length) return desk;
+  const to = Math.max(space - 1, 0);
+  const moved = (at: number) => (at === space ? to : at > space ? at - 1 : at);
+  return { ...desk, spaces: spaces.filter((_, index) => index !== space), space: moved(shownSpace(desk)), windows: desk.windows.map((win) => ({ ...win, space: moved(spaceOf(win)) })) };
+}
+
+/** A window taken to another desktop, which stays where it is. */
+export const moveToSpace = (desk: Desk, id: number, space: number): Desk =>
+  space >= 0 && space < spacesOf(desk).length ? change(desk, id, (win) => ({ ...win, space, zone: undefined, was: undefined })) : desk;
 
 export const close = (desk: Desk, id: number): Desk => ({ ...desk, windows: desk.windows.filter((win) => win.id !== id) });
 
@@ -157,7 +195,7 @@ const rectOf = ({ x, y, w, h }: Rect): Rect => ({ x, y, w, h });
 /** The zone a window goes to at an edge, given the others: at the top, while another window has
  *  the lower half, it takes the upper half over it rather than all of the space. */
 export function zoneFor(desk: Desk, id: number, zone: Zone): Zone {
-  const below = desk.windows.some((win) => win.id !== id && !win.min && !win.full && win.zone === "bottom");
+  const below = desk.windows.some((win) => win.id !== id && onScreen(desk, win) && !win.full && win.zone === "bottom");
   return zone === "full" && below ? "top" : zone;
 }
 
@@ -171,7 +209,7 @@ const BOTTOM: Zone[] = ["bottom-left", "bottom-right", "bottom"];
  *  on its other side still meets it there, and is back at the half when none does. */
 function splitFor(desk: Desk, id: number, zone: Zone): Split {
   const split = desk.split ?? HALVES;
-  const others = new Set(desk.windows.filter((win) => win.id !== id && !win.min && !win.full && win.zone).map((win) => win.zone));
+  const others = new Set(desk.windows.filter((win) => win.id !== id && onScreen(desk, win) && !win.full && win.zone).map((win) => win.zone));
   const alone = (mine: Zone[], theirs: Zone[]) => mine.includes(zone) && !theirs.some((other) => others.has(other));
   return {
     x: alone(LEFT, RIGHT) || alone(RIGHT, LEFT) ? HALVES.x : split.x,
@@ -202,7 +240,7 @@ export interface Divider {
 export function dividers(desk: Desk, area: Area): Divider[] {
   const split = desk.split ?? HALVES;
   const [cx, cy] = [Math.round(area.w * split.x), Math.round(area.h * split.y)];
-  const on = new Set(desk.windows.filter((win) => !win.min && !win.full && win.zone).map((win) => win.zone));
+  const on = new Set(desk.windows.filter((win) => onScreen(desk, win) && !win.full && win.zone).map((win) => win.zone));
   const any = (...zones: Zone[]) => zones.some((zone) => on.has(zone));
   const found: Divider[] = [];
   // Between the left and the right: above the line across, below it, or both.
@@ -270,13 +308,6 @@ export function lift(desk: Desk, id: number, at: [number, number], share: number
 
 export function moved(desk: Desk, id: number, path: string): Desk {
   return desk.windows.some((win) => win.id === id && win.path !== path) ? change(desk, id, (win) => ({ ...win, path })) : desk;
-}
-
-/** The icon of an application: its window comes to the front, or goes away when it is there already, or opens. */
-export function activate(desk: Desk, app: App, home: string, area: Area): Desk {
-  const own = last(desk.windows, (win) => appOf(win.path) === app);
-  if (!own) return open(desk, home, area);
-  return topmost(desk) === own ? minimise(desk, own.id) : front(desk, own.id);
 }
 
 /** The space changed: every window stays within reach, one that had all of `was` has all of it

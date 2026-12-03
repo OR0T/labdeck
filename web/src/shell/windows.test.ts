@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activate, alongLines, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moved, open, place, pushedInto, snap, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
+import { addSpace, alongLines, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moveToSpace, moved, nameSpace, open, place, pushedInto, removeSpace, shownSpace, showSpace, snap, spacesOf, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -241,19 +241,38 @@ it("remembers where a window has gone", () => {
   expect(moved(desk, 1, "/s/main")).toBe(desk);
 });
 
-it("an application's icon shows its window, or opens one", () => {
-  let desk = open(open(EMPTY, "/s/main", AREA), "/files", AREA);
-  desk = activate(desk, "terminal", "/sessions", AREA);
-  expect(ids(desk)).toEqual([2, 1]);
-  expect(desk.windows.at(-1)?.path).toBe("/s/main");
-  desk = activate(desk, "machine", "/machine", AREA);
-  expect(desk.windows.at(-1)?.path).toBe("/machine");
-  expect(desk.windows).toHaveLength(3);
-  // Pressed again while its window is in front, the window is put away.
-  desk = activate(desk, "machine", "/machine", AREA);
-  expect(desk.windows.find((win) => win.path === "/machine")?.min).toBe(true);
-  desk = activate(desk, "machine", "/machine", AREA);
-  expect(topmost(desk)?.path).toBe("/machine");
+it("keeps windows on named desktops: each shows its own, and a window brought forward shows its desktop", () => {
+  let desk = open(EMPTY, "/sessions", AREA);
+  expect(spacesOf(desk)).toEqual([""]);
+  desk = addSpace(desk);
+  expect([spacesOf(desk).length, shownSpace(desk)]).toEqual([2, 1]);
+  expect(topmost(desk)).toBeUndefined(); // the new desktop is empty
+  desk = open(desk, "/files", AREA);
+  expect(desk.windows.map((win) => win.space)).toEqual([0, 1]);
+  expect(topmost(desk)?.path).toBe("/files");
+  desk = nameSpace(desk, 1, "  papers  ");
+  expect(spacesOf(desk)).toEqual(["", "papers"]);
+  // Back on the first, its own window is in front; the other's window is brought forward with its desktop.
+  desk = showSpace(desk, 0);
+  expect(topmost(desk)?.path).toBe("/sessions");
+  desk = front(desk, 2);
+  expect([shownSpace(desk), topmost(desk)?.path]).toEqual([1, "/files"]);
+  // A window taken to another desktop leaves the one shown.
+  desk = moveToSpace(desk, 2, 0);
+  expect([shownSpace(desk), topmost(desk)]).toEqual([1, undefined]);
+  // A desktop taken away gives its windows to the one before it.
+  desk = moveToSpace(addSpace(desk), 1, 2);
+  desk = removeSpace(desk, 2);
+  expect([spacesOf(desk), desk.windows.map((win) => win.space)]).toEqual([["", "papers"], [1, 0]]);
+  expect(removeSpace(removeSpace(desk, 1), 0).spaces).toEqual([""]); // the last stays
+});
+
+it("puts windows side by side only with those on the desktop shown", () => {
+  let desk = snap(open(EMPTY, "/", AREA), 1, "left", AREA);
+  desk = open(addSpace(desk), "/files", AREA);
+  desk = snap(desk, 2, "right", AREA);
+  expect(dividers(desk, AREA)).toEqual([]);
+  expect(desk.windows.find((win) => win.id === 2)!.w).toBe(600);
 });
 
 it("keeps every window within reach when the screen gets smaller", () => {
