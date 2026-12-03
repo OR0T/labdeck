@@ -157,7 +157,7 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
     });
 
   return (
-    <div className="session" data-testid="column" data-pane={pane?.id}>
+    <div className={tabs ? "session tabs-by-edge" : "session"} data-testid="column" data-pane={pane?.id}>
       {tabs ? (
         <SessionTabs current={name}>
           {pane.agent && (

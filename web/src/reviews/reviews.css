@@ -104,33 +104,6 @@
   font-weight: 600;
   vertical-align: 2px;
 }
-/* With a mouse, the tabs over a document wait as a thin edge above it and come down over its top
-   while the pointer is on them, or while the keys are on one of them, so the document has the
-   height. A tab chosen with the mouse does not hold them open. A finger has no hover: there the
-   tabs stay. */
-@media (hover: hover) and (pointer: fine) {
-  .review-frame {
-    position: relative;
-    padding-top: var(--review-edge);
-    --review-edge: 6px;
-  }
-  .review-frame > .review-tabs {
-    position: absolute;
-    inset: 0 0 auto;
-    z-index: 2;
-    clip-path: inset(0 0 calc(100% - var(--review-edge)) 0);
-    transition: clip-path 0.12s ease 0.35s;
-  }
-  .review-frame > .review-tabs:hover,
-  .review-frame > .review-tabs:has(:focus-visible),
-  /* In a window, its title bar, which names the document, opens them too, but not while the
-     window is dragged by it. */
-  .win:not([data-dragging]):has(> .win-bar:hover) .review-frame > .review-tabs {
-    clip-path: inset(0 0 -12px 0);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent);
-    transition-delay: 0.1s;
-  }
-}
 .review-frame iframe {
   flex: 1;
   min-height: 0;

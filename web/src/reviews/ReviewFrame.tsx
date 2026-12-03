@@ -121,7 +121,7 @@ export default function ReviewFrame() {
   // A wide screen has the documents of the same tool as tabs. The reader, opened from the papers, has none.
   const tabbed = wide && params.get("from") !== "papers";
   return (
-    <div className="review-frame">
+    <div className={tabbed ? "review-frame tabs-by-edge" : "review-frame"}>
       {tabbed ? (
         <ReviewTabs port={port} path={path} mark={mark}>
           {valid && (

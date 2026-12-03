@@ -21,6 +21,7 @@ export function SessionTabs({ current, children }: { current: string; children?:
   const path = sessions.find((session) => session.name === current)?.windows.find((w) => w.active)?.panes.find((p) => p.active)?.path ?? "";
 
   return (
+    <>
     <header className="session-tabs">
       <Link className="head-btn" to="/sessions" aria-label={strings.session.toList} title={strings.session.toList}>
         ‹
@@ -37,7 +38,9 @@ export function SessionTabs({ current, children }: { current: string; children?:
         </button>
       </div>
       {children}
-      {creating && <NewSession path={path} onClose={() => setCreating(false)} />}
     </header>
+    {/* Outside the row, which may be cut down to a thin edge with a mouse. */}
+    {creating && <NewSession path={path} onClose={() => setCreating(false)} />}
+    </>
   );
 }
