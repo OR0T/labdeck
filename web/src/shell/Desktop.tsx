@@ -202,14 +202,22 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, c
       <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
         {/* Close, put away and fill, at the left of the bar as on a Mac. */}
         <div className="win-lights" onDoubleClick={(event) => event.stopPropagation()}>
+          {/* Each sign drawn on the middle of its light: a typed ×, − or + sits by its font's
+              lines, a little above the middle. */}
           <button className="close" aria-label={t.closeWindow} title={t.closeWindow} onClick={() => away((now) => desk.close(now, win.id))}>
-            ×
+            <svg viewBox="0 0 8 8" aria-hidden="true">
+              <path d="M2 2l4 4M6 2L2 6" />
+            </svg>
           </button>
           <button className="min" aria-label={t.minimise} title={t.minimise} onClick={() => away((now) => desk.minimise(now, win.id))}>
-            −
+            <svg viewBox="0 0 8 8" aria-hidden="true">
+              <path d="M1.5 4h5" />
+            </svg>
           </button>
           <button className="full" aria-label={t.full} title={t.full} onClick={() => change((now) => desk.toggleFull(now, win.id))}>
-            +
+            <svg viewBox="0 0 8 8" aria-hidden="true">
+              <path className="fill" d="M2 2h2.6L2 4.6zM6 6H3.4L6 3.4z" />
+            </svg>
           </button>
         </div>
         <div className="win-title ellipsis">{title}</div>
