@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activate, alongLines, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moved, open, place, pushedInto, snap, spread, stretch, toggleFull, topmost, zoneAt, type Desk } from "./windows";
+import { activate, alongLines, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moved, open, place, pushedInto, snap, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -166,6 +166,24 @@ it("moves both windows put side by side when the line between them is dragged", 
   expect([...alongLines(desk.windows.find((win) => win.id === 1)!, lines)].sort()).toEqual(["bottom-right", "right", "top-right"]);
   expect([...alongLines(desk.windows.find((win) => win.id === 2)!, lines)].sort()).toEqual(["bottom-left", "left", "top-left"]);
   expect(alongLines(desk.windows.find((win) => win.id === 2)!, []).size).toBe(0);
+});
+
+it("puts a window at the top over one in the lower half in the upper half, and all of the space otherwise", () => {
+  let desk = open(open(EMPTY, "/", AREA), "/files", AREA);
+  expect(zoneFor(desk, 2, "full")).toBe("full");
+  desk = snap(desk, 1, "bottom", AREA);
+  expect(zoneFor(desk, 2, "full")).toBe("top");
+  expect(zoneFor(desk, 1, "full")).toBe("full"); // the window in the lower half itself
+  expect(zoneFor(desk, 2, "left")).toBe("left");
+  desk = snap(desk, 2, zoneFor(desk, 2, "full"), AREA);
+  const top = desk.windows.find((win) => win.id === 2)!;
+  expect([top.x, top.y, top.w, top.h, top.full]).toEqual([0, 0, 1200, 400, false]);
+  // The two share the line between them, all across.
+  expect(dividers(desk, AREA)).toEqual([{ axis: "y", at: 400, from: 0, to: 1200 }]);
+  desk = divide(desk, "y", 500, AREA);
+  expect([desk.windows.find((win) => win.id === 2)!.h, desk.windows.find((win) => win.id === 1)!.y]).toEqual([500, 500]);
+  // Put away, the one below no longer holds the top to its upper half.
+  expect(zoneFor(minimise(desk, 1), 3, "full")).toBe("full");
 });
 
 it("moves the quarters and the lower half together across the height", () => {

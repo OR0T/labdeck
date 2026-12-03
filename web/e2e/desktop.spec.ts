@@ -46,13 +46,13 @@ test("applications open in windows, and the one touched last is in front", async
   // It starts with what the address asks for.
   await expect(windows(page)).toHaveCount(1);
   await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
-  await expect(win(page, "터미널").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
+  // The menu bar is the screen's, not the window's.
+  await expect(win(page, "터미널").getByRole("banner", { name: "메뉴 막대" })).toHaveCount(0);
 
   await dock(page).getByRole("button", { name: "서버" }).click();
   await expect(windows(page)).toHaveCount(2);
   await expect(win(page, "서버")).toHaveAttribute("data-front", "true");
   await expect(win(page, "서버").getByRole("heading", { name: "서버" })).toBeVisible();
-  await expect(win(page, "서버").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
   await expect(page).toHaveURL(/\/machine$/);
   await expect(dock(page).getByRole("button", { name: "서버" })).toHaveAttribute("data-open", "true");
   await expect(dock(page).getByRole("button", { name: "파일" })).toHaveAttribute("data-open", "false");
@@ -61,7 +61,6 @@ test("applications open in windows, and the one touched last is in front", async
   await dock(page).getByRole("button", { name: "터미널" }).click();
   await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
   await expect(win(page, "서버")).toHaveAttribute("data-front", "false");
-  await expect(win(page, "터미널").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
 
   // The icon of an application that has a window shows that window, and opens no second one.
   await dock(page).getByRole("button", { name: "서버" }).click();
@@ -192,7 +191,8 @@ test("taken by its bar, a window comes out of filling the space, and goes where 
   await expect(zone).toHaveAttribute("data-zone", "top-right");
   await page.mouse.up();
   now = await box(today);
-  expect([Math.round(now.x + now.width), Math.round(now.y), Math.round(now.height)]).toEqual([Math.round(area.x + area.width), Math.round(area.y), Math.floor(area.height / 2)]);
+  expect([Math.round(now.x + now.width), Math.round(now.y)]).toEqual([Math.round(area.x + area.width), Math.round(area.y)]);
+  expect(Math.abs(now.height - area.height / 2)).toBeLessThanOrEqual(1);
   await grab();
   await to(area.x + area.width / 2, area.y + 1);
   await expect(zone).toHaveAttribute("data-zone", "full");
@@ -250,6 +250,15 @@ test("windows side by side share the line between them; pushed against the botto
   await page.mouse.up();
   const lower = await box(files);
   expect([Math.round(lower.x), Math.round(lower.width), Math.round(lower.y + lower.height)]).toEqual([Math.round(area.x), Math.round(area.width), Math.round(area.y + area.height)]);
+
+  // At the top, with the lower half taken, it takes the upper half over it rather than all of the space.
+  await grab(terminal);
+  await page.mouse.move(area.x + area.width / 2, area.y + 1, { steps: 8 });
+  await expect(page.locator(".snap-zone")).toHaveAttribute("data-zone", "top");
+  await page.mouse.up();
+  const upper = await box(terminal);
+  expect([Math.round(upper.y), Math.round(upper.width), Math.round(upper.y + upper.height)]).toEqual([Math.round(area.y), Math.round(area.width), Math.round(lower.y)]);
+  await expect(page.getByRole("separator", { name: "창 사이 경계" })).toHaveAttribute("aria-orientation", "horizontal");
 
   // Pushed up and to the right at once, it takes that corner's quarter.
   await grab(terminal);
@@ -323,7 +332,7 @@ test("a window is resized by either side and every corner, each shown where it i
   now = await box(today);
   expect([Math.round(now.x - wider.x), Math.round(now.y - wider.y)]).toEqual([30, 20]);
   expect([Math.round(now.x + now.width), Math.round(now.y + now.height)]).toEqual([Math.round(wider.x + wider.width), Math.round(wider.y + wider.height)]);
-  // Never smaller than can be used, and never past the left edge onto the Dock.
+  // Never smaller than can be used, and never past the left edge.
   await dragBy(page, today.getByLabel("크기 바꾸기: 오른쪽", { exact: true }), -2000, 0);
   expect((await box(today)).width).toBeGreaterThanOrEqual(300);
   await dragBy(page, today.getByLabel("크기 바꾸기: 왼쪽", { exact: true }), -2000, 0);
@@ -333,19 +342,18 @@ test("a window is resized by either side and every corner, each shown where it i
   await expect(today.getByLabel("크기 바꾸기: 왼쪽", { exact: true })).toHaveCount(0);
 });
 
-test("a window never goes over the Dock", async ({ lab, signedIn: page }) => {
+test("a window never goes over the Dock, nor past an edge of its space", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const today = win(page, "터미널");
   await dragBy(page, today.getByLabel("크기 바꾸기: 오른쪽 아래"), -400, -300);
-  await dragBy(page, today.locator(".win-title"), -900, 0);
-  const strip = (await dock(page).boundingBox())!;
-  expect(Math.round((await box(today)).x)).toBeGreaterThanOrEqual(Math.round(strip.x + strip.width));
-  // Nor past the other edges: every side stays where it can be taken.
   await dragBy(page, today.locator(".win-title"), 3000, 3000);
   const placed = await box(today);
   const area = (await page.locator(".desk-area").boundingBox())!;
+  const strip = (await dock(page).boundingBox())!;
   expect(Math.round(placed.x + placed.width)).toBeLessThanOrEqual(Math.round(area.x + area.width));
-  expect(Math.round(placed.y + placed.height)).toBeLessThanOrEqual(Math.round(area.y + area.height));
+  expect(Math.round(placed.y + placed.height)).toBeLessThanOrEqual(Math.round(strip.y));
+  await dragBy(page, today.locator(".win-title"), -3000, 0);
+  expect(Math.round((await box(today)).x)).toBeGreaterThanOrEqual(Math.round(area.x));
 });
 
 test("the windows are there again after a reload, and an address opens its window", async ({ lab, signedIn: page }) => {
@@ -560,40 +568,53 @@ test("every icon of the Dock says what it is", async ({ lab, signedIn: page }) =
   for (const name of ["터미널", "파일", "서버", "페이지", "논문", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
 });
 
-test("the Dock stands along the left edge and leaves the bottom of the screen alone", async ({ lab, signedIn: page }) => {
+test("the Dock stands at the bottom: in a row of its own on a touch screen, and with a mouse below the screen until the pointer reaches the bottom edge", async ({ lab, signedIn: page, browser }) => {
   await desktop(lab, page);
+  await box(win(page, "터미널"));
   const screen = page.viewportSize()!;
   const strip = (await dock(page).boundingBox())!;
-  expect(strip.x).toBe(0);
-  expect(strip.width).toBeLessThanOrEqual(72);
-  expect(Math.round(strip.height)).toBe(screen.height);
-  // The windows have everything to its right, down to the bottom edge.
+  expect(Math.abs(strip.x + strip.width / 2 - screen.width / 2)).toBeLessThan(2);
+  expect(strip.y + strip.height).toBeLessThanOrEqual(screen.height);
+  // The windows have the whole width, down to the Dock.
   const area = (await page.locator(".desk-area").boundingBox())!;
-  expect(Math.round(area.x)).toBe(Math.round(strip.width));
-  expect(Math.round(area.y + area.height)).toBe(screen.height);
+  expect([Math.round(area.x), Math.round(area.width)]).toEqual([0, screen.width]);
+  expect(area.y + area.height).toBeLessThanOrEqual(strip.y);
 
-  // It stays where it is under a window that fills the screen, and nothing has to bring it up.
-  const term = win(page, "터미널");
-  await fill(page);
-  await expect(term).toHaveAttribute("data-full", "true");
-  await expect(dock(page).getByRole("button", { name: "서버" })).toBeInViewport();
-  await expect(page.getByRole("button", { name: "Dock 보이기" })).toHaveCount(0);
-  expect((await box(term)).x).toBe(strip.width);
+  // With a mouse the windows have the whole height, and the Dock comes up while the pointer is at the bottom.
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false });
+  try {
+    const mouse = await context.newPage();
+    await lab.signInOneSite(mouse);
+    await mouse.goto(`${lab.oneSite}/files`);
+    await expect(mouse.getByTestId("window")).toHaveCount(1);
+    const shelf = mouse.getByRole("navigation", { name: "Dock" });
+    const top = async () => (await shelf.boundingBox())!.y;
+    await expect.poll(top).toBeGreaterThanOrEqual(900);
+    const space = (await mouse.locator(".desk-area").boundingBox())!;
+    expect(Math.round(space.y + space.height)).toBe(900);
+    await mouse.mouse.move(700, 899);
+    await expect.poll(top).toBeLessThan(900 - 40);
+    // On it, it stays; away from it, it goes down again.
+    await mouse.mouse.move(700, (await top()) + 20, { steps: 4 });
+    await mouse.waitForTimeout(600);
+    expect(await top()).toBeLessThan(900 - 40);
+    await mouse.mouse.move(700, 400);
+    await expect.poll(top).toBeGreaterThanOrEqual(900);
+  } finally {
+    await context.close();
+  }
 });
 
-test("the window in front has the menu bar in its own bar, so the top of the screen is one line", async ({ lab, signedIn: page }) => {
+test("the menu bar is a line of its own along the top, and a window's bar has only its buttons and its title", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const term = win(page, "터미널");
-  await expect(term.getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
+  const placed = await box(term);
   await expect(bar(page)).toHaveCount(1);
-  expect((await box(term)).y).toBe(0);
-  // It goes with whichever window is in front.
-  await dock(page).getByRole("button", { name: "서버" }).click();
-  await expect(win(page, "서버").getByRole("banner", { name: "메뉴 막대" })).toBeVisible();
-  await expect(bar(page)).toHaveCount(1);
-  // With no window left it is a line of its own at the top.
-  await shut(page);
-  await expect(windows(page)).toHaveCount(1);
+  await expect(term.getByRole("banner", { name: "메뉴 막대" })).toHaveCount(0);
+  const top = (await bar(page).boundingBox())!;
+  expect(top.y).toBe(0);
+  expect(placed.y).toBeGreaterThanOrEqual(top.y + top.height - 1);
+  // It stays there with no window left.
   await shut(page);
   await expect(windows(page)).toHaveCount(0);
   await expect(bar(page)).toBeVisible();

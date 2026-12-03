@@ -116,8 +116,9 @@ export const place = (desk: Desk, id: number, rect: Partial<Rect>, area: Area): 
   change(desk, id, (win) => within({ ...win, ...rect, full: false, zone: undefined, was: undefined }, area));
 
 /** A part of the space a window is put in, as Windows does: a half by a side, a quarter by a
- *  corner, all of it by the top. The bottom gives the lower half. */
-export type Zone = "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "bottom" | "full";
+ *  corner, all of it by the top. The bottom gives the lower half, and the top then the upper
+ *  half over it (`top`). */
+export type Zone = "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "top" | "bottom" | "full";
 /** How near an edge of the space the pointer has to be to put a window there. */
 export const EDGE = 8;
 /** How far along a side, from either end, the pointer is at a corner. */
@@ -145,13 +146,20 @@ export function pushedInto(want: Rect, area: Area): Zone | null {
 export function zoneRect(zone: Zone, area: Area, split: Split = HALVES): Rect {
   const [cx, cy] = [Math.round(area.w * split.x), Math.round(area.h * split.y)];
   const right = zone.endsWith("right");
-  const [x, w] = zone === "full" || zone === "bottom" ? [0, area.w] : right ? [cx, area.w - cx] : [0, cx];
+  const [x, w] = zone === "full" || zone === "top" || zone === "bottom" ? [0, area.w] : right ? [cx, area.w - cx] : [0, cx];
   if (zone === "full" || zone === "left" || zone === "right") return { x, y: 0, w, h: area.h };
   const bottom = zone.startsWith("bottom");
   return { x, y: bottom ? cy : 0, w, h: bottom ? area.h - cy : cy };
 }
 
 const rectOf = ({ x, y, w, h }: Rect): Rect => ({ x, y, w, h });
+
+/** The zone a window goes to at an edge, given the others: at the top, while another window has
+ *  the lower half, it takes the upper half over it rather than all of the space. */
+export function zoneFor(desk: Desk, id: number, zone: Zone): Zone {
+  const below = desk.windows.some((win) => win.id !== id && !win.min && !win.full && win.zone === "bottom");
+  return zone === "full" && below ? "top" : zone;
+}
 
 /** Puts a window in a zone. Where it was before is kept once, so one moved from zone to zone
  *  still goes back to where it was first. */
@@ -185,8 +193,8 @@ export function dividers(desk: Desk, area: Area): Divider[] {
   const lower = any("left", "bottom-left") && any("right", "bottom-right");
   if (upper || lower) found.push({ axis: "x", at: cx, from: upper ? 0 : cy, to: lower ? area.h : cy });
   // Between the top and the bottom: on the left, on the right, or both.
-  const left = any("top-left") && any("bottom-left", "bottom");
-  const right = any("top-right") && any("bottom-right", "bottom");
+  const left = any("top-left", "top") && any("bottom-left", "bottom");
+  const right = any("top-right", "top") && any("bottom-right", "bottom");
   if (left || right) found.push({ axis: "y", at: cy, from: left ? 0 : cx, to: right ? area.w : cx });
   return found;
 }

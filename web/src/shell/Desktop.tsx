@@ -92,16 +92,16 @@ interface FrameProps {
   /** Where it is while all windows are shown at once, and what choosing it there does. */
   spot?: Spot;
   onPick: () => void;
-  /** The menu bar, for the window in front. */
-  bar?: ReactNode;
   /** Told the zone the window would go to if it were let go now, while it is dragged. */
   onZone: (zone: desk.Zone | null) => void;
   /** Its handles that lie along a line it shares with the window beside it, which are left out. */
   along: Set<desk.Handle>;
+  /** The zone it goes to at an edge, given the other windows. */
+  settle: (zone: desk.Zone) => desk.Zone;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, along, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
@@ -159,12 +159,14 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, a
           from = { x: Math.round(at[0] - share * size.w) - dx, y: Math.round(at[1] - down) - dy };
           change((now) => desk.lift(now, win.id, at, share, down, area));
           zone = desk.zoneAt(at[0], at[1], area);
+          zone = zone && settle(zone);
         } else {
           // Where the pointer would take it; the space keeps it within, and pushed on past an
           // edge it goes to the zone there, as when the pointer itself is at the edge.
           const want = { x: from.x + dx, y: from.y + dy, ...size };
           change((now) => desk.place(now, win.id, { x: want.x, y: want.y }, area));
-          zone = desk.zoneAt(at[0], at[1], area) ?? desk.pushedInto(want, area);
+          const found = desk.zoneAt(at[0], at[1], area) ?? desk.pushedInto(want, area);
+          zone = found && settle(found);
         }
         onZone(zone);
       },
@@ -180,7 +182,14 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, a
   const away = (then: (now: Desk) => Desk) => leave(frame.current, iconOf(app), () => change(then));
   const resize = (event: ReactPointerEvent, handle: desk.Handle) => {
     const start = { x: win.x, y: win.y, w: win.w, h: win.h };
-    drag(event, (dx, dy) => change((now) => desk.place(now, win.id, desk.stretch(start, handle, dx, dy, area), area)));
+    drag(
+      event,
+      (dx, dy) => {
+        frame.current?.setAttribute("data-dragging", "true");
+        change((now) => desk.place(now, win.id, desk.stretch(start, handle, dx, dy, area), area));
+      },
+      () => frame.current?.removeAttribute("data-dragging"),
+    );
   };
 
   return (
@@ -223,7 +232,6 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, a
           </button>
         </div>
         <div className="win-title ellipsis">{title}</div>
-        {bar}
       </header>
       <div className="win-body shell-main">
         {children}
@@ -362,9 +370,12 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     event.preventDefault();
     const grip = event.currentTarget as HTMLElement;
     grip.setPointerCapture(event.pointerId);
-    const box = space.current.getBoundingClientRect();
+    const room = space.current;
+    const box = room.getBoundingClientRect();
+    room.setAttribute("data-dividing", "true");
     const onMove = (moved: PointerEvent) => change((now) => desk.divide(now, axis, axis === "x" ? moved.clientX - box.left : moved.clientY - box.top, area));
     const onEnd = () => {
+      room.removeAttribute("data-dividing");
       grip.removeEventListener("pointermove", onMove);
       grip.removeEventListener("pointerup", onEnd);
       grip.removeEventListener("pointercancel", onEnd);
@@ -482,12 +493,10 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     },
   ];
 
-  // One line at the top: the window in front carries the menu bar in its own bar. With no
-  // window in front, or with all of them laid out, it is a line of its own.
-  const inWindow = Boolean(top) && !overview;
+  // A line of its own along the top of the screen, as on a Mac.
   const bar = (
-  <header className="menubar" role="banner" aria-label={t.menuBar} data-own={!inWindow} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
-    {!inWindow && <span className="menubar-brand">{strings.appName}</span>}
+  <header className="menubar" role="banner" aria-label={t.menuBar} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+    <span className="menubar-brand">{strings.appName}</span>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
     <span className="spacer" />
     {load && <Menu {...menuOf(loadName)} entries={loadEntries} side="right" />}
@@ -518,14 +527,14 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
 
   return (
     <div className="desk">
-      {!inWindow && bar}
+      {bar}
       <div className="desk-area" ref={space} data-overview={overview} data-moving={moving}>
         {area &&
           loaded &&
           // Always in the order they were opened: a window moved in the page while it is being
           // pressed loses the click. Which is over which is told by `order` alone.
           [...state.windows].sort((one, other) => one.id - other.id).map((win) => (
-            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} bar={inWindow && win === top && bar} onZone={setZone} along={desk.alongLines(win, lines)} onPick={() => {
+            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} onPick={() => {
               showAll(false);
               change((now) => desk.front(now, win.id));
             }}>
@@ -555,6 +564,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           ))}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
+      {/* With a mouse the Dock waits below the screen, and the pointer at the bottom edge brings it up. */}
+      <div className="dock-edge" aria-hidden="true" />
       <nav className="dock" aria-label={t.dock}>
         {APPS.map((app) => (
           <button

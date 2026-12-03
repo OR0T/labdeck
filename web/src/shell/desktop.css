@@ -1,12 +1,13 @@
-/* The desktop: the Dock down the left edge, and beside it the space the windows live in. The
-   bottom edge is left to the device (an iPad has its own Dock there). */
+/* The desktop, as a Mac's: a menu bar along the top, the space the windows live in, and the Dock
+   at the bottom. On a touch screen the Dock has a row of its own; with a mouse it waits below the
+   screen until the pointer reaches the bottom edge, and the windows have the whole height. */
 .desk {
   position: relative;
   height: var(--app-height, 100%);
   padding-top: env(safe-area-inset-top, 0px);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   background: color-mix(in srgb, var(--ink) 7%, var(--bg));
   overflow: hidden;
 }
@@ -21,21 +22,12 @@
   user-select: none;
   -webkit-user-select: none;
 }
-/* A line of its own, while no window is in front. */
-.menubar[data-own="true"] {
-  grid-column: 2;
-  height: 32px;
-  padding: 0 max(14px, env(safe-area-inset-right, 0px)) 0 14px;
+.desk > .menubar {
+  grid-row: 1;
+  height: 28px;
+  padding: 0 max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
   background: var(--surface);
   border-bottom: 1px solid var(--line);
-}
-/* In the bar of the window in front, after its title. */
-.win-bar .menubar {
-  grid-column: 3;
-  justify-self: stretch;
-  gap: 12px;
-  padding-left: 12px;
-  font-size: 12.5px;
 }
 .menubar-brand {
   font-family: var(--font-num);
@@ -163,11 +155,11 @@
 }
 
 .desk-area {
-  grid-column: 2;
+  grid-column: 1;
   grid-row: 2;
   min-height: 0;
   position: relative;
-  /* What stands outside a window's edge is cut at the Dock; clip, so that the space never scrolls. */
+  /* What stands outside a window's edge is cut at the edge of the space, which never scrolls. */
   overflow: clip;
 }
 
@@ -184,6 +176,20 @@
 }
 .win[hidden] {
   display: none;
+}
+/* Put in a zone, filling the space or given its size back, a window slides to its new place;
+   while the hand moves it, its size or the line beside it, it follows the hand at once. */
+.win {
+  transition:
+    box-shadow 200ms ease,
+    left 220ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    top 220ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    width 220ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    height 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+.win[data-dragging],
+.desk-area[data-dividing] .win {
+  transition: box-shadow 200ms ease;
 }
 .win[data-front="true"] {
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -452,18 +458,51 @@
 
 /* The Dock. */
 .dock {
-  grid-column: 1;
-  grid-row: 1 / -1;
-  width: calc(64px + env(safe-area-inset-left, 0px));
-  padding: 8px 4px 8px calc(4px + env(safe-area-inset-left, 0px));
+  grid-row: 3;
+  justify-self: center;
+  max-width: calc(100% - 16px);
+  margin: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  padding: 5px 6px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
-  overflow-y: auto;
+  gap: 2px;
+  overflow-x: auto;
   scrollbar-width: none;
-  background: var(--surface);
-  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+}
+.dock-edge {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .dock {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    z-index: 10000;
+    translate: -50% calc(100% + 12px);
+    transition: translate 200ms ease 300ms;
+  }
+  /* The last line of the screen, which the pointer reaches by going down as far as it goes. */
+  .dock-edge {
+    display: block;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    z-index: 9999;
+  }
+  .dock-edge:hover + .dock,
+  .dock:hover,
+  .dock:focus-within {
+    translate: -50% 0;
+    transition-delay: 0ms;
+  }
 }
 .dock button {
   position: relative;
@@ -500,16 +539,16 @@
   line-height: 1;
   white-space: nowrap;
 }
-/* A window of it is open. */
+/* A window of it is open: a dot under it. */
 .dock button::after {
   content: "";
   position: absolute;
-  left: 1px;
-  top: 50%;
-  width: 3px;
-  height: 14px;
-  margin-top: -7px;
-  border-radius: 2px;
+  left: 50%;
+  bottom: 0;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
   background: var(--ink);
   opacity: 0;
   transition: opacity 200ms ease;
@@ -518,6 +557,7 @@
   opacity: 0.55;
 }
 @media (prefers-reduced-motion: reduce) {
+  .dock,
   .dock button,
   .win {
     transition: none;
