@@ -11,7 +11,7 @@ export const strings = {
     minimise: "최소화",
     full: "전체 화면",
     resize: "크기 바꾸기",
-    sides: { left: "왼쪽", right: "오른쪽", "top-left": "왼쪽 위", "top-right": "오른쪽 위", "bottom-left": "왼쪽 아래", "bottom-right": "오른쪽 아래" },
+    sides: { left: "왼쪽", right: "오른쪽", top: "위", bottom: "아래", "top-left": "왼쪽 위", "top-right": "오른쪽 위", "bottom-left": "왼쪽 아래", "bottom-right": "오른쪽 아래" },
     waiting: (count: number) => `답을 기다리는 세션 ${count}개`,
     windowMenu: "창",
     newWindow: "새 창",

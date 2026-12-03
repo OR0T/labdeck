@@ -28,11 +28,13 @@ const t = strings.desktop;
 const HOME: Record<App, string> = { terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", settings: "/settings" };
 const APPS = Object.keys(HOME) as App[];
 /** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
-const EDGE = 6;
+/** How far the pointer goes before a window in a zone, or filling the space, is taken out of it:
+ *  less is a click, and a double click fills it or gives it back its size. */
+const LIFT = 5;
 /** What the review tools have open is asked for this often, for search. */
 const TOOLS_EVERY_MS = 10_000;
 /** Where a window that is not full can be taken to change its size. */
-const HANDLES: desk.Handle[] = ["left", "right", "top-left", "top-right", "bottom-left", "bottom-right"];
+const HANDLES: desk.Handle[] = ["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"];
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
@@ -90,10 +92,12 @@ interface FrameProps {
   onPick: () => void;
   /** The menu bar, for the window in front. */
   bar?: ReactNode;
+  /** Told the zone the window would go to if it were let go now, while it is dragged. */
+  onZone: (zone: desk.Zone | null) => void;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, bar, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
@@ -105,36 +109,59 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, children 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
 
-  /** Follows the pointer from where it went down until it is let go. */
-  const drag = (event: ReactPointerEvent, each: (dx: number, dy: number) => void, end?: (x: number, y: number) => void) => {
+  /** Follows the pointer from where it went down until it is let go; `each` is told how far it
+   *  went and where it is. `end` hears of a pointer let go, and of one taken away as `null`. */
+  const drag = (event: ReactPointerEvent, each: (dx: number, dy: number, x: number, y: number) => void, end?: (at: [number, number] | null) => void) => {
     if (event.button !== 0 || (event.target as Element).closest("button")) return;
     event.preventDefault();
     const grip = event.currentTarget as HTMLElement;
     grip.setPointerCapture(event.pointerId);
     const [x0, y0] = [event.clientX, event.clientY];
-    const onMove = (moved: PointerEvent) => each(moved.clientX - x0, moved.clientY - y0);
+    const onMove = (moved: PointerEvent) => each(moved.clientX - x0, moved.clientY - y0, moved.clientX, moved.clientY);
     const onEnd = (ended: PointerEvent) => {
       grip.removeEventListener("pointermove", onMove);
       grip.removeEventListener("pointerup", onEnd);
       grip.removeEventListener("pointercancel", onEnd);
-      if (ended.type === "pointerup") end?.(ended.clientX, ended.clientY);
+      end?.(ended.type === "pointerup" ? [ended.clientX, ended.clientY] : null);
     };
     grip.addEventListener("pointermove", onMove);
     grip.addEventListener("pointerup", onEnd);
     grip.addEventListener("pointercancel", onEnd);
   };
+  /** Taken by its title bar, as on Windows: a window in a zone or filling the space comes out
+   *  at its own size under the pointer, and let go at an edge it goes to the zone shown there. */
   const move = (event: ReactPointerEvent) => {
-    if (win.full) return;
-    const { x, y } = win;
+    const space = frame.current?.parentElement?.getBoundingClientRect();
+    const own = frame.current?.getBoundingClientRect();
+    if (!space || !own) return;
+    const share = (event.clientX - own.left) / own.width;
+    const down = event.clientY - own.top;
+    const inSpace = (x: number, y: number): [number, number] => [x - space.left, y - space.top];
+    /** Where the window is when the pointer is where it went down; none until it is taken out. */
+    let from = desk.liftable(win, area) ? null : { x: win.x, y: win.y };
+    let dragged = false;
     drag(
       event,
-      (dx, dy) => change((now) => desk.place(now, win.id, { x: x + dx, y: y + dy }, area)),
-      (px, py) => {
-        const space = frame.current?.parentElement?.getBoundingClientRect();
-        if (!space) return;
-        if (py - space.top <= EDGE) change((now) => desk.toggleFull(now, win.id));
-        else if (px - space.left <= EDGE) change((now) => desk.snap(now, win.id, "left", area));
-        else if (space.right - px <= EDGE) change((now) => desk.snap(now, win.id, "right", area));
+      (dx, dy, x, y) => {
+        if (!dragged && Math.hypot(dx, dy) < LIFT) return;
+        dragged = true;
+        frame.current?.setAttribute("data-dragging", "true");
+        const at = inSpace(x, y);
+        if (!from) {
+          const { w } = desk.floating(win, area);
+          from = { x: Math.round(at[0] - share * w) - dx, y: Math.round(at[1] - down) - dy };
+          change((now) => desk.lift(now, win.id, at, share, down, area));
+        } else {
+          const { x: fx, y: fy } = from;
+          change((now) => desk.place(now, win.id, { x: fx + dx, y: fy + dy }, area));
+        }
+        onZone(desk.zoneAt(at[0], at[1], area));
+      },
+      (end) => {
+        frame.current?.removeAttribute("data-dragging");
+        onZone(null);
+        const zone = end && dragged && desk.zoneAt(...inSpace(...end), area);
+        if (zone) change((now) => desk.snap(now, win.id, zone, area));
       },
     );
   };
@@ -291,6 +318,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     return () => window.removeEventListener("keydown", key);
   }, [overview]);
   const spots = overview && area ? desk.spread(state.windows, area) : null;
+  /** Where the window being dragged would go if it were let go now. */
+  const [zone, setZone] = useState<desk.Zone | null>(null);
 
   const [searching, setSearching] = useState(false);
   const [papers, setPapers] = useState<Library["papers"]>([]);
@@ -443,7 +472,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           // Always in the order they were opened: a window moved in the page while it is being
           // pressed loses the click. Which is over which is told by `order` alone.
           [...state.windows].sort((one, other) => one.id - other.id).map((win) => (
-            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} bar={inWindow && win === top && bar} onPick={() => {
+            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} bar={inWindow && win === top && bar} onZone={setZone} onPick={() => {
               showAll(false);
               change((now) => desk.front(now, win.id));
             }}>
@@ -452,6 +481,10 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
               </Place>
             </Frame>
           ))}
+        {zone && area && (
+          // Over the other windows and under the one being dragged, which is in front.
+          <div className="snap-zone" data-zone={zone} aria-hidden="true" style={(({ x, y, w, h }) => ({ left: x, top: y, width: w, height: h, zIndex: state.windows.length - 1 }))(desk.zoneRect(zone, area))} />
+        )}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
       <nav className="dock" aria-label={t.dock}>

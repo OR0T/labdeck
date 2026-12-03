@@ -123,8 +123,9 @@
   }
   .review-frame > .review-tabs:hover,
   .review-frame > .review-tabs:has(:focus-visible),
-  /* In a window, its title bar, which names the document, opens them too; its menus do not. */
-  .win:has(> .win-bar:hover):not(:has(> .win-bar .menubar:hover)) .review-frame > .review-tabs {
+  /* In a window, its title bar, which names the document, opens them too; its menus do not, nor
+     does the bar while the window is dragged by it. */
+  .win:not([data-dragging]):has(> .win-bar:hover):not(:has(> .win-bar .menubar:hover)) .review-frame > .review-tabs {
     clip-path: inset(0 0 -12px 0);
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent);
     transition-delay: 0.1s;

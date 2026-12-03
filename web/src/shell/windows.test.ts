@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activate, appOf, close, EMPTY, fit, front, minimise, moved, open, place, snap, spread, stretch, toggleFull, topmost, type Desk } from "./windows";
+import { activate, appOf, close, EMPTY, fit, front, lift, liftable, minimise, moved, open, place, snap, spread, stretch, toggleFull, topmost, zoneAt, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -109,6 +109,51 @@ it("takes half the screen when dropped at an edge", () => {
   const [left, right] = [desk.windows.find((win) => win.id === 1)!, desk.windows.find((win) => win.id === 2)!];
   expect([left.x, left.y, left.w, left.h]).toEqual([0, 0, 600, 800]);
   expect([right.x, right.y, right.w, right.h]).toEqual([600, 0, 600, 800]);
+});
+
+it("knows the zone under the pointer: a side, a corner, the top, or none", () => {
+  expect(zoneAt(600, 400, AREA)).toBeNull();
+  expect(zoneAt(3, 400, AREA)).toBe("left");
+  expect(zoneAt(-40, 400, AREA)).toBe("left"); // over the Dock
+  expect(zoneAt(1198, 400, AREA)).toBe("right");
+  expect(zoneAt(2, 20, AREA)).toBe("top-left");
+  expect(zoneAt(1199, 790, AREA)).toBe("bottom-right");
+  expect(zoneAt(600, 2, AREA)).toBe("full");
+});
+
+it("puts a window in a quarter by a corner, and back where it was when taken out", () => {
+  let desk = place(open(EMPTY, "/", AREA), 1, { x: 100, y: 50, w: 500, h: 400 }, AREA);
+  desk = snap(desk, 1, "top-right", AREA);
+  let win = desk.windows[0];
+  expect([win.x, win.y, win.w, win.h, win.zone]).toEqual([600, 0, 600, 400, "top-right"]);
+  // From one zone to another, it still goes back to where it was first.
+  desk = snap(desk, 1, "left", AREA);
+  expect(desk.windows[0].was).toEqual({ x: 100, y: 50, w: 500, h: 400 });
+  expect(liftable(desk.windows[0], AREA)).toBe(true);
+  // Taken by its bar 100 px in at the middle of its width, it has its size back under the pointer there.
+  desk = lift(desk, 1, [300, 100], 0.5, 10, AREA);
+  win = desk.windows[0];
+  expect([win.x, win.y, win.w, win.h, win.zone, win.was]).toEqual([50, 90, 500, 400, undefined, undefined]);
+});
+
+it("takes a window that only ever filled the space out at two thirds of it", () => {
+  let desk = open(EMPTY, "/", AREA);
+  expect(liftable(desk.windows[0], AREA)).toBe(true);
+  desk = lift(desk, 1, [600, 10], 0.5, 10, AREA);
+  const win = desk.windows[0];
+  expect([win.w, win.h, win.x, win.y]).toEqual([800, 533, 200, 0]);
+  expect(liftable(win, AREA)).toBe(false);
+  // Filling the screen, it comes out at the size it keeps.
+  desk = lift(toggleFull(place(desk, 1, { x: 10, y: 10, w: 400, h: 300 }, AREA), 1), 1, [600, 10], 0.25, 5, AREA);
+  expect([desk.windows[0].w, desk.windows[0].h, desk.windows[0].full]).toEqual([400, 300, false]);
+});
+
+it("keeps a window in its zone when the space changes, until it is moved by hand", () => {
+  let desk = snap(open(EMPTY, "/", AREA), 1, "bottom-left", AREA);
+  desk = fit(desk, { w: 1000, h: 600 }, AREA);
+  expect([desk.windows[0].x, desk.windows[0].y, desk.windows[0].w, desk.windows[0].h]).toEqual([0, 300, 500, 300]);
+  desk = place(desk, 1, { x: 20 }, { w: 1000, h: 600 });
+  expect([desk.windows[0].zone, desk.windows[0].was]).toEqual([undefined, undefined]);
 });
 
 it("remembers where a window has gone", () => {

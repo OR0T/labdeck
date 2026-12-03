@@ -15,6 +15,10 @@ export interface Win {
   min: boolean;
   /** Fills the screen; `x` to `h` keep the size to come back to. */
   full: boolean;
+  /** Put in a half or a quarter of the space by dropping it at an edge; `x` to `h` are that part. */
+  zone?: Zone;
+  /** Where it was before it was put in a zone, to go back to when it is taken out. */
+  was?: Rect;
 }
 
 export interface Desk {
@@ -58,8 +62,8 @@ function within(win: Win, area: Area): Win {
 }
 
 /** Where a window can be taken to change its size. */
-export type Handle = "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
-type Rect = Pick<Win, "x" | "y" | "w" | "h">;
+export type Handle = "left" | "right" | "top" | "bottom" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+export type Rect = Pick<Win, "x" | "y" | "w" | "h">;
 
 /** `start` with the edges of `handle` moved by the pointer; the edges across from them stay where they were. */
 export function stretch(start: Rect, handle: Handle, dx: number, dy: number, area: Area): Rect {
@@ -98,12 +102,72 @@ export const minimise = (desk: Desk, id: number): Desk => change(desk, id, (win)
 
 export const toggleFull = (desk: Desk, id: number): Desk => change(desk, id, (win) => ({ ...win, full: !win.full }));
 
-export const place = (desk: Desk, id: number, rect: Partial<Pick<Win, "x" | "y" | "w" | "h">>, area: Area): Desk =>
-  change(desk, id, (win) => within({ ...win, ...rect, full: false }, area));
+/** Moved or sized by hand: it is a window of its own again, in no zone. */
+export const place = (desk: Desk, id: number, rect: Partial<Rect>, area: Area): Desk =>
+  change(desk, id, (win) => within({ ...win, ...rect, full: false, zone: undefined, was: undefined }, area));
 
-export function snap(desk: Desk, id: number, side: "left" | "right", area: Area): Desk {
-  const half = Math.floor(area.w / 2);
-  return change(desk, id, (win) => ({ ...win, full: false, x: side === "left" ? 0 : half, y: 0, w: side === "left" ? half : area.w - half, h: area.h }));
+/** A part of the space a window is put in, as Windows does: a half by a side, a quarter by a
+ *  corner, all of it by the top. */
+export type Zone = "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "full";
+/** How near an edge of the space the pointer has to be to put a window there. */
+export const EDGE = 8;
+/** How far along a side, from either end, a corner reaches: a share of the height. */
+const CORNER = 0.2;
+
+/** The zone the pointer is at, as a point in the space; past an edge counts as at it. */
+export function zoneAt(x: number, y: number, area: Area): Zone | null {
+  const side = x <= EDGE ? "left" : x >= area.w - EDGE ? "right" : null;
+  const corner = Math.max(48, area.h * CORNER);
+  if (side) return y <= corner ? `top-${side}` : y >= area.h - corner ? `bottom-${side}` : side;
+  return y <= EDGE ? "full" : null;
+}
+
+/** The part of the space a zone is. */
+export function zoneRect(zone: Zone, area: Area): Rect {
+  const [halfW, halfH] = [Math.floor(area.w / 2), Math.floor(area.h / 2)];
+  const right = zone.endsWith("right");
+  const x = right ? halfW : 0;
+  const w = zone === "full" ? area.w : right ? area.w - halfW : halfW;
+  if (zone === "full" || zone === "left" || zone === "right") return { x, y: 0, w, h: area.h };
+  const bottom = zone.startsWith("bottom");
+  return { x, y: bottom ? halfH : 0, w, h: bottom ? area.h - halfH : halfH };
+}
+
+const rectOf = ({ x, y, w, h }: Rect): Rect => ({ x, y, w, h });
+
+/** Puts a window in a zone. Where it was before is kept once, so one moved from zone to zone
+ *  still goes back to where it was first. */
+export function snap(desk: Desk, id: number, zone: Zone, area: Area): Desk {
+  return change(desk, id, (win) => {
+    if (zone === "full") return { ...win, full: true };
+    const was = win.was ?? rectOf(win);
+    return { ...win, full: false, zone, was, ...zoneRect(zone, area) };
+  });
+}
+
+/** How much of the space a window that only ever had all of it takes when taken out. */
+const FLOATING = 2 / 3;
+
+/** The size a window has when it is taken out of a zone or out of filling the space. */
+export function floating(win: Win, area: Area): Pick<Rect, "w" | "h"> {
+  const kept = win.was ?? win;
+  if (kept.w < area.w || kept.h < area.h) return { w: kept.w, h: kept.h };
+  return { w: Math.round(area.w * FLOATING), h: Math.round(area.h * FLOATING) };
+}
+
+/** Whether taking it by its title bar takes it out first: it fills the space, or a zone of it. */
+export const liftable = (win: Win, area: Area) => win.full || win.zone !== undefined || (win.w >= area.w && win.h >= area.h);
+
+/**
+ * Taken by its title bar out of a zone or out of filling the space, a window gets back the size
+ * it had, with the pointer `at` (a point in the space) on its bar where it was: at `share` of the
+ * width and `down` below the top.
+ */
+export function lift(desk: Desk, id: number, at: [number, number], share: number, down: number, area: Area): Desk {
+  return change(desk, id, (win) => {
+    const { w, h } = floating(win, area);
+    return within({ ...win, full: false, zone: undefined, was: undefined, w, h, x: Math.round(at[0] - share * w), y: Math.round(at[1] - down) }, area);
+  });
 }
 
 export function moved(desk: Desk, id: number, path: string): Desk {
@@ -117,10 +181,13 @@ export function activate(desk: Desk, app: App, home: string, area: Area): Desk {
   return topmost(desk) === own ? minimise(desk, own.id) : front(desk, own.id);
 }
 
-/** The space changed: every window stays within reach, and one that had all of `was` has all of it again. */
+/** The space changed: every window stays within reach, one that had all of `was` has all of it
+ *  again, and one in a zone has that zone of the new space. */
 export const fit = (desk: Desk, area: Area, was?: Area): Desk => ({
   ...desk,
-  windows: desk.windows.map((win) => within(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area)),
+  windows: desk.windows.map((win) =>
+    win.zone ? { ...win, ...zoneRect(win.zone, area) } : within(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area),
+  ),
 });
 
 export interface Spot {

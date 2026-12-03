@@ -138,6 +138,72 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   await expect(dock(page).getByRole("button", { name: "터미널" })).toHaveAttribute("data-open", "false");
 });
 
+test("taken by its bar, a window comes out of filling the space, and goes where the edge it is let go at shows", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const today = win(page, "터미널");
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  const zone = page.locator(".snap-zone");
+  const half = Math.floor(area.width / 2);
+  const grab = async () => {
+    await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+    const at = (await today.locator(".win-title").boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+  };
+  const to = (x: number, y: number) => page.mouse.move(x, y, { steps: 8 });
+
+  // It opened with all of the space; pulled down, it comes out at two thirds of it, still under the pointer.
+  await grab();
+  await to(area.x + area.width / 2, area.y + 200);
+  await page.mouse.up();
+  const lifted = await box(today);
+  expect(Math.round(lifted.width)).toBe(Math.round((area.width * 2) / 3));
+  expect(lifted.x).toBeLessThan(area.x + area.width / 2);
+  expect(lifted.x + lifted.width).toBeGreaterThan(area.x + area.width / 2);
+
+  // At the left side the half it would take is shown, and let go there it takes it.
+  await grab();
+  await to(area.x + 2, area.y + area.height / 2);
+  await expect(zone).toHaveAttribute("data-zone", "left");
+  await page.mouse.up();
+  await expect(zone).toHaveCount(0);
+  let now = await box(today);
+  expect([Math.round(now.x), Math.round(now.y), Math.round(now.width), Math.round(now.height)]).toEqual([Math.round(area.x), Math.round(area.y), half, Math.round(area.height)]);
+
+  // Taken out of it, it has its own size again.
+  await grab();
+  await to(area.x + area.width / 2, area.y + 150);
+  await page.mouse.up();
+  now = await box(today);
+  expect([Math.round(now.width), Math.round(now.height)]).toEqual([Math.round(lifted.width), Math.round(lifted.height)]);
+
+  // A corner gives a quarter; the top gives all of the space.
+  await grab();
+  await to(area.x + area.width - 1, area.y + 4);
+  await expect(zone).toHaveAttribute("data-zone", "top-right");
+  await page.mouse.up();
+  now = await box(today);
+  expect([Math.round(now.x + now.width), Math.round(now.y), Math.round(now.height)]).toEqual([Math.round(area.x + area.width), Math.round(area.y), Math.floor(area.height / 2)]);
+  await grab();
+  await to(area.x + area.width / 2, area.y + 1);
+  await expect(zone).toHaveAttribute("data-zone", "full");
+  await page.mouse.up();
+  await expect(today).toHaveAttribute("data-full", "true");
+
+  // Filling the space it is pulled down to its own size again, as on Windows.
+  await grab();
+  await to(area.x + area.width / 2, area.y + 160);
+  await page.mouse.up();
+  await expect(today).toHaveAttribute("data-full", "false");
+  now = await box(today);
+  expect([Math.round(now.width), Math.round(now.height)]).toEqual([Math.round(lifted.width), Math.round(lifted.height)]);
+
+  // A click on the bar is no drag: it moves nothing, even with the window at the top.
+  const before = await box(today);
+  await today.locator(".win-title").click();
+  expect(await box(today)).toEqual(before);
+});
+
 test("a window is resized by either side and every corner, each shown where it is taken", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const today = win(page, "터미널");
@@ -147,7 +213,7 @@ test("a window is resized by either side and every corner, each shown where it i
   await dragBy(page, today.locator(".win-title"), 150, 100);
   const start = await box(today);
   // Each place that resizes it is drawn, and says by its pointer which way it goes.
-  const cursors: Record<string, string> = { 왼쪽: "ew-resize", 오른쪽: "ew-resize", "왼쪽 위": "nwse-resize", "오른쪽 아래": "nwse-resize", "오른쪽 위": "nesw-resize", "왼쪽 아래": "nesw-resize" };
+  const cursors: Record<string, string> = { 왼쪽: "ew-resize", 오른쪽: "ew-resize", 위: "ns-resize", 아래: "ns-resize", "왼쪽 위": "nwse-resize", "오른쪽 아래": "nwse-resize", "오른쪽 위": "nesw-resize", "왼쪽 아래": "nesw-resize" };
   for (const [where, cursor] of Object.entries(cursors)) {
     const handle = today.getByLabel(`크기 바꾸기: ${where}`, { exact: true });
     await expect(handle).toBeVisible();
@@ -165,6 +231,15 @@ test("a window is resized by either side and every corner, each shown where it i
   const wider = await box(today);
   expect(Math.round(wider.width - now.width)).toBe(40);
   expect(Math.round(wider.x)).toBe(Math.round(now.x));
+  // The top and the bottom move theirs alone.
+  await dragBy(page, today.getByLabel("크기 바꾸기: 위", { exact: true }), 0, 30);
+  now = await box(today);
+  expect([Math.round(now.y - wider.y), Math.round(now.y + now.height), Math.round(now.width)]).toEqual([30, Math.round(wider.y + wider.height), Math.round(wider.width)]);
+  await dragBy(page, today.getByLabel("크기 바꾸기: 아래", { exact: true }), 0, -20);
+  now = await box(today);
+  expect(Math.round(now.height)).toBe(Math.round(wider.height - 50));
+  await dragBy(page, today.getByLabel("크기 바꾸기: 위", { exact: true }), 0, -30);
+  await dragBy(page, today.getByLabel("크기 바꾸기: 아래", { exact: true }), 0, 20);
   // The upper left corner moves both of its edges.
   await dragBy(page, today.getByLabel("크기 바꾸기: 왼쪽 위"), 30, 20);
   now = await box(today);
