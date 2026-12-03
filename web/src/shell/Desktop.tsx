@@ -19,6 +19,7 @@ import { Menu, type Entry } from "./Menu";
 import { arrive, DURATION, leave } from "./motion";
 import { Search, type Found } from "./Search";
 import * as desk from "./windows";
+import { chosenWallpaper, onWallpaper, wallpaperVersion } from "./wallpaper";
 import { appOf, type App, type Area, type Desk, type Spot, type Win } from "./windows";
 import "../session/session.css";
 import "./desktop.css";
@@ -321,9 +322,9 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     if (!area || !loaded) return;
     change((now) => {
-      // The bare address asks for nothing in particular once there are windows, and for the sessions before.
-      if (asked === "/" && now.windows.length > 0) return now;
-      const wanted = asked === "/" ? HOME.terminal : asked;
+      // The bare address asks for nothing: the desktop is its wallpaper and what was left open.
+      if (asked === "/") return now;
+      const wanted = asked;
       const there = desk.last(now.windows, (win) => win.path === wanted);
       return there ? desk.front(now, there.id) : desk.open(now, wanted, area);
     });
@@ -361,6 +362,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const spots = overview && area ? desk.spread(state.windows, area) : null;
   /** Where the window being dragged would go if it were let go now. */
   const [zone, setZone] = useState<desk.Zone | null>(null);
+  const [wallpaper, setWallpaper] = useState(() => ({ choice: chosenWallpaper(), version: wallpaperVersion() }));
+  useEffect(() => onWallpaper(() => setWallpaper({ choice: chosenWallpaper(), version: wallpaperVersion() })), []);
   const lines = area ? desk.dividers(state, area) : [];
   /** The highest of the windows in zones, which the lines between them go just over. */
   const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && !win.min ? index + 1 : 0)));
@@ -528,7 +531,14 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   return (
     <div className="desk">
       {bar}
-      <div className="desk-area" ref={space} data-overview={overview} data-moving={moving}>
+      <div
+        className="desk-area"
+        ref={space}
+        data-overview={overview}
+        data-moving={moving}
+        data-wallpaper={wallpaper.choice}
+        style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined}
+      >
         {area &&
           loaded &&
           // Always in the order they were opened: a window moved in the page while it is being

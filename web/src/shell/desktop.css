@@ -154,6 +154,29 @@
   border-top: 1px solid var(--line);
 }
 
+/* The wallpaper, behind the windows: labdeck's own are drawn, the one put up is a picture. */
+.desk-area {
+  background: center / cover no-repeat;
+}
+.desk-area[data-wallpaper="dusk"] {
+  background-image:
+    radial-gradient(ellipse 70% 60% at 18% 22%, #4b5aa0 0%, transparent 65%),
+    radial-gradient(ellipse 60% 55% at 82% 28%, #9a5a8c 0%, transparent 60%),
+    radial-gradient(ellipse 90% 60% at 50% 105%, #e0915a 0%, transparent 62%),
+    linear-gradient(180deg, #1d2140 0%, #3a2c4a 60%, #5a3a45 100%);
+}
+.desk-area[data-wallpaper="sea"] {
+  background-image:
+    radial-gradient(ellipse 80% 60% at 25% 15%, #3fb8a9 0%, transparent 60%),
+    radial-gradient(ellipse 70% 70% at 85% 80%, #1f6fa8 0%, transparent 65%),
+    linear-gradient(160deg, #0f3b4a 0%, #0b2233 100%);
+}
+.desk-area[data-wallpaper="mist"] {
+  background-image:
+    radial-gradient(ellipse 70% 60% at 20% 25%, #e8e2f4 0%, transparent 65%),
+    radial-gradient(ellipse 70% 60% at 80% 75%, #d6e8ef 0%, transparent 65%),
+    linear-gradient(170deg, #f3efe8 0%, #dfe4ea 100%);
+}
 .desk-area {
   grid-column: 1;
   grid-row: 2;

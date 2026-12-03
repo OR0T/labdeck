@@ -3,6 +3,7 @@ import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, readPref, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
 import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
+import { chooseWallpaper, chosenWallpaper, putUp, WALLPAPERS, type Wallpaper } from "../shell/wallpaper";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
 import { Authenticator, Outside } from "./Authenticator";
@@ -18,6 +19,8 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [shape, setShape] = useState<Design>(design);
   const layout = useSyncExternalStore(onLayout, chosenLayout);
   const [terminalLook, setTerminalLook] = useState<TerminalTheme>(terminalTheme);
+  const [wallpaper, setWallpaper] = useState<Wallpaper>(chosenWallpaper);
+  const [wallpaperError, setWallpaperError] = useState("");
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [error, setError] = useState("");
@@ -190,6 +193,49 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
             ))}
           </select>
         </label>
+        {/* Behind the windows of the desktop. */}
+        <div className="row">
+          <span style={{ fontWeight: 700 }}>{t.wallpaper}</span>
+          <span className="row-end">
+            <select
+              aria-label={t.wallpaper}
+              value={wallpaper}
+              onChange={(e) => {
+                setWallpaper(e.target.value as Wallpaper);
+                chooseWallpaper(e.target.value as Wallpaper);
+              }}
+            >
+              {WALLPAPERS.map((value) => (
+                <option key={value} value={value}>
+                  {t.wallpapers[value]}
+                </option>
+              ))}
+            </select>
+            <label className="btn">
+              {t.putUp}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setWallpaperError("");
+                  putUp(file).then(
+                    () => setWallpaper("image"),
+                    (failed) => setWallpaperError(failed instanceof ApiError ? failed.message : String(failed)),
+                  );
+                }}
+              />
+            </label>
+          </span>
+        </div>
+        {wallpaperError && (
+          <p className="notice bad" role="alert">
+            {wallpaperError}
+          </p>
+        )}
       </div>
 
       <p className="group-label">{t.terminal}</p>

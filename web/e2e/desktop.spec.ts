@@ -33,12 +33,41 @@ async function box(window: Locator) {
   return (await window.boundingBox())!;
 }
 
-async function desktop(lab: Lab, page: Page, path = "/") {
+/** The desktop with the sessions' window open, unless another address is given. */
+async function desktop(lab: Lab, page: Page, path = "/sessions") {
   await page.goto(lab.url);
   await page.evaluate(() => localStorage.setItem("labdeck.layout", '"desktop"'));
   await page.goto(`${lab.url}${path}`);
   await expect(dock(page)).toBeVisible();
 }
+
+test("the bare address is the wallpaper alone, which Settings chooses or takes from a picture put up", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page, "/");
+  const space = page.locator(".desk-area");
+  await expect(space).toHaveAttribute("data-wallpaper", "dusk");
+  await expect(windows(page)).toHaveCount(0);
+  expect(await space.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain("gradient");
+
+  await dock(page).getByRole("button", { name: "설정" }).click();
+  const settings = win(page, "설정");
+  await settings.getByRole("combobox", { name: "배경화면" }).selectOption("sea");
+  await expect(space).toHaveAttribute("data-wallpaper", "sea");
+  // A picture put up is the account's, and is shown at once.
+  await settings.locator('input[type="file"]').setInputFiles({
+    name: "beach.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64"),
+  });
+  await expect(space).toHaveAttribute("data-wallpaper", "image");
+  await expect(settings.getByRole("combobox", { name: "배경화면" })).toHaveValue("image");
+  expect(await space.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain("/api/wallpaper");
+  const picture = await page.request.get(`${lab.url}/api/wallpaper`);
+  expect([picture.status(), picture.headers()["content-type"]]).toEqual([200, "image/png"]);
+  // Not a picture: said so, and the wallpaper stays.
+  await settings.locator('input[type="file"]').setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a picture") });
+  await expect(settings.getByRole("alert")).toContainText("이미지만");
+  await expect(space).toHaveAttribute("data-wallpaper", "image");
+});
 
 test("applications open in windows, and the one touched last is in front", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
@@ -396,7 +425,8 @@ test("the windows are the account's: another device finds them as they were left
   const context = await browser.newContext({ viewport: page.viewportSize()! });
   const other = await context.newPage();
   await lab.signIn(other);
-  await desktop(lab, other);
+  // The bare address asks for nothing, so what is in front is as it was left.
+  await desktop(lab, other, "/");
   await expect(windows(other)).toHaveCount(2);
   await expect(win(other, "서버")).toHaveAttribute("data-front", "true");
   const found = await box(win(other, "서버"));
@@ -554,8 +584,9 @@ test("a wide screen is a desktop from the start, and the side menu can be had in
   await lab.signIn(page);
   await page.goto(lab.url);
   await expect(dock(page)).toBeVisible();
-  // It starts with the sessions; there is no screen before them.
-  await expect(win(page, "터미널").getByRole("heading", { name: "세션" })).toBeVisible();
+  // It starts with the wallpaper alone, as a Mac's desktop does; the Dock opens the applications.
+  await expect(page.locator(".desk-area")).toHaveAttribute("data-wallpaper", "dusk");
+  await expect(windows(page)).toHaveCount(0);
   await dock(page).getByRole("button", { name: "설정" }).click();
   await win(page, "설정").getByRole("combobox", { name: "화면 구성" }).selectOption("classic");
   await expect(dock(page)).toHaveCount(0);
