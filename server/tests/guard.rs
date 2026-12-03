@@ -100,7 +100,7 @@ async fn responses_carry_security_headers() {
     // The web build inlines small font files as data: addresses.
     assert!(headers["content-security-policy"].to_str().unwrap().contains("font-src 'self' data:"));
     // The review servers on other loopback ports are opened inside the app.
-    assert!(headers["content-security-policy"].to_str().unwrap().contains("frame-src 'self' http://localhost:* http://127.0.0.1:* http://*.localhost:*;"));
+    assert!(headers["content-security-policy"].to_str().unwrap().contains("frame-src 'self' blob: http://localhost:* http://127.0.0.1:* http://*.localhost:*;"));
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert_eq!(headers["referrer-policy"], "no-referrer");
 }
