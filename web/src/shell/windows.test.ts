@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { activate, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moved, open, place, pushedInto, snap, spread, stretch, toggleFull, topmost, zoneAt, type Desk } from "./windows";
+import { activate, alongLines, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moved, open, place, pushedInto, snap, spread, stretch, toggleFull, topmost, zoneAt, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -161,6 +161,11 @@ it("moves both windows put side by side when the line between them is dragged", 
   expect([third.x, third.w]).toEqual([840, 360]);
   // Put away, a window leaves no line behind it.
   expect(dividers(minimise(desk, 1), AREA)).toEqual([]);
+  // Along the line only the line is taken: the windows' own handles there are left out.
+  const lines = dividers(desk, AREA);
+  expect([...alongLines(desk.windows.find((win) => win.id === 1)!, lines)].sort()).toEqual(["bottom-right", "right", "top-right"]);
+  expect([...alongLines(desk.windows.find((win) => win.id === 2)!, lines)].sort()).toEqual(["bottom-left", "left", "top-left"]);
+  expect(alongLines(desk.windows.find((win) => win.id === 2)!, []).size).toBe(0);
 });
 
 it("moves the quarters and the lower half together across the height", () => {

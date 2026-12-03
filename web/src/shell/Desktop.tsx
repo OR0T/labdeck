@@ -96,10 +96,12 @@ interface FrameProps {
   bar?: ReactNode;
   /** Told the zone the window would go to if it were let go now, while it is dragged. */
   onZone: (zone: desk.Zone | null) => void;
+  /** Its handles that lie along a line it shares with the window beside it, which are left out. */
+  along: Set<desk.Handle>;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, along, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
@@ -227,7 +229,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, onZone, c
         {children}
       </div>
       {!win.full &&
-        HANDLES.map((handle) => <div key={handle} className={`win-size ${handle}`} aria-label={`${t.resize}: ${t.sides[handle]}`} onPointerDown={(event) => resize(event, handle)} />)}
+        HANDLES.filter((handle) => !along.has(handle)).map((handle) => <div key={handle} className={`win-size ${handle}`} aria-label={`${t.resize}: ${t.sides[handle]}`} onPointerDown={(event) => resize(event, handle)} />)}
     </section>
   );
 }
@@ -351,6 +353,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const spots = overview && area ? desk.spread(state.windows, area) : null;
   /** Where the window being dragged would go if it were let go now. */
   const [zone, setZone] = useState<desk.Zone | null>(null);
+  const lines = area ? desk.dividers(state, area) : [];
   /** The highest of the windows in zones, which the lines between them go just over. */
   const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && !win.min ? index + 1 : 0)));
   /** The line between windows put side by side, dragged: every window in a zone follows it. */
@@ -522,7 +525,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           // Always in the order they were opened: a window moved in the page while it is being
           // pressed loses the click. Which is over which is told by `order` alone.
           [...state.windows].sort((one, other) => one.id - other.id).map((win) => (
-            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} bar={inWindow && win === top && bar} onZone={setZone} onPick={() => {
+            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} bar={inWindow && win === top && bar} onZone={setZone} along={desk.alongLines(win, lines)} onPick={() => {
               showAll(false);
               change((now) => desk.front(now, win.id));
             }}>
@@ -537,7 +540,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         )}
         {area &&
           !spots &&
-          desk.dividers(state, area).map(({ axis, at, from, to }) => (
+          lines.map(({ axis, at, from, to }) => (
             <div
               key={axis}
               className="snap-divider"

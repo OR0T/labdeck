@@ -92,6 +92,7 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   const today = win(page, "터미널");
   // Its bar has close, put away and fill at its left, as on a Mac; the window menu and its keys do the same.
   const lights = today.locator(".win-lights").getByRole("button");
+  await expect(lights).toHaveCount(3);
   expect(await lights.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))).toEqual(["창 닫기", "최소화", "전체 화면"]);
   // It opens with the whole space; taken by its corner it is a window among others.
   const whole = await box(today);
@@ -140,6 +141,7 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
 test("taken by its bar, a window comes out of filling the space, and goes where the edge it is let go at shows", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const today = win(page, "터미널");
+  await box(today);
   const area = (await page.locator(".desk-area").boundingBox())!;
   const zone = page.locator(".snap-zone");
   const half = Math.floor(area.width / 2);
@@ -213,14 +215,19 @@ test("taken by its bar, a window comes out of filling the space, and goes where 
 
 test("windows side by side share the line between them; pushed against the bottom or into a corner, a window takes that part", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
-  const area = (await page.locator(".desk-area").boundingBox())!;
   const terminal = win(page, "터미널");
+  await box(terminal);
+  const area = (await page.locator(".desk-area").boundingBox())!;
   await page.keyboard.press("Control+Alt+ArrowLeft");
   await dock(page).getByRole("button", { name: "파일" }).click();
   const files = win(page, "파일");
   await page.keyboard.press("Control+Alt+ArrowRight");
   const line = page.getByRole("separator", { name: "창 사이 경계" });
   await expect(line).toHaveCount(1);
+  // Along it only the line is taken: the windows' own handles there are left out, the others stay.
+  await expect(terminal.getByLabel("크기 바꾸기: 오른쪽", { exact: true })).toHaveCount(0);
+  await expect(files.getByLabel("크기 바꾸기: 왼쪽", { exact: true })).toHaveCount(0);
+  await expect(terminal.getByLabel("크기 바꾸기: 왼쪽", { exact: true })).toHaveCount(1);
   const half = Math.round(area.width / 2);
 
   // Dragged, both windows follow the line.
@@ -257,6 +264,7 @@ test("the lights at the left of a window's bar fill it, put it away and close it
   await desktop(lab, page);
   const today = win(page, "터미널");
   const light = (name: string) => today.locator(".win-lights").getByRole("button", { name, exact: true });
+  await expect(today.locator(".win-lights button")).toHaveCount(3);
   // Red, yellow and green on the window in front.
   const colours = await today.locator(".win-lights button").evaluateAll((all) => all.map((one) => getComputedStyle(one, "::before").backgroundColor));
   expect(colours).toEqual(["rgb(255, 95, 87)", "rgb(254, 188, 46)", "rgb(40, 200, 64)"]);

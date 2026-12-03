@@ -191,6 +191,24 @@ export function dividers(desk: Desk, area: Area): Divider[] {
   return found;
 }
 
+/** The handles of a window in a zone that lie along a line it shares with the window beside it:
+ *  the line is what is taken there, so they are left out and only it is drawn. */
+export function alongLines(win: Win, lines: Divider[]): Set<Handle> {
+  const along = new Set<Handle>();
+  if (!win.zone || win.full || win.min) return along;
+  const ends = (start: number, length: number, from: number, to: number) => start < to && start + length > from;
+  for (const { axis, at, from, to } of lines) {
+    if (axis === "x" && ends(win.y, win.h, from, to)) {
+      const side = win.x + win.w === at ? "right" : win.x === at ? "left" : null;
+      if (side) for (const handle of [side, `top-${side}`, `bottom-${side}`] as Handle[]) along.add(handle);
+    } else if (axis === "y" && ends(win.x, win.w, from, to)) {
+      const end = win.y + win.h === at ? "bottom" : win.y === at ? "top" : null;
+      if (end) for (const handle of [end, `${end}-left`, `${end}-right`] as Handle[]) along.add(handle);
+    }
+  }
+  return along;
+}
+
 /** The line between the zones dragged to `at`: every window in a zone follows it, and none is
  *  made smaller than can be used. */
 export function divide(desk: Desk, axis: keyof Split, at: number, area: Area): Desk {
