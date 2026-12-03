@@ -161,6 +161,10 @@ it("moves both windows put side by side when the line between them is dragged", 
   expect([third.x, third.w]).toEqual([840, 360]);
   // Put away, a window leaves no line behind it.
   expect(dividers(minimise(desk, 1), AREA)).toEqual([]);
+  // Once no window meets it, the line is back at the half for the next window put at a side.
+  let apart = place(place(place(desk, 1, { x: 10 }, AREA), 2, { x: 20 }, AREA), 3, { x: 30 }, AREA);
+  apart = snap(apart, 2, "right", AREA);
+  expect([apart.windows.find((win) => win.id === 2)!.x, apart.windows.find((win) => win.id === 2)!.w]).toEqual([600, 600]);
   // Along the line only the line is taken: the windows' own handles there are left out.
   const lines = dividers(desk, AREA);
   expect([...alongLines(desk.windows.find((win) => win.id === 1)!, lines)].sort()).toEqual(["bottom-right", "right", "top-right"]);

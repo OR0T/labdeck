@@ -161,14 +161,31 @@ export function zoneFor(desk: Desk, id: number, zone: Zone): Zone {
   return zone === "full" && below ? "top" : zone;
 }
 
+/** The zones on each side of the line across the width, and of the line across the height. */
+const LEFT: Zone[] = ["left", "top-left", "bottom-left"];
+const RIGHT: Zone[] = ["right", "top-right", "bottom-right"];
+const TOP: Zone[] = ["top-left", "top-right", "top"];
+const BOTTOM: Zone[] = ["bottom-left", "bottom-right", "bottom"];
+
+/** Where the lines are for a window put in `zone`: a line dragged aside is kept while a window
+ *  on its other side still meets it there, and is back at the half when none does. */
+function splitFor(desk: Desk, id: number, zone: Zone): Split {
+  const split = desk.split ?? HALVES;
+  const others = new Set(desk.windows.filter((win) => win.id !== id && !win.min && !win.full && win.zone).map((win) => win.zone));
+  const alone = (mine: Zone[], theirs: Zone[]) => mine.includes(zone) && !theirs.some((other) => others.has(other));
+  return {
+    x: alone(LEFT, RIGHT) || alone(RIGHT, LEFT) ? HALVES.x : split.x,
+    y: alone(TOP, BOTTOM) || alone(BOTTOM, TOP) ? HALVES.y : split.y,
+  };
+}
+
 /** Puts a window in a zone. Where it was before is kept once, so one moved from zone to zone
  *  still goes back to where it was first. */
 export function snap(desk: Desk, id: number, zone: Zone, area: Area): Desk {
-  return change(desk, id, (win) => {
-    if (zone === "full") return { ...win, full: true };
-    const was = win.was ?? rectOf(win);
-    return { ...win, full: false, zone, was, ...zoneRect(zone, area, desk.split) };
-  });
+  if (zone === "full") return change(desk, id, (win) => ({ ...win, full: true }));
+  const split = splitFor(desk, id, zone);
+  const laid = { ...desk, split, windows: desk.windows.map((win) => (win.zone && win.id !== id ? { ...win, ...zoneRect(win.zone, area, split) } : win)) };
+  return change(laid, id, (win) => ({ ...win, full: false, zone, was: win.was ?? rectOf(win), ...zoneRect(zone, area, split) }));
 }
 
 /** A line between windows put side by side: across the width (`x`) or the height (`y`), at `at`,
