@@ -28,6 +28,10 @@ test("a wide screen has every session as a tab over the terminal", async ({ lab,
   await expect(page).toHaveURL(/\/s\/third$/);
   await expect(tabs(page).getByRole("tab")).toHaveText(["build", "main", "third"]);
   await expect(tabs(page).getByRole("tab", { name: "third" })).toHaveAttribute("aria-selected", "true");
+
+  // The arrow before the tabs leads back to the list of sessions.
+  await page.locator(".session-tabs").getByRole("link", { name: "세션 목록으로" }).click();
+  await expect(page).toHaveURL(/\/sessions$/);
 });
 
 test.describe("on a wide screen", () => {
