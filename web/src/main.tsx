@@ -11,6 +11,20 @@ import { followDevice } from "./theme";
 
 followDevice();
 
+// A page opened before labdeck was updated asks for parts of the app that the update replaced,
+// and Vite says so with this event. The page loads the app as it is now, once for each version
+// of it: the same failure after that is a server missing its own parts, not an update.
+const RELOADED = "labdeck.reloadedFor";
+window.addEventListener("vite:preloadError", () => {
+  try {
+    if (sessionStorage.getItem(RELOADED) === import.meta.url) return;
+    sessionStorage.setItem(RELOADED, import.meta.url);
+  } catch {
+    return;
+  }
+  location.reload();
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

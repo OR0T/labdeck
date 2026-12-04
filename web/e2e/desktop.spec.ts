@@ -697,6 +697,27 @@ test("a window behind another scrolls under the pointer as it is, and a press in
   }
 });
 
+test("a page opened before an update loads the app anew when it needs a part the update replaced", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page, "/");
+  // As after an update: the part for files the page knows is gone, and the server answers with its page.
+  const html = await (await page.request.get(lab.url + "/")).text();
+  let replaced = true;
+  await page.route("**/assets/Files-*.js", (route) => {
+    if (!replaced) return route.continue();
+    replaced = false;
+    return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: html });
+  });
+  // The press that meets the old page loads the app as the server has it now, instead of a blank
+  // screen; pressed again, the icon opens its window.
+  const reloaded = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
+  await dock(page).getByRole("button", { name: "파일" }).click();
+  await reloaded;
+  expect(replaced).toBe(false);
+  await dock(page).getByRole("button", { name: "파일" }).click();
+  await expect(win(page, "파일")).toBeVisible();
+  await expect(bar(page)).toBeVisible();
+});
+
 test("a wide screen is a desktop from the start, and the side menu can be had in settings", async ({ lab, browser, viewport }) => {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
