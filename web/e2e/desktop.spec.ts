@@ -164,7 +164,7 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   // Its bar has close, put away and fill at its left, as on a Mac; the window menu and its keys do the same.
   const lights = today.locator(".win-lights").getByRole("button");
   await expect(lights).toHaveCount(3);
-  expect(await lights.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))).toEqual(["창 닫기", "최소화", "전체 화면"]);
+  expect(await lights.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))).toEqual(["창 닫기", "최소화", "최대화"]);
   // It opens with the whole space; taken by its corner it is a window among others.
   const whole = await box(today);
   const area = (await page.locator(".desk-area").boundingBox())!;
@@ -349,10 +349,10 @@ test("the lights at the left of a window's bar fill it, put it away and close it
   // Red, yellow and green on the window in front.
   const colours = await today.locator(".win-lights button").evaluateAll((all) => all.map((one) => getComputedStyle(one, "::before").backgroundColor));
   expect(colours).toEqual(["rgb(255, 95, 87)", "rgb(254, 188, 46)", "rgb(40, 200, 64)"]);
-  await light("전체 화면").click();
+  await light("최대화").click();
   await expect(today).toHaveAttribute("data-full", "true");
   // A double click on a light is two presses of it, not a double click on the bar.
-  await light("전체 화면").click();
+  await light("최대화").click();
   await expect(today).toHaveAttribute("data-full", "false");
   await light("최소화").click();
   await expect(today).toBeHidden();
@@ -732,6 +732,21 @@ test("the menu bar is a line of its own along the top, and a window's bar has on
   await expect(windows(page)).toHaveCount(0);
   await expect(bar(page)).toBeVisible();
   expect((await bar(page).boundingBox())!.y).toBe(0);
+});
+
+test("the menu bar takes the whole screen from the browser's bars and gives it back", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const screen = bar(page).getByRole("button", { name: "전체 화면", exact: true });
+  await expect(screen).toHaveAttribute("aria-pressed", "false");
+  await screen.click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
+  await expect(screen).toHaveAttribute("aria-pressed", "true");
+  // The menu bar is still the top line, and the windows are where they were.
+  expect((await bar(page).boundingBox())!.y).toBe(0);
+  await expect(win(page, "터미널")).toBeVisible();
+  await screen.click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await expect(screen).toHaveAttribute("aria-pressed", "false");
 });
 
 test("the reader is no part of what is reviewed: search does not find it as a document", async ({ lab, signedIn: page }) => {

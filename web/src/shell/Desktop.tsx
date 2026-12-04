@@ -17,6 +17,7 @@ import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
 import { Dialog } from "../ui/Dialog";
+import { useFullScreen } from "./fullScreen";
 import { arrive, DURATION, leave } from "./motion";
 import { Search, type Found } from "./Search";
 import * as desk from "./windows";
@@ -423,6 +424,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const [naming, setNaming] = useState<{ space: number; name: string } | null>(null);
   /** The application whose windows are listed over its icon by a right click: a finger has no hover. */
   const [listing, setListing] = useState<App | null>(null);
+  const screen = useFullScreen();
   useEffect(() => {
     if (!listing) return;
     const away = (event: PointerEvent) => !(event.target as Element).closest?.(".dock-item") && setListing(null);
@@ -634,6 +636,13 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         <path d="M15 15l5 5" />
       </svg>
     </button>
+    {screen && (
+      <button className="menu-name bar-icon" aria-label={t.screen} title={t.screen} aria-pressed={screen.on} onClick={() => void screen.toggle()}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={screen.on ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} />
+        </svg>
+      </button>
+    )}
     {host && <span className="menubar-host ellipsis">{host}</span>}
     <Clock />
   </header>
