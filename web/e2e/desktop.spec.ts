@@ -565,6 +565,45 @@ test("all windows show at once, and the one touched comes forward", async ({ lab
   await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
 });
 
+test("all windows at once manage the desktops: a window dropped on one goes there, the plus makes one, a cross closes", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  await dock(page).getByRole("button", { name: "서버" }).click();
+  await expect(windows(page)).toHaveCount(2);
+  await bar(page).getByRole("button", { name: "모든 창" }).click();
+  const area = page.locator(".desk-area");
+  await expect(area).toHaveAttribute("data-overview", "true");
+  const strip = page.getByRole("group", { name: "데스크톱" }).last();
+  await expect(strip.locator(".space-card")).toHaveCount(2); // one desktop, and the plus
+  // Each window is named under it.
+  await expect(win(page, "서버").locator(".spread-title")).toHaveText("서버");
+
+  // Dropped on the plus, a window goes to a new desktop and leaves this one.
+  const server = await box(win(page, "서버"));
+  const plus = (await strip.getByRole("button", { name: "새 데스크톱" }).boundingBox())!;
+  await page.mouse.move(server.x + server.width / 2, server.y + server.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(strip.locator(".space-card")).toHaveCount(3);
+  await expect(win(page, "서버")).toBeHidden();
+  await expect(area).toHaveAttribute("data-overview", "true");
+  // The new desktop's picture holds the window; chosen, the desktop is shown and the windows are put back.
+  await expect(strip.locator('[data-space-card="1"] .space-mini i')).toHaveCount(1);
+  await strip.getByRole("button", { name: "데스크톱 2", exact: true }).click();
+  await expect(area).not.toHaveAttribute("data-overview", "true");
+  await expect(win(page, "서버")).toBeVisible();
+  await expect(win(page, "터미널")).toBeHidden();
+
+  // The cross over a window closes it, and a press on the wallpaper puts the rest back.
+  await bar(page).getByRole("button", { name: "모든 창" }).click();
+  await win(page, "서버").hover();
+  await win(page, "서버").getByRole("button", { name: "닫기: 서버" }).click();
+  await expect(win(page, "서버")).toHaveCount(0);
+  const room = (await area.boundingBox())!;
+  await area.click({ position: { x: 20, y: room.height - 20 } });
+  await expect(area).not.toHaveAttribute("data-overview", "true");
+});
+
 test("search finds applications, windows and sessions", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   await bar(page).getByRole("button", { name: "검색" }).click();

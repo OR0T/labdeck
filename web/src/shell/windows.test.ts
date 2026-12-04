@@ -250,6 +250,7 @@ it("keeps windows on named desktops: each shows its own, and a window brought fo
   desk = open(desk, "/files", AREA);
   expect(desk.windows.map((win) => win.space)).toEqual([0, 1]);
   expect(topmost(desk)?.path).toBe("/files");
+  expect(shownSpace(addSpace(desk, false))).toBe(1); // added without being shown
   desk = nameSpace(desk, 1, "  papers  ");
   expect(spacesOf(desk)).toEqual(["", "papers"]);
   // Back on the first, its own window is in front; the other's window is brought forward with its desktop.

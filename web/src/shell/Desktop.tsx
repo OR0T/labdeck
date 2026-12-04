@@ -33,6 +33,8 @@ const APPS = Object.keys(HOME) as App[];
 /** How far the pointer goes before a window in a zone, or filling the space, is taken out of it:
  *  less is a click, and a double click fills it or gives it back its size. */
 const LIFT = 5;
+/** How high the strip of desktops is while all windows are shown at once. */
+const STRIP = 132;
 /** How wide the line between windows put side by side is to take hold of. */
 const DIVIDER = 12;
 /** What the review tools have open is asked for this often, for search. */
@@ -102,10 +104,12 @@ interface FrameProps {
   settle: (zone: desk.Zone) => desk.Zone;
   /** On the desktop shown. */
   here: boolean;
+  /** While all windows are shown at once: the window dropped on a desktop of the strip, or on its plus. */
+  onMoveTo: (space: number | "new") => void;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, here, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, here, onMoveTo, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
@@ -182,6 +186,36 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
       },
     );
   };
+  /** All windows shown at once: a press picks this one, a drag takes it to a desktop of the strip. */
+  const carry = (event: ReactPointerEvent) => {
+    const section = frame.current;
+    if (!spot || !section || event.button !== 0 || (event.target as Element).closest(".spread-close")) return;
+    event.preventDefault();
+    section.setPointerCapture(event.pointerId);
+    const [x0, y0] = [event.clientX, event.clientY];
+    let moved = false;
+    const onMove = (now: PointerEvent) => {
+      const [dx, dy] = [now.clientX - x0, now.clientY - y0];
+      if (!moved && Math.hypot(dx, dy) < LIFT) return;
+      moved = true;
+      section.setAttribute("data-carried", "true");
+      section.style.translate = `${dx}px ${dy}px`;
+    };
+    const onEnd = (ended: PointerEvent) => {
+      section.removeEventListener("pointermove", onMove);
+      section.removeEventListener("pointerup", onEnd);
+      section.removeEventListener("pointercancel", onEnd);
+      section.removeAttribute("data-carried");
+      section.style.translate = "";
+      if (ended.type !== "pointerup") return;
+      if (!moved) return onPick();
+      const card = document.elementsFromPoint(ended.clientX, ended.clientY).map((element) => element.closest<HTMLElement>("[data-space-card]")).find(Boolean);
+      if (card) onMoveTo(card.dataset.spaceCard === "new" ? "new" : Number(card.dataset.spaceCard));
+    };
+    section.addEventListener("pointermove", onMove);
+    section.addEventListener("pointerup", onEnd);
+    section.addEventListener("pointercancel", onEnd);
+  };
   /** Into its icon in the Dock, and then `then`. */
   const away = (then: (now: Desk) => Desk) => leave(frame.current, iconOf(app), () => change(then));
   const resize = (event: ReactPointerEvent, handle: desk.Handle) => {
@@ -212,7 +246,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
         zIndex: order,
       }}
       onPointerDownCapture={() => !spot && !isFront && change((now) => desk.front(now, win.id))}
-      onClick={() => spot && onPick()}
+      onPointerDown={carry}
     >
       <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
         {/* Close, put away and fill, at the left of the bar as on a Mac. */}
@@ -240,6 +274,23 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
       <div className="win-body shell-main">
         {children}
       </div>
+      {spot && (
+        // Its name under it and a cross over its corner, at their own size whatever its scale.
+        <>
+          <div className="spread-title ellipsis" style={{ fontSize: 13 / spot.scale, marginTop: 8 / spot.scale }}>
+            {title}
+          </div>
+          <button
+            className="spread-close"
+            aria-label={t.closeOne(title)}
+            title={t.closeOne(title)}
+            style={{ left: -12 / spot.scale, top: -12 / spot.scale, transform: `scale(${1 / spot.scale})` }}
+            onClick={() => change((now) => desk.close(now, win.id))}
+          >
+            ×
+          </button>
+        </>
+      )}
       {!win.full &&
         HANDLES.filter((handle) => !along.has(handle)).map((handle) => <div key={handle} className={`win-size ${handle}`} aria-label={`${t.resize}: ${t.sides[handle]}`} onPointerDown={(event) => resize(event, handle)} />)}
     </section>
@@ -366,7 +417,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const spaces = desk.spacesOf(state);
   /** What a desktop is called: the name it was given, else its number. */
   const spaceName = (index: number) => spaces[index] || t.space(index + 1);
-  const spots = overview && area ? desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), area) : null;
+  /** All windows shown at once: those of the desktop shown, under the strip of desktops. */
+  const spots = overview && area ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - STRIP })].map(([id, spot]) => [id, { ...spot, y: spot.y + STRIP }])) : null;
   /** The desktop whose name is being changed. */
   const [naming, setNaming] = useState<{ space: number; name: string } | null>(null);
   /** The application whose windows are listed over its icon by a right click: a finger has no hover. */
@@ -597,13 +649,18 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         data-moving={moving}
         data-wallpaper={wallpaper.choice}
         style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined}
+        // With all windows shown, a press on the wallpaper puts them back.
+        onClick={(event) => overview && event.target === event.currentTarget && showAll(false)}
       >
         {area &&
           loaded &&
           // Always in the order they were opened: a window moved in the page while it is being
           // pressed loses the click. Which is over which is told by `order` alone.
           [...state.windows].sort((one, other) => one.id - other.id).map((win) => (
-            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} here={desk.spaceOf(win) === current} onPick={() => {
+            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} here={desk.spaceOf(win) === current} onMoveTo={(to) => change((now) => {
+              const there = to === "new" ? desk.addSpace(now, false) : now;
+              return desk.moveToSpace(there, win.id, to === "new" ? desk.spacesOf(there).length - 1 : to);
+            })} onPick={() => {
               showAll(false);
               change((now) => desk.front(now, win.id));
             }}>
@@ -612,6 +669,47 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
               </Place>
             </Frame>
           ))}
+        {spots && area && (
+          // The desktops, as Mission Control has them: each a small picture of its windows on the
+          // wallpaper, chosen by a press; a window dropped on one goes there, and on the plus to a new one.
+          <div className="spaces-strip" role="group" aria-label={t.spaces} style={{ height: STRIP, zIndex: state.windows.length + 2 }}>
+            {spaces.map((_, index) => (
+              <div key={index} className="space-card" data-space-card={index} data-current={index === current}>
+                <button
+                  className="space-pick"
+                  aria-label={spaces[index] ? `${t.space(index + 1)}: ${spaces[index]}` : t.space(index + 1)}
+                  onClick={() => {
+                    change((now) => desk.showSpace(now, index));
+                    showAll(false);
+                  }}
+                >
+                  <span className="space-mini" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined}>
+                    {state.windows
+                      .filter((win) => desk.spaceOf(win) === index && !win.min)
+                      .map((win) => {
+                        const rect = win.full ? { x: 0, y: 0, w: area.w, h: area.h } : win;
+                        return <i key={win.id} style={{ left: `${(rect.x / area.w) * 100}%`, top: `${(rect.y / area.h) * 100}%`, width: `${(rect.w / area.w) * 100}%`, height: `${(rect.h / area.h) * 100}%` }} />;
+                      })}
+                  </span>
+                </button>
+                <span className="space-label ellipsis" onDoubleClick={() => setNaming({ space: index, name: spaces[index] })}>
+                  {spaceName(index)}
+                </span>
+                {spaces.length > 1 && (
+                  <button className="space-remove" aria-label={`${t.removeSpace}: ${spaceName(index)}`} title={t.removeSpace} onClick={() => change((now) => desk.removeSpace(now, index))}>
+                    ×
+                  </button>
+                )}
+              </div>
+            ))}
+            <div className="space-card" data-space-card="new">
+              <button className="space-pick space-add" aria-label={t.addSpace} title={t.addSpace} onClick={() => change((now) => desk.addSpace(now, false))}>
+                +
+              </button>
+              <span className="space-label">{t.addSpace}</span>
+            </div>
+          </div>
+        )}
         {zone && area && (
           // Over the other windows and under the one being dragged, which is in front.
           <div className="snap-zone" data-zone={zone} aria-hidden="true" style={(({ x, y, w, h }) => ({ left: x, top: y, width: w, height: h, zIndex: state.windows.length - 1 }))(desk.zoneRect(zone, area, state.split))} />

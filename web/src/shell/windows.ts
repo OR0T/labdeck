@@ -123,8 +123,8 @@ export function front(desk: Desk, id: number): Desk {
   return { ...shown, windows: [...desk.windows.filter((one) => one !== win), { ...win, min: false }] };
 }
 
-/** Another desktop, shown at once. */
-export const addSpace = (desk: Desk): Desk => ({ ...desk, spaces: [...spacesOf(desk), ""], space: spacesOf(desk).length });
+/** Another desktop, shown at once unless `show` is false. */
+export const addSpace = (desk: Desk, show = true): Desk => ({ ...desk, spaces: [...spacesOf(desk), ""], space: show ? spacesOf(desk).length : shownSpace(desk) });
 
 export const showSpace = (desk: Desk, space: number): Desk => (space >= 0 && space < spacesOf(desk).length ? { ...desk, space } : desk);
 

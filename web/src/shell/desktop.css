@@ -154,24 +154,26 @@
   border-top: 1px solid var(--line);
 }
 
-/* The wallpaper, behind the windows: labdeck's own are drawn, the one put up is a picture. */
-.desk-area {
+/* The wallpaper, behind the windows and in the small pictures of the desktops: labdeck's own
+   are drawn, the one put up is a picture. */
+.desk-area,
+.space-mini {
   background: center / cover no-repeat;
 }
-.desk-area[data-wallpaper="dusk"] {
+[data-wallpaper="dusk"] {
   background-image:
     radial-gradient(ellipse 70% 60% at 18% 22%, #4b5aa0 0%, transparent 65%),
     radial-gradient(ellipse 60% 55% at 82% 28%, #9a5a8c 0%, transparent 60%),
     radial-gradient(ellipse 90% 60% at 50% 105%, #e0915a 0%, transparent 62%),
     linear-gradient(180deg, #1d2140 0%, #3a2c4a 60%, #5a3a45 100%);
 }
-.desk-area[data-wallpaper="sea"] {
+[data-wallpaper="sea"] {
   background-image:
     radial-gradient(ellipse 80% 60% at 25% 15%, #3fb8a9 0%, transparent 60%),
     radial-gradient(ellipse 70% 70% at 85% 80%, #1f6fa8 0%, transparent 65%),
     linear-gradient(160deg, #0f3b4a 0%, #0b2233 100%);
 }
-.desk-area[data-wallpaper="mist"] {
+[data-wallpaper="mist"] {
   background-image:
     radial-gradient(ellipse 70% 60% at 20% 25%, #e8e2f4 0%, transparent 65%),
     radial-gradient(ellipse 70% 60% at 80% 75%, #d6e8ef 0%, transparent 65%),
@@ -868,4 +870,138 @@
   background: color-mix(in srgb, var(--ink) 12%, transparent);
   color: var(--ink);
   font-weight: 700;
+}
+
+/* All windows at once: the strip of desktops along the top. */
+.spaces-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 14px 16px 0;
+  pointer-events: none;
+}
+.space-card {
+  position: relative;
+  width: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+.space-pick {
+  width: 160px;
+  height: 90px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+.space-card[data-current="true"] .space-pick {
+  border-color: color-mix(in srgb, #ffffff 85%, transparent);
+}
+.space-pick:hover {
+  border-color: color-mix(in srgb, #ffffff 55%, transparent);
+}
+.space-mini {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: color-mix(in srgb, var(--ink) 7%, var(--bg));
+}
+/* Each window of the desktop, where it is. */
+.space-mini i {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, #ffffff 45%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+.space-add {
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  color: #ffffff;
+  background: color-mix(in srgb, #ffffff 14%, transparent);
+  border: 2px dashed color-mix(in srgb, #ffffff 45%, transparent);
+  box-shadow: none;
+}
+.space-label {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.space-remove {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.space-card:hover .space-remove,
+.space-remove:focus-visible {
+  opacity: 1;
+}
+
+/* A window while all are shown at once: its name under it, a cross over its corner while the
+   pointer is on it, and carried over the strip when it is dragged. */
+.win > .spread-title {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.win > .spread-close {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  transform-origin: top left;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0;
+  z-index: 5;
+}
+.desk-area[data-overview="true"] .win > .spread-close {
+  pointer-events: auto;
+}
+.desk-area[data-overview="true"] .win:hover > .spread-close,
+.win > .spread-close:focus-visible {
+  opacity: 1;
+}
+.desk-area[data-overview="true"] .win[data-carried] {
+  z-index: 100000 !important;
+  transition: none;
+  opacity: 0.9;
 }
