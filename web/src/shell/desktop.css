@@ -335,13 +335,6 @@
   flex: 1;
   min-height: 0;
 }
-/* A window behind another is looked at, not worked in: the first touch only brings it forward. */
-.win[data-front="false"] .win-body {
-  pointer-events: none;
-}
-.win[data-front="false"] {
-  pointer-events: auto;
-}
 /* Where a window is taken to change its size: every side and every corner, half outside its edge so that
    the content keeps its own edge, and each drawn, so that it is found without hunting for it. */
 .win-size {

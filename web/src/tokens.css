@@ -160,6 +160,12 @@ body {
   line-height: 1.45;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* The app itself never scrolls: a scroll past the end of what is in a window stops there, and the
+   page does not bounce or pull down to reload. */
+html,
+body {
   overscroll-behavior: none;
 }
 

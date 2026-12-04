@@ -660,6 +660,43 @@ test("the Dock has the applications only; a document is found from 페이지 or 
   }
 });
 
+test("a window behind another scrolls under the pointer as it is, and a press in its page brings it forward", async ({ lab, signedIn: page }) => {
+  const pages = createServer((_request, response) => response.end('<body style="margin:0"><div style="height:6000px">tall</div></body>'));
+  await new Promise<void>((done) => pages.listen(0, "127.0.0.1", done));
+  const port = (pages.address() as AddressInfo).port;
+  try {
+    lab.review(200, "html-mcp", port);
+    await desktop(lab, page);
+    await page.keyboard.press("Control+Alt+KeyK");
+    const search = page.getByRole("dialog", { name: "검색" });
+    await search.getByRole("combobox").fill("html");
+    await search.getByRole("option", { name: /html-mcp · HTML/ }).click();
+    const doc = page.locator('[data-testid="window"]', { has: page.locator("iframe") });
+    await expect(doc).toHaveAttribute("data-front", "true");
+    // The page at the left, and the terminal in front of it at the right.
+    await page.keyboard.press("Control+Alt+ArrowLeft");
+    await menu(page, "창").click();
+    await item(page, "터미널").click();
+    await page.keyboard.press("Control+Alt+ArrowRight");
+    await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
+    await expect(doc).toHaveAttribute("data-front", "false");
+
+    // The wheel over the page behind scrolls it, and leaves the terminal in front.
+    const inside = () => page.frames().find((frame) => frame.url().startsWith(`http://p${port}-`) && new URL(frame.url()).pathname === "/")!;
+    await expect.poll(() => inside()?.evaluate(() => document.readyState)).toBe("complete");
+    const at = (await doc.locator("iframe").boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.wheel(0, 600);
+    await expect.poll(() => inside().evaluate(() => scrollY)).toBeGreaterThan(0);
+    await expect(doc).toHaveAttribute("data-front", "false");
+    // A press in the page brings its window forward.
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await expect(doc).toHaveAttribute("data-front", "true");
+  } finally {
+    pages.close();
+  }
+});
+
 test("a wide screen is a desktop from the start, and the side menu can be had in settings", async ({ lab, browser, viewport }) => {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();

@@ -122,6 +122,16 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
 
+  // A window behind another is worked in as it is, and a press in it brings it forward. A press
+  // in a page inside it is that page's own, which the desktop does not hear: the page taking the
+  // keyboard from the desktop is what tells it.
+  useEffect(() => {
+    if (isFront || spot) return;
+    const taken = () => frame.current?.contains(document.activeElement) && change((now) => desk.front(now, win.id));
+    window.addEventListener("blur", taken);
+    return () => window.removeEventListener("blur", taken);
+  }, [isFront, spot, win.id, change]);
+
   /** Follows the pointer from where it went down until it is let go; `each` is told how far it
    *  went and where it is. `end` hears of a pointer let go, and of one taken away as `null`. */
   const drag = (event: ReactPointerEvent, each: (dx: number, dy: number, x: number, y: number) => void, end?: (at: [number, number] | null) => void) => {
