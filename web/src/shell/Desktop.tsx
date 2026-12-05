@@ -1,5 +1,5 @@
 import { warm } from "../reviews/warm";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useEvents } from "../events-context";
@@ -17,7 +17,8 @@ import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
 import { Dialog } from "../ui/Dialog";
-import { useFullScreen } from "./fullScreen";
+import { chosenDockSide, onDockSide } from "./dock";
+import { useFullScreen, useScreenEdges } from "./fullScreen";
 import { arrive, DURATION, leave } from "./motion";
 import { Search, type Found } from "./Search";
 import * as desk from "./windows";
@@ -445,6 +446,10 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const [zone, setZone] = useState<desk.Zone | null>(null);
   const [wallpaper, setWallpaper] = useState(() => ({ choice: chosenWallpaper(), version: wallpaperVersion() }));
   useEffect(() => onWallpaper(() => setWallpaper({ choice: chosenWallpaper(), version: wallpaperVersion() })), []);
+  const dockSide = useSyncExternalStore(onDockSide, chosenDockSide);
+  // The Dock waits past its edge only where that edge is the screen's: in a browser's window the
+  // pointer goes on past the page into what lies beyond it, and the Dock would only blink.
+  const edges = useScreenEdges();
   const lines = area ? desk.dividers(state, area) : [];
   /** The highest of the windows in zones, which the lines between them go just over. */
   const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && desk.onScreen(state, win) ? index + 1 : 0)));
@@ -659,7 +664,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   );
 
   return (
-    <div className="desk">
+    <div className="desk" data-dock={dockSide} data-dock-hides={edges}>
       {bar}
       <div
         className="desk-area"
@@ -750,7 +755,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           ))}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
-      {/* With a mouse the Dock waits below the screen, and the pointer at the bottom edge brings it up. */}
+      {/* With a mouse on the whole screen the Dock waits past the edge it stands at, and the pointer at that edge brings it out. */}
       <div className="dock-edge" aria-hidden="true" />
       <nav className="dock" aria-label={t.dock}>
         {APPS.map((app) => {

@@ -739,7 +739,7 @@ test("every icon of the Dock says what it is", async ({ lab, signedIn: page }) =
   for (const name of ["터미널", "파일", "서버", "페이지", "논문", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
 });
 
-test("the Dock stands at the bottom: in a row of its own on a touch screen, and with a mouse below the screen until the pointer reaches the bottom edge", async ({ lab, signedIn: page, browser }) => {
+test("the Dock stands at the bottom in a row of its own, and with a mouse on the whole screen below it until the pointer reaches the bottom edge", async ({ lab, signedIn: page, browser }) => {
   await desktop(lab, page);
   await box(win(page, "터미널"));
   const screen = page.viewportSize()!;
@@ -751,7 +751,6 @@ test("the Dock stands at the bottom: in a row of its own on a touch screen, and 
   expect([Math.round(area.x), Math.round(area.width)]).toEqual([0, screen.width]);
   expect(area.y + area.height).toBeLessThanOrEqual(strip.y);
 
-  // With a mouse the windows have the whole height, and the Dock comes up while the pointer is at the bottom.
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false });
   try {
     const mouse = await context.newPage();
@@ -760,9 +759,28 @@ test("the Dock stands at the bottom: in a row of its own on a touch screen, and 
     await expect(win(mouse, "파일")).toBeVisible();
     const shelf = mouse.getByRole("navigation", { name: "Dock" });
     const top = async () => (await shelf.boundingBox())!.y;
+    // In a browser's window the pointer goes on past the page, so the Dock stays in its row.
+    const shown = await top();
+    expect(shown).toBeLessThan(900 - 40);
+    const windowed = (await mouse.locator(".desk-area").boundingBox())!;
+    expect(windowed.y + windowed.height).toBeLessThanOrEqual(shown);
+    await mouse.mouse.move(700, 400);
+    await mouse.waitForTimeout(700);
+    expect(await top()).toBe(shown);
+    // A press opens a window and leaves no list behind once the pointer has gone; the keys on an icon list its windows.
+    await shelf.getByRole("button", { name: "서버", exact: true }).click();
+    await mouse.mouse.move(700, 400);
+    await expect(shelf.getByRole("menu", { name: "서버 창" })).toBeHidden();
+    // Focus put on it after a key counts as the keys', as Tab would.
+    await mouse.keyboard.press("Shift");
+    await shelf.getByRole("button", { name: "서버", exact: true }).focus();
+    await expect(shelf.getByRole("menu", { name: "서버 창" })).toBeVisible();
+
+    // On the whole screen the windows have the whole height, and the Dock comes up while the pointer is at the bottom.
+    await bar(mouse).getByRole("button", { name: "전체 화면", exact: true }).click();
+    await expect.poll(() => mouse.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
     await expect.poll(top).toBeGreaterThanOrEqual(900);
-    const space = (await mouse.locator(".desk-area").boundingBox())!;
-    expect(Math.round(space.y + space.height)).toBe(900);
+    await expect.poll(async () => ((box) => Math.round(box.y + box.height))((await mouse.locator(".desk-area").boundingBox())!)).toBe(900);
     await mouse.mouse.move(700, 899);
     await expect.poll(top).toBeLessThan(900 - 40);
     // On it, it stays; away from it, it goes down again.
@@ -771,6 +789,104 @@ test("the Dock stands at the bottom: in a row of its own on a touch screen, and 
     expect(await top()).toBeLessThan(900 - 40);
     await mouse.mouse.move(700, 400);
     await expect.poll(top).toBeGreaterThanOrEqual(900);
+    // Given back to the window, the Dock is in its row again.
+    await bar(mouse).getByRole("button", { name: "전체 화면", exact: true }).click();
+    await expect.poll(() => mouse.evaluate(() => document.fullscreenElement)).toBeNull();
+    await expect.poll(top).toBeLessThan(900 - 40);
+  } finally {
+    await context.close();
+  }
+});
+
+test("where less motion is asked for, the Dock on the whole screen still waits before it goes, so a pointer passing by does not make it blink", async ({ lab, signedIn: _account, browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false, reducedMotion: "reduce" });
+  try {
+    const mouse = await context.newPage();
+    await lab.signInOneSite(mouse);
+    await mouse.goto(`${lab.oneSite}/files`);
+    await expect(win(mouse, "파일")).toBeVisible();
+    await bar(mouse).getByRole("button", { name: "전체 화면", exact: true }).click();
+    const shelf = mouse.getByRole("navigation", { name: "Dock" });
+    const top = async () => (await shelf.boundingBox())!.y;
+    await expect.poll(top).toBeGreaterThanOrEqual(900);
+    // It comes up at once, without sliding.
+    await mouse.mouse.move(700, 899);
+    await mouse.waitForTimeout(50);
+    expect(await top()).toBeLessThan(900 - 40);
+    // Passed by, it is still there a moment later, and only then goes.
+    await mouse.mouse.move(700, 400);
+    await mouse.waitForTimeout(100);
+    expect(await top()).toBeLessThan(900 - 40);
+    await expect.poll(top).toBeGreaterThanOrEqual(900);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the Dock stands at the edge chosen in settings: at the left or the right a column of its own on a touch screen, and with a mouse past that edge until the pointer reaches it", async ({ lab, signedIn: page, browser }) => {
+  await desktop(lab, page, "/settings");
+  const screen = page.viewportSize()!;
+  const settings = win(page, "설정");
+  for (const side of ["왼쪽", "오른쪽"] as const) {
+    await settings.getByLabel("Dock 위치").selectOption({ label: side });
+    await box(settings);
+    const strip = (await dock(page).boundingBox())!;
+    const area = (await page.locator(".desk-area").boundingBox())!;
+    // In the middle of the height below the menu bar, and the windows have the rest of the width, down to the bottom.
+    expect(Math.abs(strip.y + strip.height / 2 - (area.y + area.height / 2))).toBeLessThan(2);
+    expect(Math.round(area.y + area.height)).toBe(screen.height);
+    if (side === "왼쪽") {
+      expect(strip.x).toBeGreaterThanOrEqual(0);
+      expect(area.x).toBeGreaterThanOrEqual(strip.x + strip.width);
+      expect(Math.round(area.x + area.width)).toBe(screen.width);
+    } else {
+      expect(strip.x + strip.width).toBeLessThanOrEqual(screen.width);
+      expect(Math.round(area.x)).toBe(0);
+      expect(area.x + area.width).toBeLessThanOrEqual(strip.x);
+    }
+    // A window keeps to the space beside the Dock.
+    const placed = await box(settings);
+    expect(placed.x).toBeGreaterThanOrEqual(area.x - 1);
+    expect(placed.x + placed.width).toBeLessThanOrEqual(area.x + area.width + 1);
+    // The windows of an application are listed beside its icon, toward the windows.
+    const icon = (await dock(page).getByRole("button", { name: "설정", exact: true }).boundingBox())!;
+    const list = (await (await windowsOf(page, "설정")).boundingBox())!;
+    if (side === "왼쪽") expect(list.x).toBeGreaterThanOrEqual(icon.x + icon.width);
+    else expect(list.x + list.width).toBeLessThanOrEqual(icon.x);
+    expect(list.y).toBeLessThan(icon.y + icon.height);
+    expect(list.y + list.height).toBeGreaterThan(icon.y);
+    await page.keyboard.press("Escape");
+    await page.mouse.click(area.x + area.width / 2, area.y + 4);
+  }
+  // Each device keeps its own: a reload finds it where it was chosen.
+  await page.reload();
+  await expect(page.locator(".desk")).toHaveAttribute("data-dock", "right");
+
+  // With a mouse on the whole screen the windows have the whole width, and the Dock comes out while the pointer is at its edge.
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false });
+  try {
+    const mouse = await context.newPage();
+    await lab.signInOneSite(mouse);
+    await mouse.goto(`${lab.oneSite}/settings`);
+    await win(mouse, "설정").getByLabel("Dock 위치").selectOption({ label: "왼쪽" });
+    await bar(mouse).getByRole("button", { name: "전체 화면", exact: true }).click();
+    await expect.poll(() => mouse.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+    const shelf = mouse.getByRole("navigation", { name: "Dock" });
+    const right = async () => ((box) => box.x + box.width)((await shelf.boundingBox())!);
+    await expect.poll(right).toBeLessThanOrEqual(0);
+    await expect.poll(async () => ((box) => [Math.round(box.x), Math.round(box.width)])((await mouse.locator(".desk-area").boundingBox())!)).toEqual([0, 1400]);
+    await mouse.mouse.move(0, 450);
+    await expect.poll(right).toBeGreaterThan(40);
+    await mouse.mouse.move(700, 400);
+    await expect.poll(right).toBeLessThanOrEqual(0);
+
+    await win(mouse, "설정").getByLabel("Dock 위치").selectOption({ label: "오른쪽" });
+    const left = async () => (await shelf.boundingBox())!.x;
+    await expect.poll(left).toBeGreaterThanOrEqual(1400);
+    await mouse.mouse.move(1399, 450);
+    await expect.poll(left).toBeLessThan(1400 - 40);
+    await mouse.mouse.move(700, 400);
+    await expect.poll(left).toBeGreaterThanOrEqual(1400);
   } finally {
     await context.close();
   }

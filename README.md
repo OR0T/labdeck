@@ -323,22 +323,45 @@ and "Mac 그대로": the system's own fonts (SF, SF Mono), small corners, plain 
 terminal with colours like iTerm's, so the app looks like the Mac tools beside it. All three are
 kept per device.
 
-A wide screen (900 px or more) is a desktop: a Dock down the left edge and windows. "화면 구성" in
-"설정" goes back to the menu at the side ("기본"). Every screen of the app opens in a window that
-fills the space at first and is moved by its title bar, resized by either side or any corner
-(each drawn on the window, with a pointer that shows the way it goes), filled by a double click
-on its title bar, and takes half the screen when it is let go at the left or right edge. A window
-stays wholly inside the space, so every edge can be taken and none goes over the Dock. Each window is at a place of its own, so a terminal, a file and a paper stay open side by
-side. A link to a session, a file or a paper opens its window in front.
+A wide screen (900 px or more) is a desktop, laid out as a Mac's: a menu bar along the top,
+windows, and a Dock. "화면 구성" in "설정" goes back to the menu at the side ("기본"). The bare
+address shows the wallpaper alone, which "배경화면" in "설정" chooses or takes from a picture put
+up. Every screen of the app opens in a window that fills the space at first. A window is moved by
+its title bar and resized by either side or any corner, each drawn on the window. Its three lights
+at the left close it, put it away and fill the space; a double click on its title bar fills the
+space too. Let go at the left or right edge it takes that half, at a corner a quarter and at the
+top all of it, or the upper half when a window has the lower one. Windows side by side share the
+line between them, and dragging the line resizes both. A window stays wholly inside the space,
+so every edge can be taken and none goes over the Dock. Each window is at a place of its own, so
+a terminal, a file and a paper stay open side by side. A link to a session, a file or a paper
+opens its window in front.
 
+- The Dock has the applications, each named under its mark, at the bottom, the left or the right
+  edge, as "Dock 위치" in "설정" says. A press on an icon opens another window of that application,
+  and a dot under it says a window of it is open. The pointer on an icon, or a right click, lists
+  its windows, to bring one forward or close it.
+- The Dock has a row or a column of its own. With a mouse on the whole screen, it waits past its
+  edge and comes out while the pointer is at that edge; it stays out while the pointer is on it.
+  In a browser's window it stays in its place, as the pointer would go on past the page there.
+- The menu bar is a line of its own along the top: the "창" menu, the desktops, how busy the
+  server is, the AI subscriptions, all windows at once, search, the whole screen and the clock.
 - The "창" menu closes, puts away and fills the window in front, opens a second window of its
   application and lists every window. Its keys are held with Control and Alt: N new window, W close,
-  M minimise, F fill, ← and → the halves, ↑ all windows at once, K search.
+  M minimise, F fill, ← and → the halves, ↑ all windows at once, K search, and a number shows
+  that desktop.
+- Windows live on desktops. The menu bar has a button for each, which a double click names, and a
+  plus for another; the "창" menu adds, names and removes them and moves the window in front to
+  another.
+- All windows at once shows the windows of the desktop shown, under a strip of every desktop, as
+  Mission Control does. A press brings a window forward; a window dropped on a desktop of the strip
+  goes there, and on its plus to a new one.
+- The whole-screen button in the menu bar gives labdeck the browser's whole screen and gives it back.
+  Escape stays the terminal's where the browser lets the page keep it.
 - A session on a wide screen has every tmux session as a tab over the terminal; the plus at the
   end of the tabs makes a new session. Command with a number is left to the browser's own tabs.
   A tab is found as it was left: its window, its pane, and whether the window
-  was shown whole. The tab line also has the chat/terminal switch and the session menu, so it is
-  the only line over the terminal.
+  was shown whole. The tab line also has the chat/terminal switch and the session menu. With a
+  mouse it is a thin edge until the pointer is on it or on the window's title bar.
 - On a wide screen the keyboard types into the terminal itself, and the keys and the line to
   write in under it are left out, for one pane and for a window shown whole. "터미널 아래 키 줄"
   in "설정" brings them back.
@@ -350,10 +373,6 @@ side. A link to a session, a file or a paper opens its window in front.
 - The menu bar shows how busy the server is (CPU, memory, GPU); its menu has the disks too and
   opens the server screen.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
-- The Dock has the applications only. The Dock names each application under its mark and stays along the left edge; the bottom
-  edge is left to the device (an iPad has its own Dock there).
-- The window in front carries the menu bar in its own title bar, so the top of the screen is
-  one line. With no window open the menu bar is a line of its own.
 - The windows, their places and what each shows are kept on the server per account, so another
   device continues where this one stopped.
 

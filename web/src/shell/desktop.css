@@ -1,6 +1,7 @@
 /* The desktop, as a Mac's: a menu bar along the top, the space the windows live in, and the Dock
-   at the bottom. On a touch screen the Dock has a row of its own; with a mouse it waits below the
-   screen until the pointer reaches the bottom edge, and the windows have the whole height. */
+   at the edge chosen in Settings: the bottom, the left or the right. The Dock has a row or a column
+   of its own; with a mouse on the whole screen it waits past its edge until the pointer reaches
+   that edge, and the windows have the whole space. */
 .desk {
   position: relative;
   height: var(--app-height, 100%);
@@ -24,6 +25,7 @@
 }
 .desk > .menubar {
   grid-row: 1;
+  grid-column: 1 / -1;
   height: 28px;
   padding: 0 max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
   background: var(--surface);
@@ -497,8 +499,41 @@
 .dock-edge {
   display: none;
 }
+/* At the left or the right, a column of its own beside the windows, in the middle of its height. */
+.desk[data-dock="left"],
+.desk[data-dock="right"] {
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.desk[data-dock="left"] {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.desk[data-dock="right"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.desk[data-dock="left"] > .desk-area {
+  grid-column: 2;
+}
+.desk[data-dock="left"] > .dock,
+.desk[data-dock="right"] > .dock {
+  grid-row: 2;
+  align-self: center;
+  justify-self: auto;
+  flex-direction: column;
+  max-width: none;
+  max-height: calc(100% - 16px);
+}
+.desk[data-dock="left"] > .dock {
+  grid-column: 1;
+  margin: 8px 4px 8px calc(6px + env(safe-area-inset-left, 0px));
+}
+.desk[data-dock="right"] > .dock {
+  grid-column: 2;
+  margin: 8px calc(6px + env(safe-area-inset-right, 0px)) 8px 4px;
+}
+/* With a mouse on the whole screen, where the pointer stops at the edge, the Dock waits past it. */
 @media (hover: hover) and (pointer: fine) {
-  .dock {
+  .desk[data-dock-hides="true"] > .dock {
     position: absolute;
     left: 50%;
     bottom: 0;
@@ -506,8 +541,8 @@
     translate: -50% calc(100% + 12px);
     transition: translate 200ms ease 300ms;
   }
-  /* The last line of the screen, which the pointer reaches by going down as far as it goes. */
-  .dock-edge {
+  /* The last line of the screen at the Dock's edge, which the pointer reaches by going as far as it goes. */
+  .desk[data-dock-hides="true"] > .dock-edge {
     display: block;
     position: absolute;
     left: 0;
@@ -516,11 +551,52 @@
     height: 3px;
     z-index: 9999;
   }
-  .dock-edge:hover + .dock,
-  .dock:hover,
-  .dock:focus-within {
+  .desk[data-dock-hides="true"] > .dock-edge:hover + .dock,
+  .desk[data-dock-hides="true"] > .dock:hover,
+  .desk[data-dock-hides="true"] > .dock:focus-within {
     translate: -50% 0;
     transition-delay: 0ms;
+  }
+  .desk[data-dock-hides="true"][data-dock="left"] > .dock,
+  .desk[data-dock-hides="true"][data-dock="right"] > .dock {
+    top: 50%;
+    bottom: auto;
+  }
+  .desk[data-dock-hides="true"][data-dock="left"] > .dock {
+    left: 0;
+    translate: calc(-100% - 12px) -50%;
+  }
+  .desk[data-dock-hides="true"][data-dock="right"] > .dock {
+    left: auto;
+    right: 0;
+    translate: calc(100% + 12px) -50%;
+  }
+  .desk[data-dock-hides="true"][data-dock="left"] > .dock-edge,
+  .desk[data-dock-hides="true"][data-dock="right"] > .dock-edge {
+    top: 0;
+    width: 3px;
+    height: auto;
+  }
+  .desk[data-dock-hides="true"][data-dock="left"] > .dock-edge {
+    right: auto;
+  }
+  .desk[data-dock-hides="true"][data-dock="right"] > .dock-edge {
+    left: auto;
+  }
+  .desk[data-dock-hides="true"][data-dock="left"] > .dock-edge:hover + .dock,
+  .desk[data-dock-hides="true"][data-dock="left"] > .dock:hover,
+  .desk[data-dock-hides="true"][data-dock="left"] > .dock:focus-within,
+  .desk[data-dock-hides="true"][data-dock="right"] > .dock-edge:hover + .dock,
+  .desk[data-dock-hides="true"][data-dock="right"] > .dock:hover,
+  .desk[data-dock-hides="true"][data-dock="right"] > .dock:focus-within {
+    translate: 0 -50%;
+  }
+}
+/* Without the slide where less motion is asked for, but with the same wait before it goes, so a
+   pointer passing by does not make it blink. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) {
+  .desk[data-dock-hides="true"] > .dock {
+    transition-duration: 0s;
   }
 }
 .dock .dock-app {
@@ -575,8 +651,21 @@
 .dock .dock-app[data-open="true"]::after {
   opacity: 0.55;
 }
+/* At the left or the right, the dot is beside the mark, on the side of the screen's edge. */
+.desk[data-dock="left"] .dock-app::after,
+.desk[data-dock="right"] .dock-app::after {
+  top: 21px;
+  bottom: auto;
+  margin-left: 0;
+}
+.desk[data-dock="left"] .dock-app::after {
+  left: 1px;
+}
+.desk[data-dock="right"] .dock-app::after {
+  left: auto;
+  right: 1px;
+}
 @media (prefers-reduced-motion: reduce) {
-  .dock,
   .dock .dock-app,
   .win {
     transition: none;
@@ -788,12 +877,42 @@
   top: 100%;
   height: 12px;
 }
+/* At the left or the right, beside its icon, toward the windows. */
+.desk[data-dock="left"] .dock-list,
+.desk[data-dock="right"] .dock-list {
+  top: 50%;
+  bottom: auto;
+  translate: 0 -50%;
+}
+.desk[data-dock="left"] .dock-list {
+  left: calc(100% + 10px);
+}
+.desk[data-dock="right"] .dock-list {
+  left: auto;
+  right: calc(100% + 10px);
+}
+.desk[data-dock="left"] .dock-list::after,
+.desk[data-dock="right"] .dock-list::after {
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  height: auto;
+}
+.desk[data-dock="left"] .dock-list::after {
+  left: auto;
+  right: 100%;
+}
+.desk[data-dock="right"] .dock-list::after {
+  left: 100%;
+  right: auto;
+}
 @media (hover: hover) {
   .dock-item:hover > .dock-list {
     display: block;
   }
 }
-.dock-item:focus-within > .dock-list,
+/* The keys, not a press: a pressed icon keeps the focus, and its list would stay after the pointer left. */
+.dock-item:has(:focus-visible) > .dock-list,
 .dock-item[data-listed="true"] > .dock-list {
   display: block;
 }
