@@ -30,7 +30,8 @@ test("the desktop: a terminal and the server side by side", async ({ lab, page }
   await film.still(page, 1200);
   await page.keyboard.press("Control+Alt+ArrowRight");
   await film.roll(page, 700);
-  await dock.getByRole("button", { name: "터미널" }).click();
+  // The terminal is brought forward by its title bar: the Dock would open another window.
+  await page.getByRole("dialog", { name: "main" }).locator(".win-bar").click({ position: { x: 200, y: 10 } });
   await page.keyboard.press("Control+Alt+ArrowLeft");
   await film.roll(page, 700);
   await film.still(page, 2500);
