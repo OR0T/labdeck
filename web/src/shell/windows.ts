@@ -87,6 +87,16 @@ function within(win: Win, area: Area): Win {
 export type Handle = "left" | "right" | "top" | "bottom" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
 export type Rect = Pick<Win, "x" | "y" | "w" | "h">;
 
+/** Whether a window on the screen lies over `place`: one filling the space lies over all of it,
+ *  and two that only touch do not overlap. */
+export function covers(desk: Desk, place: Rect, area: Area): boolean {
+  return desk.windows.some((win) => {
+    if (!onScreen(desk, win)) return false;
+    const { x, y, w, h } = win.full ? { x: 0, y: 0, w: area.w, h: area.h } : win;
+    return x < place.x + place.w && place.x < x + w && y < place.y + place.h && place.y < y + h;
+  });
+}
+
 /** `start` with the edges of `handle` moved by the pointer; the edges across from them stay where they were. */
 export function stretch(start: Rect, handle: Handle, dx: number, dy: number, area: Area): Rect {
   let { x, y, w, h } = start;

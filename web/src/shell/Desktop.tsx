@@ -18,7 +18,7 @@ import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
 import { Dialog } from "../ui/Dialog";
 import { chosenDockSide, onDockSide } from "./dock";
-import { useFullScreen, useScreenEdges } from "./fullScreen";
+import { useFullScreen } from "./fullScreen";
 import { arrive, DURATION, leave } from "./motion";
 import { Search, type Found } from "./Search";
 import * as desk from "./windows";
@@ -37,6 +37,9 @@ const APPS = Object.keys(HOME) as App[];
 const LIFT = 5;
 /** How high the strip of desktops is while all windows are shown at once. */
 const STRIP = 132;
+/** How near the Dock's edge the pointer can be last seen as it goes out of the page, for the Dock
+ *  to come out: a quick hand is last seen some way before the edge. */
+const LEAVE_NEAR = 48;
 /** How wide the line between windows put side by side is to take hold of. */
 const DIVIDER = 12;
 /** What the review tools have open is asked for this often, for search. */
@@ -447,9 +450,39 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const [wallpaper, setWallpaper] = useState(() => ({ choice: chosenWallpaper(), version: wallpaperVersion() }));
   useEffect(() => onWallpaper(() => setWallpaper({ choice: chosenWallpaper(), version: wallpaperVersion() })), []);
   const dockSide = useSyncExternalStore(onDockSide, chosenDockSide);
-  // The Dock waits past its edge only where that edge is the screen's: in a browser's window the
-  // pointer goes on past the page into what lies beyond it, and the Dock would only blink.
-  const edges = useScreenEdges();
+  // With a mouse the Dock is out while no window lies where it stands. Otherwise it waits past its
+  // edge: the pointer at that edge calls it out, and so does the pointer going out of the page
+  // across it, as in a browser's window the pointer does not stop at the page's edge. It stays
+  // while the pointer is on it or outside the page, and goes when the pointer comes back over
+  // the windows.
+  const shelf = useRef<HTMLElement>(null);
+  const [called, setCalled] = useState(false);
+  useEffect(() => {
+    const ours = (target: EventTarget | null) => target instanceof Element && target.closest(".dock, .dock-edge") !== null;
+    const over = (event: PointerEvent) => event.pointerType === "mouse" && setCalled(ours(event.target));
+    const out = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || event.relatedTarget !== null) return;
+      const { clientX: x, clientY: y } = event;
+      setCalled(dockSide === "bottom" ? y >= window.innerHeight - LEAVE_NEAR : dockSide === "left" ? x <= LEAVE_NEAR : x >= window.innerWidth - LEAVE_NEAR);
+    };
+    document.addEventListener("pointerover", over);
+    document.addEventListener("pointerout", out);
+    return () => {
+      document.removeEventListener("pointerover", over);
+      document.removeEventListener("pointerout", out);
+    };
+  }, [dockSide]);
+  const [clear, setClear] = useState(true);
+  useLayoutEffect(() => {
+    const nav = shelf.current;
+    const room = space.current;
+    if (!nav || !room || !area) return;
+    // Where it stands when it is out, in the space of the windows: its own place, less the half
+    // of its size that it is moved by along its edge.
+    const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = nav;
+    const at = dockSide === "bottom" ? { x: x - w / 2, y } : { x, y: y - h / 2 };
+    setClear(!desk.covers(state, { x: at.x - room.offsetLeft, y: at.y - room.offsetTop, w, h }, area));
+  });
   const lines = area ? desk.dividers(state, area) : [];
   /** The highest of the windows in zones, which the lines between them go just over. */
   const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && desk.onScreen(state, win) ? index + 1 : 0)));
@@ -664,7 +697,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   );
 
   return (
-    <div className="desk" data-dock={dockSide} data-dock-hides={edges}>
+    <div className="desk" data-dock={dockSide} data-dock-out={clear || called}>
       {bar}
       <div
         className="desk-area"
@@ -755,9 +788,9 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           ))}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
-      {/* With a mouse on the whole screen the Dock waits past the edge it stands at, and the pointer at that edge brings it out. */}
+      {/* With a mouse, the line at the Dock's edge that calls it out while a window lies where it stands. */}
       <div className="dock-edge" aria-hidden="true" />
-      <nav className="dock" aria-label={t.dock}>
+      <nav className="dock" ref={shelf} aria-label={t.dock}>
         {APPS.map((app) => {
           const mine = state.windows.filter((win) => appOf(win.path) === app);
           return (

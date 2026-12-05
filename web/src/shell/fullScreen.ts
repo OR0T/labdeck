@@ -24,23 +24,3 @@ export function useFullScreen() {
   };
   return { on, toggle };
 }
-
-/** The browser's own whole screen (F11) as well as the one the page asked for, where the browser says so. */
-const BROWSER_FULL = "(display-mode: fullscreen)";
-const edgesAreScreen = () => inFull() || (typeof matchMedia === "function" && matchMedia(BROWSER_FULL).matches);
-
-/** Whether labdeck's edges are the screen's, so that a pointer going as far as it goes stops at them. */
-export function useScreenEdges() {
-  const [on, setOn] = useState(edgesAreScreen);
-  useEffect(() => {
-    const changed = () => setOn(edgesAreScreen());
-    const browser = matchMedia(BROWSER_FULL);
-    document.addEventListener("fullscreenchange", changed);
-    browser.addEventListener("change", changed);
-    return () => {
-      document.removeEventListener("fullscreenchange", changed);
-      browser.removeEventListener("change", changed);
-    };
-  }, []);
-  return on;
-}

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addSpace, alongLines, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moveToSpace, moved, nameSpace, open, place, pushedInto, removeSpace, shownSpace, showSpace, snap, spacesOf, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
+import { addSpace, alongLines, appOf, close, covers, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moveToSpace, moved, nameSpace, open, place, pushedInto, removeSpace, shownSpace, showSpace, snap, spacesOf, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -303,4 +303,18 @@ it("spreads every window out so that none covers another, each no larger than it
     for (const other of boxes.slice(index + 1)) expect(one.r <= other.x || other.r <= one.x || one.b <= other.y || other.b <= one.y).toBe(true);
   }
   expect(spread([], AREA).size).toBe(0);
+});
+
+it("tells whether a window on the screen lies over a place, as one filling the space always does", () => {
+  const area = { w: 1000, h: 800 };
+  const dock = { x: 400, y: 720, w: 200, h: 70 };
+  const small = place(open(EMPTY, "/files", area), 1, { x: 0, y: 0, w: 400, h: 300 }, area);
+  expect(covers(small, dock, area)).toBe(false);
+  // Touching its edge is not lying over it.
+  expect(covers(place(small, 1, { x: 0, y: 420, w: 400, h: 300 }, area), dock, area)).toBe(false);
+  expect(covers(place(small, 1, { x: 0, y: 421, w: 401, h: 300 }, area), dock, area)).toBe(true);
+  expect(covers(toggleFull(small, 1), dock, area)).toBe(true);
+  // Put away or on another desktop, it lies over nothing here.
+  expect(covers(minimise(toggleFull(small, 1), 1), dock, area)).toBe(false);
+  expect(covers(showSpace(addSpace(toggleFull(small, 1), false), 1), dock, area)).toBe(false);
 });

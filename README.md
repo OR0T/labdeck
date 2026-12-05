@@ -340,9 +340,10 @@ opens its window in front.
   edge, as "Dock 위치" in "설정" says. A press on an icon opens another window of that application,
   and a dot under it says a window of it is open. The pointer on an icon, or a right click, lists
   its windows, to bring one forward or close it.
-- The Dock has a row or a column of its own. With a mouse on the whole screen, it waits past its
-  edge and comes out while the pointer is at that edge; it stays out while the pointer is on it.
-  In a browser's window it stays in its place, as the pointer would go on past the page there.
+- On a touch screen the Dock has a row or a column of its own. With a mouse the windows have the
+  whole space, and the Dock is out while no window lies where it stands. Otherwise it waits past
+  its edge, sliding out when the pointer reaches that edge or goes out of the page across it, and
+  back when the pointer comes over the windows again.
 - The menu bar is a line of its own along the top: the "창" menu, the desktops, how busy the
   server is, the AI subscriptions, all windows at once, search, the whole screen and the clock.
 - The "창" menu closes, puts away and fills the window in front, opens a second window of its

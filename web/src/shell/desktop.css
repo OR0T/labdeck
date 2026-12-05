@@ -1,7 +1,7 @@
 /* The desktop, as a Mac's: a menu bar along the top, the space the windows live in, and the Dock
-   at the edge chosen in Settings: the bottom, the left or the right. The Dock has a row or a column
-   of its own; with a mouse on the whole screen it waits past its edge until the pointer reaches
-   that edge, and the windows have the whole space. */
+   at the edge chosen in Settings: the bottom, the left or the right. On a touch screen the Dock has
+   a row or a column of its own. With a mouse the windows have the whole space, and the Dock is out
+   while no window lies where it stands; otherwise it waits past its edge until it is called out. */
 .desk {
   position: relative;
   height: var(--app-height, 100%);
@@ -531,18 +531,22 @@
   grid-column: 2;
   margin: 8px calc(6px + env(safe-area-inset-right, 0px)) 8px 4px;
 }
-/* With a mouse on the whole screen, where the pointer stops at the edge, the Dock waits past it. */
+/* With a mouse the Dock waits past its edge, and is out while the desktop says so: no window lies
+   where it stands, or the pointer called it. The keys on it bring it out too. */
 @media (hover: hover) and (pointer: fine) {
-  .desk[data-dock-hides="true"] > .dock {
+  .dock {
     position: absolute;
     left: 50%;
     bottom: 0;
     z-index: 10000;
+    margin: 0 0 calc(6px + env(safe-area-inset-bottom, 0px));
     translate: -50% calc(100% + 12px);
-    transition: translate 200ms ease 300ms;
+    /* It slides, as a Mac's does, also where the device asks for less motion: without the slide
+       it only blinks in and out. It waits a moment before it goes. */
+    transition: translate 250ms ease 300ms;
   }
-  /* The last line of the screen at the Dock's edge, which the pointer reaches by going as far as it goes. */
-  .desk[data-dock-hides="true"] > .dock-edge {
+  /* The last line of the page at the Dock's edge. */
+  .dock-edge {
     display: block;
     position: absolute;
     left: 0;
@@ -551,52 +555,44 @@
     height: 3px;
     z-index: 9999;
   }
-  .desk[data-dock-hides="true"] > .dock-edge:hover + .dock,
-  .desk[data-dock-hides="true"] > .dock:hover,
-  .desk[data-dock-hides="true"] > .dock:focus-within {
+  .desk[data-dock-out="true"] > .dock,
+  .dock:has(:focus-visible) {
     translate: -50% 0;
     transition-delay: 0ms;
   }
-  .desk[data-dock-hides="true"][data-dock="left"] > .dock,
-  .desk[data-dock-hides="true"][data-dock="right"] > .dock {
+  .desk[data-dock="left"] > .dock,
+  .desk[data-dock="right"] > .dock {
     top: 50%;
     bottom: auto;
   }
-  .desk[data-dock-hides="true"][data-dock="left"] > .dock {
+  .desk[data-dock="left"] > .dock {
     left: 0;
+    margin: 0 0 0 calc(6px + env(safe-area-inset-left, 0px));
     translate: calc(-100% - 12px) -50%;
   }
-  .desk[data-dock-hides="true"][data-dock="right"] > .dock {
+  .desk[data-dock="right"] > .dock {
     left: auto;
     right: 0;
+    margin: 0 calc(6px + env(safe-area-inset-right, 0px)) 0 0;
     translate: calc(100% + 12px) -50%;
   }
-  .desk[data-dock-hides="true"][data-dock="left"] > .dock-edge,
-  .desk[data-dock-hides="true"][data-dock="right"] > .dock-edge {
+  .desk[data-dock="left"] > .dock-edge,
+  .desk[data-dock="right"] > .dock-edge {
     top: 0;
     width: 3px;
     height: auto;
   }
-  .desk[data-dock-hides="true"][data-dock="left"] > .dock-edge {
+  .desk[data-dock="left"] > .dock-edge {
     right: auto;
   }
-  .desk[data-dock-hides="true"][data-dock="right"] > .dock-edge {
+  .desk[data-dock="right"] > .dock-edge {
     left: auto;
   }
-  .desk[data-dock-hides="true"][data-dock="left"] > .dock-edge:hover + .dock,
-  .desk[data-dock-hides="true"][data-dock="left"] > .dock:hover,
-  .desk[data-dock-hides="true"][data-dock="left"] > .dock:focus-within,
-  .desk[data-dock-hides="true"][data-dock="right"] > .dock-edge:hover + .dock,
-  .desk[data-dock-hides="true"][data-dock="right"] > .dock:hover,
-  .desk[data-dock-hides="true"][data-dock="right"] > .dock:focus-within {
+  .desk[data-dock-out="true"][data-dock="left"] > .dock,
+  .desk[data-dock-out="true"][data-dock="right"] > .dock,
+  .desk[data-dock="left"] > .dock:has(:focus-visible),
+  .desk[data-dock="right"] > .dock:has(:focus-visible) {
     translate: 0 -50%;
-  }
-}
-/* Without the slide where less motion is asked for, but with the same wait before it goes, so a
-   pointer passing by does not make it blink. */
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) {
-  .desk[data-dock-hides="true"] > .dock {
-    transition-duration: 0s;
   }
 }
 .dock .dock-app {
