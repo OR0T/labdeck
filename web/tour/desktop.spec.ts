@@ -10,7 +10,7 @@ test("the desktop: a terminal and the server side by side", async ({ lab, page }
   await disguise(page, lab);
   await page.goto(`${lab.url}/s/main`);
   const dock = page.getByRole("navigation", { name: "Dock" });
-  await expect(dock).toBeVisible();
+  await expect(dock).toBeAttached();
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
   await expect(page.locator(".xterm-rows")).toContainText("lab:~/proj$");
   const film = new Film("desktop");
@@ -24,6 +24,9 @@ test("the desktop: a terminal and the server side by side", async ({ lab, page }
   await film.roll(page, 3200);
   await film.still(page, 700);
 
+  // The terminal fills the space, so the Dock waits below it: the pointer at the bottom calls it out.
+  await page.mouse.move(600, 749, { steps: 6 });
+  await film.roll(page, 500);
   await dock.getByRole("button", { name: "서버" }).click();
   await expect(page.getByRole("dialog", { name: "서버" }).getByTestId("meter-memory")).toBeVisible();
   await film.roll(page, 900);
