@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addSpace, alongLines, appOf, close, covers, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moveToSpace, moved, nameSpace, open, place, pushedInto, removeSpace, shownSpace, showSpace, snap, spacesOf, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
+import { addSpace, alongLines, appOf, close, covers, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moveToSpace, moved, nameSpace, open, place, removeSpace, shownSpace, showSpace, snap, spacesOf, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -66,14 +66,18 @@ it("puts a minimised window away, and bringing it to the front brings it back", 
   expect(desk.windows.at(-1)?.min).toBe(false);
 });
 
-it("moves and resizes within the space: no edge of a window leaves it, so none goes over the Dock", () => {
+it("moves past the sides and the bottom within reach, keeping a piece of its bar in the space, and never above the top", () => {
   let desk = place(open(EMPTY, "/", AREA), 1, { w: 500, h: 400 }, AREA);
-  desk = place(desk, 1, { x: -5000, y: -50 }, AREA);
+  // As far as it is moved, while a piece of it is in the space.
+  desk = place(desk, 1, { x: -300, y: 500 }, AREA);
   let win = desk.windows[0];
-  expect([win.x, win.y]).toEqual([0, 0]);
+  expect([win.x, win.y]).toEqual([-300, 500]);
+  desk = place(desk, 1, { x: -5000, y: -50 }, AREA);
+  win = desk.windows[0];
+  expect([win.x + win.w, win.y]).toEqual([96, 0]);
   desk = place(desk, 1, { x: 5000, y: 5000 }, AREA);
   win = desk.windows[0];
-  expect([win.x + win.w, win.y + win.h]).toEqual([AREA.w, AREA.h]);
+  expect([win.x, win.y]).toEqual([AREA.w - 96, AREA.h - 32]);
   desk = place(desk, 1, { w: 10, h: 10 }, AREA);
   expect(desk.windows[0].w).toBe(360);
   expect(desk.windows[0].h).toBe(240);
@@ -119,21 +123,6 @@ it("knows the zone under the pointer: a side, a corner, the top, or none", () =>
   expect(zoneAt(2, 20, AREA)).toBe("top-left");
   expect(zoneAt(1199, 790, AREA)).toBe("bottom-right");
   expect(zoneAt(600, 2, AREA)).toBe("full");
-});
-
-it("knows the zone a window is pushed into as soon as it is pushed against an edge", () => {
-  const size = { w: 500, h: 400 };
-  expect(pushedInto({ x: 700, y: 200, ...size }, AREA)).toBeNull(); // at the right edge, not past it
-  expect(pushedInto({ x: 701, y: 200, ...size }, AREA)).toBe("right");
-  // Near the top, still the half: the bar is always near the top of its window.
-  expect(pushedInto({ x: 730, y: 10, ...size }, AREA)).toBe("right");
-  expect(pushedInto({ x: -30, y: 200, ...size }, AREA)).toBe("left");
-  expect(pushedInto({ x: 300, y: -30, ...size }, AREA)).toBe("full");
-  expect(pushedInto({ x: 300, y: 430, ...size }, AREA)).toBe("bottom");
-  expect(pushedInto({ x: 300, y: 400, ...size }, AREA)).toBeNull(); // at the bottom, not past it
-  // Pushed into a corner, past both of its edges, whatever the pointer's height.
-  expect(pushedInto({ x: 730, y: 430, ...size }, AREA)).toBe("bottom-right");
-  expect(pushedInto({ x: -30, y: -30, ...size }, AREA)).toBe("top-left");
 });
 
 it("gives the lower half at the bottom edge", () => {
@@ -276,12 +265,12 @@ it("puts windows side by side only with those on the desktop shown", () => {
   expect(desk.windows.find((win) => win.id === 2)!.w).toBe(600);
 });
 
-it("keeps every window within reach when the screen gets smaller", () => {
+it("keeps every window within reach when the screen gets smaller: a piece of its bar in the space", () => {
   let desk = place(open(EMPTY, "/", AREA), 1, { x: 1000, y: 700, w: 400, h: 300 }, AREA);
   desk = fit(desk, { w: 600, h: 400 });
   const win = desk.windows[0];
-  expect(win.x + win.w).toBeLessThanOrEqual(600);
-  expect(win.y + win.h).toBeLessThanOrEqual(400);
+  expect(win.x).toBeLessThanOrEqual(600 - 96);
+  expect(win.y).toBeLessThanOrEqual(400 - 32);
 });
 
 it("spreads every window out so that none covers another, each no larger than it is", () => {

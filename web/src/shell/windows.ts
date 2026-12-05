@@ -76,11 +76,18 @@ export const topmost = (desk: Desk) => last(desk.windows, (win) => onScreen(desk
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
 
-/** Wholly inside the space, so every edge can be taken hold of and none goes over the Dock. */
-function within(win: Win, area: Area): Win {
+/** How much of a window stays in the space when it is moved past an edge, so that it can be taken
+ *  again: the height of its title bar, and this much of its width. */
+const BAR = 32;
+const KEEP = 96;
+
+/** Within reach, as on a Mac: a window goes past the sides and the bottom as far as it is moved,
+ *  keeping a piece of its title bar in the space, and never above the top. Its size is one that can
+ *  be used and no larger than the space. */
+function reachable(win: Win, area: Area): Win {
   const w = clamp(win.w, Math.min(MIN_W, area.w), area.w);
   const h = clamp(win.h, Math.min(MIN_H, area.h), area.h);
-  return { ...win, w, h, x: clamp(win.x, 0, area.w - w), y: clamp(win.y, 0, area.h - h) };
+  return { ...win, w, h, x: clamp(win.x, Math.min(0, KEEP - w), Math.max(0, area.w - KEEP)), y: clamp(win.y, 0, Math.max(0, area.h - BAR)) };
 }
 
 /** Where a window can be taken to change its size. */
@@ -161,7 +168,7 @@ export const toggleFull = (desk: Desk, id: number): Desk => change(desk, id, (wi
 
 /** Moved or sized by hand: it is a window of its own again, in no zone. */
 export const place = (desk: Desk, id: number, rect: Partial<Rect>, area: Area): Desk =>
-  change(desk, id, (win) => within({ ...win, ...rect, full: false, zone: undefined, was: undefined }, area));
+  change(desk, id, (win) => reachable({ ...win, ...rect, full: false, zone: undefined, was: undefined }, area));
 
 /** A part of the space a window is put in, as Windows does: a half by a side, a quarter by a
  *  corner, all of it by the top. The bottom gives the lower half, and the top then the upper
@@ -179,16 +186,6 @@ export function zoneAt(x: number, y: number, area: Area): Zone | null {
   return y <= EDGE ? "full" : y >= area.h - EDGE ? "bottom" : null;
 }
 
-
-/** The zone a window is pushed into as soon as it is pushed against an edge: `want` is where the
- *  pointer would take it, past the edges it is kept within. Past a side it takes that half, past
- *  a side and the top or the bottom at once that corner's quarter. */
-export function pushedInto(want: Rect, area: Area): Zone | null {
-  const side = want.x < 0 ? "left" : want.x + want.w > area.w ? "right" : null;
-  const end = want.y < 0 ? "top" : want.y + want.h > area.h ? "bottom" : null;
-  if (side) return end ? `${end}-${side}` : side;
-  return end === "top" ? "full" : end;
-}
 
 /** The part of the space a zone is, the zones meeting at `split`. */
 export function zoneRect(zone: Zone, area: Area, split: Split = HALVES): Rect {
@@ -312,7 +309,7 @@ export const liftable = (win: Win, area: Area) => win.full || win.zone !== undef
 export function lift(desk: Desk, id: number, at: [number, number], share: number, down: number, area: Area): Desk {
   return change(desk, id, (win) => {
     const { w, h } = floating(win, area);
-    return within({ ...win, full: false, zone: undefined, was: undefined, w, h, x: Math.round(at[0] - share * w), y: Math.round(at[1] - down) }, area);
+    return reachable({ ...win, full: false, zone: undefined, was: undefined, w, h, x: Math.round(at[0] - share * w), y: Math.round(at[1] - down) }, area);
   });
 }
 
@@ -325,7 +322,7 @@ export function moved(desk: Desk, id: number, path: string): Desk {
 export const fit = (desk: Desk, area: Area, was?: Area): Desk => ({
   ...desk,
   windows: desk.windows.map((win) =>
-    win.zone ? { ...win, ...zoneRect(win.zone, area, desk.split) } : within(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area),
+    win.zone ? { ...win, ...zoneRect(win.zone, area, desk.split) } : reachable(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area),
   ),
 });
 

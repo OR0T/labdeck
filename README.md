@@ -329,11 +329,12 @@ address shows the wallpaper alone, which "배경화면" in "설정" chooses or t
 up. Every screen of the app opens in a window that fills the space at first. A window is moved by
 its title bar and resized by either side or any corner, each drawn on the window. Its three lights
 at the left close it, put it away and fill the space; a double click on its title bar fills the
-space too. Let go at the left or right edge it takes that half, at a corner a quarter and at the
-top all of it, or the upper half when a window has the lower one. Windows side by side share the
-line between them, and dragging the line resizes both. A window stays wholly inside the space,
-so every edge can be taken and none goes over the Dock. Each window is at a place of its own, so
-a terminal, a file and a paper stay open side by side. A link to a session, a file or a paper
+space too. A window moved by its title bar stays under the pointer, past the edges too, and keeps
+a piece of its title bar in the space to take it by again. Let go with the pointer at the left or
+right edge it takes that half, at a corner a quarter and at the top all of it, or the upper half
+when a window has the lower one; the part it would take is shown while the pointer is there.
+Windows side by side share the line between them, and dragging the line resizes both. Each window
+is at a place of its own, so a terminal, a file and a paper stay open side by side. A link to a session, a file or a paper
 opens its window in front.
 
 - The Dock has the applications, each named under its mark, at the bottom, the left or the right

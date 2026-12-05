@@ -249,9 +249,19 @@ test("taken by its bar, a window comes out of filling the space, and goes where 
   now = await box(today);
   expect([Math.round(now.width), Math.round(now.height)]).toEqual([Math.round(lifted.width), Math.round(lifted.height)]);
 
-  // Pushed on against the right side with the pointer still in the middle of its bar, it takes the right half.
+  // Moved on past the right side with the pointer still in the middle of its bar, it goes past the
+  // edge under the pointer, and no half is shown: let go, it stays where it was taken.
   await grab();
-  await to(now.x + now.width / 2 + (area.x + area.width - (now.x + now.width)) + 60, now.y + 16);
+  const past = now.x + now.width / 2 + (area.x + area.width - (now.x + now.width)) + 60;
+  await to(past, now.y + 16);
+  await expect(zone).toHaveCount(0);
+  await page.mouse.up();
+  const beyond = await box(today);
+  expect(Math.round(beyond.x + beyond.width / 2)).toBe(Math.round(past));
+  expect(beyond.x + beyond.width).toBeGreaterThan(area.x + area.width);
+  // The pointer itself at the right side shows the right half, and let go there it takes it.
+  await grab();
+  await to(area.x + area.width - 2, area.y + area.height / 2);
   await expect(zone).toHaveAttribute("data-zone", "right");
   await page.mouse.up();
   now = await box(today);
@@ -285,7 +295,7 @@ test("taken by its bar, a window comes out of filling the space, and goes where 
   expect(await box(today)).toEqual(before);
 });
 
-test("windows side by side share the line between them; pushed against the bottom or into a corner, a window takes that part", async ({ lab, signedIn: page }) => {
+test("windows side by side share the line between them; with the pointer at the bottom or a corner, a window takes that part", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const terminal = win(page, "터미널");
   await box(terminal);
@@ -315,9 +325,11 @@ test("windows side by side share the line between them; pushed against the botto
     await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
     await page.mouse.down();
   };
-  // Pushed down against the bottom, the pointer far from any edge, it takes the lower half.
+  // Moved down with the pointer far from any edge, it only moves; with the pointer at the bottom, it takes the lower half.
   await grab(files);
   await page.mouse.move(area.x + area.width / 2, area.y + area.height * 0.6, { steps: 8 });
+  await expect(page.locator(".snap-zone")).toHaveCount(0);
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height - 2, { steps: 4 });
   await expect(page.locator(".snap-zone")).toHaveAttribute("data-zone", "bottom");
   await page.mouse.up();
   const lower = await box(files);
@@ -332,9 +344,9 @@ test("windows side by side share the line between them; pushed against the botto
   expect([Math.round(upper.y), Math.round(upper.width), Math.round(upper.y + upper.height)]).toEqual([Math.round(area.y), Math.round(area.width), Math.round(lower.y)]);
   await expect(page.getByRole("separator", { name: "창 사이 경계" })).toHaveAttribute("aria-orientation", "horizontal");
 
-  // Pushed up and to the right at once, it takes that corner's quarter.
+  // With the pointer in the top right corner, it takes that corner's quarter.
   await grab(terminal);
-  await page.mouse.move(area.x + area.width * 0.75, area.y + 10, { steps: 8 });
+  await page.mouse.move(area.x + area.width - 2, area.y + 10, { steps: 8 });
   await expect(page.locator(".snap-zone")).toHaveAttribute("data-zone", "top-right");
   await page.mouse.up();
   const corner = await box(terminal);
@@ -414,18 +426,31 @@ test("a window is resized by either side and every corner, each shown where it i
   await expect(today.getByLabel("크기 바꾸기: 왼쪽", { exact: true })).toHaveCount(0);
 });
 
-test("a window never goes over the Dock, nor past an edge of its space", async ({ lab, signedIn: page }) => {
+test("a window moved by its bar follows the pointer past the edges, without a zone until the pointer is at one, and is not drawn over the Dock", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const today = win(page, "터미널");
   await dragBy(page, today.getByLabel("크기 바꾸기: 오른쪽 아래"), -400, -300);
-  await dragBy(page, today.locator(".win-title"), 3000, 3000);
-  const placed = await box(today);
+  await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
   const area = (await page.locator(".desk-area").boundingBox())!;
+  const before = await box(today);
+  const grip = (await today.locator(".win-title").boundingBox())!;
+  const [x0, y0] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+  // The pointer near the bottom right corner, not at it: the window goes past both edges, under the pointer.
+  const [x1, y1] = [area.x + area.width - 20, area.y + area.height - 20];
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x1, y1, { steps: 8 });
+  await expect(page.locator(".snap-zone")).toHaveCount(0);
+  await page.mouse.up();
+  const placed = await box(today);
+  expect(Math.round(placed.x - before.x)).toBe(Math.round(x1 - x0));
+  expect(Math.round(placed.y - before.y)).toBe(Math.round(y1 - y0));
+  expect(placed.x + placed.width).toBeGreaterThan(area.x + area.width);
+  expect(placed.y + placed.height).toBeGreaterThan(area.y + area.height);
+  // The part past the space is cut at its edge: the Dock below is still what is there.
   const strip = (await dock(page).boundingBox())!;
-  expect(Math.round(placed.x + placed.width)).toBeLessThanOrEqual(Math.round(area.x + area.width));
-  expect(Math.round(placed.y + placed.height)).toBeLessThanOrEqual(Math.round(strip.y));
-  await dragBy(page, today.locator(".win-title"), -3000, 0);
-  expect(Math.round((await box(today)).x)).toBeGreaterThanOrEqual(Math.round(area.x));
+  const below = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("nav")?.getAttribute("aria-label") ?? null, [strip.x + strip.width / 2, strip.y + strip.height / 2]);
+  expect(below).toBe("Dock");
 });
 
 test("the windows are there again after a reload, and an address opens its window", async ({ lab, signedIn: page }) => {

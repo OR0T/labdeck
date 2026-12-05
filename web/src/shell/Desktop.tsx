@@ -166,7 +166,6 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
     const inSpace = (x: number, y: number): [number, number] => [x - space.left, y - space.top];
     /** Where the window is when the pointer is where it went down; none until it is taken out. */
     let from = desk.liftable(win, area) ? null : { x: win.x, y: win.y };
-    let size = { w: win.w, h: win.h };
     let dragged = false;
     /** The zone shown, which is where the window goes when it is let go. */
     let zone: desk.Zone | null = null;
@@ -178,17 +177,17 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
         frame.current?.setAttribute("data-dragging", "true");
         const at = inSpace(x, y);
         if (!from) {
-          size = desk.floating(win, area);
+          const size = desk.floating(win, area);
           from = { x: Math.round(at[0] - share * size.w) - dx, y: Math.round(at[1] - down) - dy };
           change((now) => desk.lift(now, win.id, at, share, down, area));
           zone = desk.zoneAt(at[0], at[1], area);
           zone = zone && settle(zone);
         } else {
-          // Where the pointer would take it; the space keeps it within, and pushed on past an
-          // edge it goes to the zone there, as when the pointer itself is at the edge.
-          const want = { x: from.x + dx, y: from.y + dy, ...size };
-          change((now) => desk.place(now, win.id, { x: want.x, y: want.y }, area));
-          const found = desk.zoneAt(at[0], at[1], area) ?? desk.pushedInto(want, area);
+          // Where the pointer takes it, past an edge too, with the place it was taken at under the
+          // pointer. The pointer itself at an edge shows the zone there.
+          const to = { x: from.x + dx, y: from.y + dy };
+          change((now) => desk.place(now, win.id, to, area));
+          const found = desk.zoneAt(at[0], at[1], area);
           zone = found && settle(found);
         }
         onZone(zone);
