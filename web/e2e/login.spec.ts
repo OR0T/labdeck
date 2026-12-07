@@ -160,3 +160,16 @@ test("being signed out from elsewhere returns an open terminal to the sign-in sc
   await expect(page).toHaveURL(/\/login$/, { timeout: 3000 });
   await expect(page.getByLabel("비밀번호", { exact: true })).toBeVisible();
 });
+
+test("the page says before any script runs that it has a light and a dark theme of its own", async ({ lab, page }) => {
+  // A browser that paints light-only pages dark by itself reads this from the page as it is sent,
+  // and leaves labdeck's own dark theme alone.
+  const sent = await (await page.request.get(lab.url)).text();
+  expect(sent).toMatch(/<meta name="color-scheme" content="light dark"\s*\/?>/);
+  // On a dark device the ground is dark from the first paint, before the script chooses the theme.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.route(/\.js$/, (route) => route.abort());
+  await page.goto(lab.url);
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(15, 20, 24)");
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
+});

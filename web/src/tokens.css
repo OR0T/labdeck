@@ -38,6 +38,16 @@
   color-scheme: light;
 }
 
+/* Until the script has put the chosen theme on the page, a dark device gets a dark ground, not a
+   white flash. This rule is also how a browser sees that the page follows the device's scheme. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #0f1418;
+    --ink: #e6ebef;
+    color-scheme: dark;
+  }
+}
+
 :root[data-theme="dark"] {
   --bg: #0f1418;
   --surface: #1a2229;
