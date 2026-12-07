@@ -81,6 +81,7 @@ export const strings = {
     layout: "화면 구성",
     layouts: { classic: "기본", desktop: "데스크톱" },
     dockSide: "Dock 위치",
+    dockAuto: "자동",
     dockSides: { left: "왼쪽", bottom: "아래", right: "오른쪽" },
     wallpaper: "배경화면",
     wallpapers: { dusk: "노을", sea: "바다", mist: "안개", plain: "단색", image: "올린 이미지" },

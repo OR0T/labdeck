@@ -4,6 +4,7 @@ import { strings } from "../strings";
 import { THEME_CHANGED } from "../theme";
 import { api, ApiError } from "../api";
 import { RELAY_HOST, reviewUrl, toolAddress, type Opened } from "./address";
+import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
 import { ReviewTabs } from "./ReviewTabs";
 import "./reviews.css";
@@ -19,7 +20,8 @@ const scheme = () => (document.documentElement.dataset.theme === "dark" ? "dark"
 /** One review server's own page, shown inside the app. */
 export default function ReviewFrame() {
   const [params] = useSearchParams();
-  const wide = useWide();
+  const windowed = useDesktop();
+  const wide = useWide() || windowed;
   const port = Number(params.get("port"));
   const name = params.get("name") || t.port(port);
   const mark = params.get("mark");
@@ -151,7 +153,7 @@ export default function ReviewFrame() {
       },
     );
   };
-  // A wide screen has the documents of the same tool as tabs. The reader, opened from the papers, has none.
+  // A wide screen and a window have the documents of the same tool as tabs. The reader, opened from the papers, has none.
   const tabbed = wide && params.get("from") !== "papers";
   return (
     <div className={tabbed ? "review-frame tabs-by-edge" : "review-frame"}>

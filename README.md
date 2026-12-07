@@ -354,7 +354,8 @@ is at a place of its own, so a terminal, a file and a paper stay open side by si
 opens its window in front.
 
 - The Dock has the applications, each named under its mark, at the bottom, the left or the right
-  edge, as "Dock 위치" in "설정" says. A press on an icon opens another window of that application,
+  edge, as "Dock 위치" in "설정" says, or where the screen has room for it while that is left at
+  "자동". A press on an icon opens another window of that application,
   and a dot under it says a window of it is open. The pointer on an icon, or a right click, lists
   its windows, to bring one forward or close it. A finger cannot rest on an icon, so its first
   press lists the windows and the next opens another.
@@ -362,8 +363,9 @@ opens its window in front.
   row or a column of its own, with the wallpaper behind it, and the windows have the rest. Put
   away, it slides past its edge and the windows take its room: one that fills the space, or a half
   or a quarter of it, grows with the space and gives the room back when the Dock is kept again.
-- A touch screen starts with the Dock kept, at the left when the screen is wider than it is tall
-  and at the bottom when it is held upright. A mouse starts with it put away at the bottom. With a
+- A touch screen starts with the Dock kept, and "자동" has it at the left when the screen is
+  wider than it is tall and at the bottom when it is held upright. A mouse starts with it put
+  away, and "자동" has it at the bottom. With a
   mouse a Dock put away is out while no window lies where it stands. Otherwise it waits past its
   edge, sliding out when the pointer reaches that edge or goes out of the page across it, and
   back when the pointer comes over the windows again.
@@ -381,7 +383,7 @@ opens its window in front.
   goes there, and on its plus to a new one.
 - The whole-screen button in the menu bar gives labdeck the browser's whole screen and gives it back.
   Escape stays the terminal's where the browser lets the page keep it.
-- A session on a wide screen has every tmux session as a tab over the terminal; the plus at the
+- A session on a wide screen, or in a window, has every tmux session as a tab over the terminal; the plus at the
   end of the tabs makes a new session. Command with a number is left to the browser's own tabs.
   A tab is found as it was left: its window, its pane, and whether the window
   was shown whole. The tab line also has the chat/terminal switch and the session menu. With a
@@ -392,7 +394,8 @@ opens its window in front.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
   What is reviewed carries HTML or TeX after its name, in search, in its window's title and over
   its page, as the same paper can be under both tools.
-- A document under review has the other documents of its tool as tabs over it on a wide screen:
+- A document under review has the other documents of its tool as tabs over it on a wide screen
+  or in a window:
   TeX with TeX, HTML with HTML. Command with a number stays with the browser.
 - The menu bar shows how busy the server is (CPU, memory, GPU); its menu has the disks too and
   opens the server screen.

@@ -4,7 +4,7 @@
 // a finger cannot, so a touch screen starts with it kept, at the edge where the screen has more
 // room to give: the left when it is wider than it is tall, the bottom when it is held upright.
 
-import { readPref, writePref } from "../prefs";
+import { readPref, removePref, writePref } from "../prefs";
 
 export const DOCK_SIDES = ["left", "bottom", "right"] as const;
 export type DockSide = (typeof DOCK_SIDES)[number];
@@ -16,14 +16,18 @@ const LYING = "(orientation: landscape)";
 /** Whether the screen is used with a mouse, whose pointer can rest at an edge. */
 export const withMouse = () => window.matchMedia(MOUSE).matches;
 
-export const chosenDockSide = (): DockSide => {
+/** The edge chosen in Settings, or null while it is left to the screen. */
+export const keptDockSide = (): DockSide | null => {
   const chosen = readPref<string | null>("dock", null);
-  if ((DOCK_SIDES as readonly string[]).includes(chosen ?? "")) return chosen as DockSide;
-  return !withMouse() && window.matchMedia(LYING).matches ? "left" : "bottom";
+  return (DOCK_SIDES as readonly string[]).includes(chosen ?? "") ? (chosen as DockSide) : null;
 };
 
-export function chooseDockSide(side: DockSide) {
-  writePref("dock", side);
+export const chosenDockSide = (): DockSide => keptDockSide() ?? (!withMouse() && window.matchMedia(LYING).matches ? "left" : "bottom");
+
+/** Chooses the edge, or with null leaves it to the screen again. */
+export function chooseDockSide(side: DockSide | null) {
+  if (side) writePref("dock", side);
+  else removePref("dock");
   window.dispatchEvent(new Event(CHANGED));
 }
 

@@ -911,10 +911,25 @@ test("a phone that unfolds, held upright, is a desktop too: the Dock kept at the
     // The bar tells the CPU alone, and nothing of it is past the screen's edge.
     await expect(bar(page).getByRole("button", { name: /^CPU [^·]*$/ })).toBeVisible();
     expect(await bar(page).evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    // A window has the sessions as tabs, as on a wider screen: its title bar already names it.
+    await win(page, "터미널").getByRole("link", { name: /main/ }).first().click();
+    await expect(page.locator(".win .session-tabs")).toBeVisible();
+    await expect(page.locator(".win .session-head")).toHaveCount(0);
     // Turned, the Dock is where the screen has more room to give.
     await page.setViewportSize({ width: 935, height: 651 });
     await expect(desk).toHaveAttribute("data-dock", "left");
     await expect.poll(async () => (await page.locator(".desk-area").boundingBox())!.x).toBeGreaterThan(0);
+    // An edge chosen in settings holds however the screen is held, until it is left to the screen again.
+    await dock(page).getByRole("button", { name: "설정", exact: true }).tap();
+    const side = win(page, "설정").getByLabel("Dock 위치");
+    await expect(side).toHaveValue("");
+    await side.selectOption({ label: "아래" });
+    await expect(desk).toHaveAttribute("data-dock", "bottom");
+    await page.setViewportSize({ width: 705, height: 935 });
+    await side.selectOption({ label: "왼쪽" });
+    await expect(desk).toHaveAttribute("data-dock", "left");
+    await side.selectOption({ label: "자동" });
+    await expect(desk).toHaveAttribute("data-dock", "bottom");
   } finally {
     await context.close();
   }

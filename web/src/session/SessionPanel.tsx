@@ -6,6 +6,7 @@ import { readPref, removePref, writePref } from "../prefs";
 import { PaneRows } from "./PaneRows";
 import { askNumbers } from "./useTmuxKeys";
 import { pick, showsWhole, type Wanted } from "./select";
+import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { ActionSheet, Dialog } from "../ui/Dialog";
@@ -69,7 +70,8 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
   const windowId = choice?.window.id;
   const paneId = choice?.pane.id;
   const isBeside = Boolean(beside);
-  const wide = useWide();
+  const windowed = useDesktop();
+  const wide = useWide() || windowed;
   // A split window is shown as tmux lays it out, unless one pane was asked for. A pane with
   // an agent still opens as its conversation first.
   const split = choice ? choice.window.panes.length > 1 : false;

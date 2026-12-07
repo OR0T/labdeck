@@ -1,8 +1,8 @@
-import { Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { screenRoutes } from "./screens/routes";
 import { Desktop } from "./shell/Desktop";
-import { chosenLayout, onLayout } from "./shell/layout";
+import { useDesktop } from "./shell/layout";
 import { api, UNAUTHORIZED } from "./api";
 import { Notices } from "./notices/Notices";
 import { EventsProvider, useEvents } from "./events-context";
@@ -10,7 +10,7 @@ import { HostContext } from "./host";
 import { Login } from "./screens/Login";
 import { PhoneShell } from "./shell/PhoneShell";
 import { useViewportHeight } from "./shell/useViewportHeight";
-import { useRoomForWindows, useWide } from "./shell/useWide";
+import { useWide } from "./shell/useWide";
 import { WideShell } from "./shell/WideShell";
 import { strings } from "./strings";
 import "./ui.css";
@@ -73,15 +73,14 @@ function Gate() {
 
 function Signed({ onSignedOut }: { onSignedOut: () => void }) {
   const wide = useWide();
-  const room = useRoomForWindows();
+  const desktop = useDesktop();
   useViewportHeight();
-  const layout = useSyncExternalStore(onLayout, chosenLayout);
   return (
     <>
       <ConnectionBanner />
       <Notices />
       <Suspense fallback={null}>
-        {room && layout === "desktop" ? (
+        {desktop ? (
           <Desktop onSignedOut={onSignedOut} />
         ) : (
         <Routes>

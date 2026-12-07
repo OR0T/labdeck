@@ -3,13 +3,15 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { remember } from "../session/remembered";
 import { SessionPanel, type Target } from "../session/SessionPanel";
 import { Split } from "../shell/Split";
+import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
 
-/** The session named in the address. Wide screens have the sessions as tabs over it and can put a second one beside it. */
+/** The session named in the address. A wide screen and a window have the sessions as tabs over it and can put a second one beside it. */
 export default function SessionView() {
   const { session = "" } = useParams();
   const [params, setParams] = useSearchParams();
-  const wide = useWide();
+  const windowed = useDesktop();
+  const wide = useWide() || windowed;
   const target: Target = { session, window: params.get("w"), pane: params.get("p"), view: params.get("view") };
 
   function change(next: Target) {

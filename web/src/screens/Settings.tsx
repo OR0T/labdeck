@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent 
 import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, readPref, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
-import { chooseDockSide, chosenDockSide, DOCK_SIDES, onDock, type DockSide } from "../shell/dock";
+import { chooseDockSide, DOCK_SIDES, keptDockSide, onDock, type DockSide } from "../shell/dock";
 import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
 import { chooseWallpaper, chosenWallpaper, putUp, WALLPAPERS, type Wallpaper } from "../shell/wallpaper";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
@@ -19,7 +19,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [look, setLook] = useState<Theme>(theme);
   const [shape, setShape] = useState<Design>(design);
   const layout = useSyncExternalStore(onLayout, chosenLayout);
-  const dockSide = useSyncExternalStore(onDock, chosenDockSide);
+  const dockSide = useSyncExternalStore(onDock, keptDockSide);
   const [terminalLook, setTerminalLook] = useState<TerminalTheme>(terminalTheme);
   const [wallpaper, setWallpaper] = useState<Wallpaper>(chosenWallpaper);
   const [wallpaperError, setWallpaperError] = useState("");
@@ -197,7 +197,9 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
         </label>
         <label className="row">
           <span style={{ fontWeight: 700 }}>{t.dockSide}</span>
-          <select aria-label={t.dockSide} value={dockSide} onChange={(e) => chooseDockSide(e.target.value as DockSide)}>
+          <select aria-label={t.dockSide} value={dockSide ?? ""} onChange={(e) => chooseDockSide((e.target.value || null) as DockSide | null)}>
+            {/* Left to the screen: the bottom with a mouse or held upright, the left on a touch screen lying wide. */}
+            <option value="">{t.dockAuto}</option>
             {DOCK_SIDES.map((value) => (
               <option key={value} value={value}>
                 {t.dockSides[value]}
