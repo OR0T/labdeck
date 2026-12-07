@@ -132,6 +132,7 @@ fn print_config(config: &Config) {
     println!("nvidia-smi     {}", optional(&config.nvidia_smi));
     println!("agy            {}", optional(&config.agy));
     println!("cloudflared    {}", optional(&config.cloudflared));
+    println!("update         {}", if config.update { "takes new releases" } else { "off" });
     match &config.pods_dir {
         Some(dir) => println!("pods           {} ({})", dir.display(), config.pods_name),
         None => println!("pods           none"),
@@ -145,7 +146,7 @@ fn main() -> ExitCode {
         Command::Config(args) => args.config().map(|config| print_config(&config)),
         Command::Supervise { serve, log_file } => serve.config().and_then(|config| {
             check_tmux(&config)?;
-            labdeck::supervise::run(serve.to_args(), &config.state_dir, &log_file.unwrap_or_else(config::default_log_file))
+            labdeck::supervise::run(serve.to_args(), &config.state_dir, &log_file.unwrap_or_else(config::default_log_file), config.update)
         }),
         Command::Stop { state_dir } => {
             let stopped = labdeck::supervise::stop(&state_dir.unwrap_or_else(config::default_state_dir));

@@ -153,7 +153,7 @@ pub fn status(state_dir: &Path, port: u16) -> Option<Option<i32>> {
 }
 
 /// Runs `labdeck serve <args>` and starts it again whenever it ends, until told to stop.
-pub fn run(serve_args: Vec<OsString>, state_dir: &Path, log_path: &Path) -> Result<(), String> {
+pub fn run(serve_args: Vec<OsString>, state_dir: &Path, log_path: &Path, update: bool) -> Result<(), String> {
     crate::config::prepare_state_dir(state_dir).map_err(|e| format!("cannot prepare {}: {e}", state_dir.display()))?;
     let pid_file = state_dir.join("supervise.pid");
     let serve_file = state_dir.join("serve.pid");
@@ -171,6 +171,7 @@ pub fn run(serve_args: Vec<OsString>, state_dir: &Path, log_path: &Path) -> Resu
         use tokio::signal::unix::{signal as on, SignalKind};
         let mut term = on(SignalKind::terminate()).map_err(|e| e.to_string())?;
         let mut int = on(SignalKind::interrupt()).map_err(|e| e.to_string())?;
+        let mut taken = watch_releases(update, &program, &log);
         let mut quick = 0;
         loop {
             let mut command = tokio::process::Command::new(&program);
@@ -200,8 +201,12 @@ pub fn run(serve_args: Vec<OsString>, state_dir: &Path, log_path: &Path) -> Resu
 
             let status = tokio::select! {
                 status = child.wait() => status,
-                _ = term.recv() => break stop_child(&mut child, pid, &log).await,
-                _ = int.recv() => break stop_child(&mut child, pid, &log).await,
+                _ = term.recv() => break stop_child(&mut child, pid, &log).await.map(|()| false),
+                _ = int.recv() => break stop_child(&mut child, pid, &log).await.map(|()| false),
+                Some(version) = taken.recv() => {
+                    note(&log, &format!("took release {version}; starting it"));
+                    break stop_child(&mut child, pid, &log).await.map(|()| true);
+                }
             };
             // Wait for the last lines, which say why it ended.
             let _ = copy.await;
@@ -215,9 +220,48 @@ pub fn run(serve_args: Vec<OsString>, state_dir: &Path, log_path: &Path) -> Resu
             tokio::time::sleep(RESTART_PAUSE).await;
         }
     });
+    let _ = std::fs::remove_file(&serve_file);
+    if let Ok(true) = result {
+        // The new program takes over this process, and with it the pid file.
+        use std::os::unix::process::CommandExt;
+        let failed = std::process::Command::new(&program).args(std::env::args_os().skip(1)).exec();
+        let _ = std::fs::remove_file(pid_file);
+        return Err(format!("cannot start the new release: {failed}"));
+    }
     let _ = std::fs::remove_file(pid_file);
-    let _ = std::fs::remove_file(serve_file);
-    result
+    result.map(|_| ())
+}
+
+/// Looks for new releases now and then, and tells the version once one is put in place of the
+/// program. Nothing is ever told when updating is off or ruled out here.
+fn watch_releases(update: bool, program: &Path, log: &SharedLog) -> tokio::sync::mpsc::Receiver<String> {
+    let (tell, told) = tokio::sync::mpsc::channel(1);
+    if !update {
+        return told;
+    }
+    if let Some(why) = crate::update::ruled_out(program) {
+        note(log, &format!("not taking new releases: {why}"));
+        return told;
+    }
+    let (program, log) = (program.to_path_buf(), log.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::update::first()).await;
+        loop {
+            let at = program.clone();
+            let looked = tokio::task::spawn_blocking(move || crate::update::take(&at, env!("CARGO_PKG_VERSION"), &crate::update::source())).await;
+            match looked {
+                Ok(Ok(Some(version))) => {
+                    let _ = tell.send(version).await;
+                    return;
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(why)) => note(&log, &format!("could not take a new release: {why}")),
+                Err(_) => {}
+            }
+            tokio::time::sleep(crate::update::EVERY).await;
+        }
+    });
+    told
 }
 
 async fn stop_child(child: &mut tokio::process::Child, pid: i32, log: &SharedLog) -> Result<(), String> {
