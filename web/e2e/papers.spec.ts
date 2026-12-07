@@ -752,3 +752,56 @@ test("a second finger makes a pinch of what the first began writing, and leaves 
   await pointer(page, [["pointerdown", 73, "touch", 0.3, 0.6, 0.5], ["pointermove", 73, "touch", 0.6, 0.6, 0.5], ["pointerup", 73, "touch", 0.6, 0.6, 0]]);
   await written(page, 1);
 });
+
+/** A stand-in for Sunlight's Linux release: every API call needs the secret of its session
+ *  file, and a browser comes in only through an address made for once. */
+function signingReader(secret: string, got: { bytes: number; codes: number }): Promise<Server> {
+  const server = createServer((request, response) => {
+    const json = (status: number, body: unknown) => {
+      response.statusCode = status;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify(body));
+    };
+    if (request.url?.startsWith("/api/") && request.headers["x-sunlight-session"] !== secret) return json(401, { detail: "session" });
+    if (request.method === "POST" && request.url === "/api/papers") {
+      let size = 0;
+      request.on("data", (chunk: Buffer) => (size += chunk.length));
+      request.on("end", () => {
+        got.bytes = size;
+        json(200, { id: "abc123" });
+      });
+    } else if (request.method === "POST" && request.url === "/api/launch-code") {
+      got.codes += 1;
+      json(200, { code: `c${got.codes}`, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/open?code=c${got.codes}` });
+    } else {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.setHeader("content-security-policy", "frame-ancestors 'none'");
+      response.end("<!doctype html><title>reader</title><h1>signed in</h1>");
+    }
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+test("a reader that lets a browser in only by an address made for once opens in a tab of its own", async ({ lab, signedIn: page }) => {
+  const got = { bytes: 0, codes: 0 };
+  const server = await signingReader("s3cret", got);
+  try {
+    const port = (server.address() as AddressInfo).port;
+    mkdirSync(join(lab.home, ".local/share/sunlight/data"), { recursive: true });
+    writeFileSync(join(lab.home, ".local/share/sunlight/data/session.json"), JSON.stringify({ token: "s3cret", port, pid: 300 }));
+    lab.review(300, "sunlight-server", port);
+    shelve(lab, "paper.pdf");
+    await openPaper(page, lab, "paper.pdf");
+    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "보내고 열기" }).click();
+    await expect(page.getByRole("status")).toContainText("새 탭에서 열립니다");
+    expect(got.bytes).toBeGreaterThan(tinyPdf(2).length);
+    await expect(page.locator("iframe")).toHaveCount(0);
+
+    const [tab] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Sunlight 열기" }).click()]);
+    await expect(tab).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${port}/open\\?code=c\\d+&next=%2F%23%2Fpaper%2Fabc123$`));
+    await expect(tab.getByRole("heading")).toHaveText("signed in");
+  } finally {
+    server.close();
+  }
+});

@@ -56,6 +56,9 @@ pub struct Relay {
     /// Passes seen so far: pass and port to the device they were made for.
     names: Mutex<HashMap<(String, u16), i64>>,
     ports: Mutex<Ports>,
+    /// For a tool with a sign-in: the host name its pages are served under, by port, and when
+    /// it was asked. It changes whenever the tool starts again.
+    sites: Mutex<HashMap<u16, (String, i64)>>,
     client: Client<HttpConnector, Body>,
 }
 
@@ -64,6 +67,7 @@ impl Default for Relay {
         Relay {
             names: Mutex::default(),
             ports: Mutex::default(),
+            sites: Mutex::default(),
             client: Client::builder(TokioExecutor::new()).build_http(),
         }
     }
@@ -208,7 +212,37 @@ async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Re
             None => refused(StatusCode::NOT_FOUND, "not found"),
         };
     }
-    forward(&state, port, device, &host, outside.as_deref(), request, tool.ink.is_some()).await
+    let signed = signed_in(&state, tool, port).await;
+    forward(&state, port, device, &host, outside.as_deref(), request, tool.ink.is_some(), signed).await
+}
+
+/// How long a tool's own host name is trusted, in seconds.
+const SITE_KEPT: i64 = 30;
+
+/// For a tool with a sign-in (Sunlight's Linux release): its secret header, and the host name
+/// it serves its pages under. The relay goes in as the user, who may hold the secret: the tool
+/// sees a request of its own user's, as from its own command.
+async fn signed_in(state: &AppState, tool: &Tool, port: u16) -> Option<(String, String)> {
+    let secret = tool.secret(&state.config.account);
+    let home = tool.launch.as_ref()?.home.as_ref()?;
+    if secret.is_empty() {
+        return None;
+    }
+    let now = state.clock.now();
+    let kept = state.relay.sites.lock().unwrap().get(&port).filter(|(_, at)| now - at < SITE_KEPT).map(|(site, _)| site.clone());
+    let site = match kept {
+        Some(site) => site,
+        None => {
+            let answer = reviews::post_empty(port, &tool.launch.as_ref()?.path, &secret).await?;
+            let site = crate::tools::at(&answer, home).as_str()?.strip_prefix("http://")?.trim_end_matches('/').to_string();
+            if !site.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b)) {
+                return None;
+            }
+            state.relay.sites.lock().unwrap().insert(port, (site.clone(), now));
+            site
+        }
+    };
+    Some((secret, site))
 }
 
 /// A plain word: letters, digits, `-` and `_`.
@@ -269,9 +303,12 @@ fn with_ink(page: &[u8]) -> Vec<u8> {
 
 /// Passes the request to the tool as if it had come to the tool's own port from the
 /// tool's own page, and passes the answer back as it is.
-async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: Option<&str>, mut request: Request, ink: bool) -> Response {
+#[allow(clippy::too_many_arguments)]
+async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: Option<&str>, mut request: Request, ink: bool, signed: Option<(String, String)>) -> Response {
     let own = format!("http://{host}");
-    let theirs = format!("http://localhost:{port}");
+    // A tool with a sign-in serves its pages only under its own host name.
+    let their_host = signed.as_ref().map_or(format!("localhost:{port}"), |(_, site)| site.clone());
+    let theirs = format!("http://{their_host}");
     let target = format!("http://127.0.0.1:{port}{}", request.uri().path_and_query().map_or("/", |path| path.as_str()));
     let Ok(uri) = target.parse::<Uri>() else { return refused(StatusCode::BAD_REQUEST, "bad request") };
     *request.uri_mut() = uri;
@@ -302,8 +339,15 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
             headers.insert(COOKIE, cookies);
         }
     }
-    if let Ok(host) = HeaderValue::from_str(&format!("localhost:{port}")) {
+    if let Ok(host) = HeaderValue::from_str(&their_host) {
         headers.insert(HOST, host);
+    }
+    if let Some((secret, _)) = &signed {
+        if let Some((name, value)) = secret.trim_end().split_once(": ") {
+            if let (Ok(name), Ok(value)) = (axum::http::HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(value)) {
+                headers.insert(name, value);
+            }
+        }
     }
     if headers.contains_key(ORIGIN) {
         if let Ok(origin) = HeaderValue::from_str(&theirs) {

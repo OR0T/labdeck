@@ -29,6 +29,8 @@ pub struct Tool {
     pub send: Option<Send>,
     pub start: Option<Start>,
     pub ink: Option<Ink>,
+    pub session: Option<Session>,
+    pub launch: Option<Launch>,
 }
 
 /// One GET that tells the tool's items. The field names are dotted paths.
@@ -78,7 +80,34 @@ pub struct Start {
     /// The program; a leading `~/` is the home folder. It runs in its own folder.
     pub command: String,
     #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
     pub env: std::collections::BTreeMap<String, String>,
+}
+
+/// A tool that answers only requests carrying its secret, which it keeps in a file of the
+/// user's. labdeck runs as the same user and reads it there.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Session {
+    /// The JSON file; a leading `~/` is the home folder.
+    pub file: String,
+    /// The field of the file that holds the secret.
+    pub field: String,
+    /// The request header it goes in.
+    pub header: String,
+}
+
+/// A tool whose pages a browser opens only after signing in with an address made for once.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Launch {
+    /// A POST that answers with that address.
+    pub path: String,
+    /// The field of the answer holding the address.
+    pub url: String,
+    /// The field holding the tool's own address (its host name), when it has one.
+    pub home: Option<String>,
+    /// The query parameter that names where the address lands.
+    pub next: Option<String>,
 }
 
 /// Where handwriting goes on the tool's own page. Read by the script the relay adds to it.
@@ -97,6 +126,24 @@ pub struct Ink {
     pub plain: Option<String>,
     /// Over `location.hash`: its first group is the id of the item shown.
     pub paper: String,
+}
+
+impl Tool {
+    /// `header: secret` and a line end, or nothing when the tool has no secret or it cannot be read.
+    pub fn secret(&self, home: &Path) -> String {
+        let Some(session) = &self.session else { return String::new() };
+        let file = match session.file.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => Path::new(&session.file).to_path_buf(),
+        };
+        let value: Option<Value> = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str(&text).ok());
+        match value.as_ref().map(|value| at(value, &session.field)).and_then(Value::as_str) {
+            Some(secret) if !secret.is_empty() && secret.chars().all(|c| c.is_ascii_graphic()) && session.header.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {
+                format!("{}: {secret}\r\n", session.header)
+            }
+            _ => String::new(),
+        }
+    }
 }
 
 fn root() -> String {
