@@ -1,5 +1,5 @@
 import { warm } from "../reviews/warm";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useEvents } from "../events-context";
@@ -741,7 +741,11 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
               change((now) => desk.front(now, win.id));
             }}>
               <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))}>
-                <Routes>{screenRoutes(onSignedOut)}</Routes>
+                {/* A screen whose code is still on its way leaves its own window empty: caught any
+                    further out, the wait would take the whole desktop away for that moment. */}
+                <Suspense fallback={null}>
+                  <Routes>{screenRoutes(onSignedOut)}</Routes>
+                </Suspense>
               </Place>
             </Frame>
           ))}

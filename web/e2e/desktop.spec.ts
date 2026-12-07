@@ -44,7 +44,9 @@ async function box(window: Locator) {
 
 /** The desktop with the sessions' window open, unless another address is given. */
 async function desktop(lab: Lab, page: Page, path = "/sessions") {
-  await page.goto(lab.url);
+  // The choice is written at an address that is not the app: under the app in its other layout,
+  // the app could turn into a desktop where it stood and leave a window of that place behind.
+  await page.goto(`${lab.url}/api/desk`);
   await page.evaluate(() => localStorage.setItem("labdeck.layout", '"desktop"'));
   await page.goto(`${lab.url}${path}`);
   await expect(dock(page)).toBeVisible();
@@ -453,6 +455,24 @@ test("a window moved by its bar follows the pointer past the edges, without a zo
   expect(below).toBe("Dock");
 });
 
+test("a screen whose code is still on its way leaves its own window empty, and the desktop stays", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page, "/");
+  let arrive!: () => void;
+  const held = new Promise<void>((done) => (arrive = done));
+  await page.route(/\/assets\/Machine-[^/]*\.js$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await dock(page).getByRole("button", { name: "서버", exact: true }).click();
+  // The window is there at once, with its bar, and so are the menu bar, the Dock and the wallpaper.
+  await expect(win(page, "서버")).toBeVisible();
+  await page.waitForTimeout(300);
+  for (const part of [bar(page), dock(page), page.locator(".desk-area"), win(page, "서버").locator(".win-title")]) await expect(part).toBeVisible();
+  await expect(win(page, "서버").getByRole("heading", { name: "서버" })).toHaveCount(0);
+  arrive();
+  await expect(win(page, "서버").getByRole("heading", { name: "서버" })).toBeVisible();
+});
+
 test("the windows are there again after a reload, and an address opens its window", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   await dock(page).getByRole("button", { name: "서버" }).click();
@@ -733,13 +753,14 @@ test("a page opened before an update loads the app anew when it needs a part the
     return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: html });
   });
   // The press that meets the old page loads the app as the server has it now, instead of a blank
-  // screen; pressed again, the icon opens its window.
+  // screen, and the window it asked for is there.
   const reloaded = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
   await dock(page).getByRole("button", { name: "파일" }).click();
   await reloaded;
   expect(replaced).toBe(false);
-  await dock(page).getByRole("button", { name: "파일" }).click();
   await expect(win(page, "파일")).toBeVisible();
+  await expect(win(page, "파일").getByRole("heading", { name: "파일" })).toBeVisible();
+  await expect(windows(page)).toHaveCount(1);
   await expect(bar(page)).toBeVisible();
 });
 
