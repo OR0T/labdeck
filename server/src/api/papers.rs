@@ -27,6 +27,54 @@ pub fn routes() -> Router<AppState> {
         .route("/api/papers/notes", get(notes).put(save).layer(DefaultBodyLimit::max(NOTES_LIMIT)))
         .route("/api/papers/send", post(send))
         .route("/api/papers/reader/start", post(start))
+        .route("/api/papers/reader/launch", post(launch))
+}
+
+#[derive(Deserialize)]
+struct Opening {
+    port: u16,
+    /// Where in the reader to land, as the tool's own address.
+    path: String,
+}
+
+/// Every byte but the unreserved ones written as `%XX`, for a query value.
+fn escaped(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// For a reader whose pages a browser opens only once signed in: an address that signs the
+/// browser in, made for this one opening. Answers 404 for a reader that needs none, whose
+/// pages are opened as they are.
+async fn launch(State(state): State<AppState>, Authed(_): Authed, Body(wanted): Body<Opening>) -> Result<Json<Value>, ApiError> {
+    let readers = reviews::readers(state.config.clone(), state.tools.clone()).await;
+    let Some((tool, port)) = readers.into_iter().find(|(_, port)| *port == wanted.port) else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no_reader", "이 포트에는 돌고 있는 리더가 없습니다."));
+    };
+    let Some(launch) = &tool.launch else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no_launch", "이 리더는 바로 열립니다."));
+    };
+    if !wanted.path.starts_with('/') || wanted.path.starts_with("//") {
+        return Err(ApiError::bad_request("bad_path", "열 곳이 올바르지 않습니다."));
+    }
+    // Without its secret file it is a copy that has no sign-in (Sunlight before 1.8).
+    let secret = tool.secret(&state.config.account);
+    if secret.is_empty() {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no_launch", "이 리더는 바로 열립니다."));
+    }
+    let answer = reviews::post_empty(port, &launch.path, &secret).await;
+    let Some(url) = answer.as_ref().and_then(|answer| at(answer, &launch.url).as_str()).filter(|url| url.starts_with("http://")) else {
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "reader_failed", "리더가 열 주소를 주지 않았습니다."));
+    };
+    let url = match &launch.next {
+        Some(next) if wanted.path != "/" => format!("{url}{}{next}={}", if url.contains('?') { '&' } else { '?' }, escaped(&wanted.path)),
+        _ => url.to_string(),
+    };
+    Ok(Json(json!({"url": url, "port": port})))
 }
 
 #[derive(Deserialize)]
@@ -73,14 +121,14 @@ pub struct Notes {
     pages: serde_json::Map<String, Value>,
 }
 
-pub async fn read_notes(file: PathBuf) -> Result<Json<Value>, ApiError> {
+async fn read_notes(file: PathBuf) -> Result<Json<Value>, ApiError> {
     Ok(Json(blocking(tokio::task::spawn_blocking(move || papers::read_notes(&file)).await)?))
 }
 
 /// One save at a time, so two devices cannot both pass the revision check.
 static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub async fn save_notes(file: PathBuf, sent: Notes) -> Result<Json<Value>, ApiError> {
+async fn save_notes(file: PathBuf, sent: Notes) -> Result<Json<Value>, ApiError> {
     if sent.version != 1 {
         return Err(ApiError::bad_request("bad_request", "요청 형식이 올바르지 않습니다."));
     }
@@ -133,7 +181,7 @@ async fn start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     let mut program = std::process::Command::new(&command);
-    program.envs(&start.env).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    program.args(&start.args).envs(&start.env).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Some(folder) = command.parent() {
         program.current_dir(folder);
     }
@@ -159,11 +207,12 @@ async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
     let Some((tool, port)) = reviews::readers(state.config.clone(), state.tools.clone()).await.into_iter().next() else {
         return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "no_reader", "돌고 있는 리더가 없습니다."));
     };
+    let secret = tool.secret(&state.config.account);
     let Some(to) = tool.send else { return Err(ApiError::internal("리더에 보낼 수 없습니다.")) };
     // A paper the reader was given before, and still has, is opened as it is there.
     let path = pdf.to_string_lossy().into_owned();
     if let (Some(check), Ok(Some(id))) = (&to.check, state.store.linked(&tool.name, &path)) {
-        if reviews::answers(port, &fill(check, &id)).await {
+        if reviews::answers(port, &fill(check, &id), &secret).await {
             return Ok(Json(json!({"port": port, "path": fill(&to.open, &id), "sent": false})));
         }
     }
@@ -183,7 +232,7 @@ async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
         to.field.replace('"', "")
     );
     let after = format!("\r\n--{boundary}--\r\n");
-    let answer = reviews::post_file(port, &to.path, &format!("multipart/form-data; boundary={boundary}"), &before, &pdf, size, &after, SEND_WAIT).await;
+    let answer = reviews::post_file(port, &to.path, &secret, &format!("multipart/form-data; boundary={boundary}"), &before, &pdf, size, &after, SEND_WAIT).await;
     let id = answer.as_ref().map(|answer| at(answer, &to.id)).and_then(|id| id.as_str().map(str::to_string).or_else(|| id.as_u64().map(|id| id.to_string())));
     let Some(id) = id else {
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "reader_failed", "리더가 논문을 받지 않았습니다."));

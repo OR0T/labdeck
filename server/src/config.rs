@@ -38,6 +38,8 @@ pub struct Config {
     pub public_host: Option<String>,
     /// `cloudflared`, started for an address outside when the owner asks for one.
     pub cloudflared: Option<PathBuf>,
+    /// Whether the supervisor takes new releases by itself.
+    pub update: bool,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
     /// The longest a tool's tunnel is waited for until its name can be found.
@@ -108,6 +110,8 @@ pub struct Settings {
     pub nvidia_smi: Option<String>,
     pub agy: Option<String>,
     pub cloudflared: Option<String>,
+    /// Whether new releases are taken by themselves; true unless set false.
+    pub update: Option<bool>,
     pub pods: Option<PodSettings>,
 }
 
@@ -179,6 +183,7 @@ pub fn build(given: Given, set: &Settings, home: &std::path::Path) -> Config {
         nvidia_smi: find_nvidia_smi(set.nvidia_smi.as_deref()),
         agy: find_agy(set.agy.as_deref()),
         cloudflared: find_cloudflared(set.cloudflared.as_deref()),
+        update: set.update.unwrap_or(true),
         public_host: public_host.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_ascii_lowercase),
         gpu_wait: GPU_WAIT,
         // The system disk and the account's own; one on the file system of an earlier one is

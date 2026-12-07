@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Builds labdeck, installs the binary and starts it under its supervisor.
 #
-#   scripts/install.sh [--port N] [--prefix DIR] [--public-host NAME] [--sunlight DIR] [--cron] [--no-start]
+#   scripts/install.sh [--port N] [--prefix DIR] [--public-host NAME] [--sunlight] [--cron] [--no-start]
 #
 #   --port N      port to listen on (default: `port` in the settings file, else 8770)
 #   --public-host NAME  also answer under this name, for a tunnel from outside (see README)
 #   --prefix DIR  install to DIR/bin instead of ~/.local/bin
-#   --sunlight DIR  also build Sunlight from its source folder DIR (see scripts/sunlight.sh)
+#   --sunlight    also install Sunlight's Linux release, or update it (see scripts/sunlight.sh)
 #   --cron        also add the start-on-reboot line to your crontab
 #   --no-start    build and copy only
 set -euo pipefail
@@ -17,13 +17,13 @@ PREFIX="$HOME/.local"
 CRON=0
 START=1
 PUBLIC=""
-SUNLIGHT=""
+SUNLIGHT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT="$2"; shift 2 ;;
     --prefix) PREFIX="$2"; shift 2 ;;
     --public-host) PUBLIC="$2"; shift 2 ;;
-    --sunlight) SUNLIGHT="$2"; shift 2 ;;
+    --sunlight) SUNLIGHT=1; shift ;;
     --cron) CRON=1; shift ;;
     --no-start) START=0; shift ;;
     -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -36,11 +36,9 @@ TMUX_BIN="${LABDECK_TMUX:-$(command -v tmux || true)}"
 [ -n "$TMUX_BIN" ] || { echo "tmux was not found; install tmux 3.2 or newer" >&2; exit 1; }
 
 scripts/build.sh
-# labdeck starts Sunlight by itself once it is there, so building it is all there is to do.
-if [ -n "$SUNLIGHT" ]; then
-  echo "building Sunlight (a few minutes the first time)"
-  scripts/sunlight.sh "$SUNLIGHT" >/dev/null
-  echo "installed Sunlight in $HOME/.local/share/labdeck/tools/sunlight"
+# labdeck starts Sunlight by itself once it is there, so installing it is all there is to do.
+if [ "$SUNLIGHT" = 1 ]; then
+  scripts/sunlight.sh
 fi
 
 DEST="$PREFIX/bin/labdeck"

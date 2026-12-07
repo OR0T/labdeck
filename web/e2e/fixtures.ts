@@ -172,7 +172,7 @@ export class Lab {
   }
 
   /** A review server (tex-mcp or html-mcp) of mine, listening on a loopback port. */
-  review(pid: number, comm: "tex-mcp" | "html-mcp" | "sunlight", port: number) {
+  review(pid: number, comm: "tex-mcp" | "html-mcp" | "sunlight" | "sunlight-server", port: number) {
     this.process({ pid, comm });
     const inode = 5000 + pid;
     mkdirSync(join(this.procDir, String(pid), "fd"), { recursive: true });

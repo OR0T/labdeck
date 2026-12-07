@@ -30,10 +30,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::app::AppState;
+use crate::assets;
 use crate::auth::{self, Authed};
 use crate::error::{ApiError, Body as JsonBody};
-use crate::tools::{Ink, Tool};
-use crate::{api, assets, papers, reviews};
+use crate::tools::Tool;
+use crate::reviews;
 
 /// Hex characters of a pass.
 const PASS_LEN: usize = 32;
@@ -43,11 +44,8 @@ const PORTS_KEPT: i64 = 5;
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How often a joined WebSocket asks whether its device is still signed in.
 const SOCKET_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
-/// The largest page the ink script is added to, and the largest notes taken.
+/// The largest page the scheme script is added to.
 const PAGE_LIMIT: usize = 4 * 1024 * 1024;
-const NOTES_LIMIT: usize = 16 * 1024 * 1024;
-/// What is added to a page of a tool that takes handwriting.
-const INK_SCRIPT: &[u8] = br#"<script type="module" src="/__labdeck/ink.js"></script>"#;
 /// What is put first in the head of every page of a tool, before its own scripts: it answers the
 /// page's question for the colour scheme with labdeck's, which Safari does not tell a frame.
 const SCHEME_SCRIPT: &[u8] = br#"<script src="/__labdeck/scheme.js"></script>"#;
@@ -59,6 +57,9 @@ pub struct Relay {
     /// Passes seen so far: pass and port to the device they were made for.
     names: Mutex<HashMap<(String, u16), i64>>,
     ports: Mutex<Ports>,
+    /// For a tool with a sign-in: the host name its pages are served under, by port, and when
+    /// it was asked. It changes whenever the tool starts again.
+    sites: Mutex<HashMap<u16, (String, i64)>>,
     client: Client<HttpConnector, Body>,
 }
 
@@ -67,6 +68,7 @@ impl Default for Relay {
         Relay {
             names: Mutex::default(),
             ports: Mutex::default(),
+            sites: Mutex::default(),
             client: Client::builder(TokioExecutor::new()).build_http(),
         }
     }
@@ -203,78 +205,49 @@ async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Re
     let Some(tool) = tool_at(&state, port).await.map(|tool| &state.tools[tool]) else {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
     };
-    // labdeck's own part of the tool's page: the colour scheme, and the handwriting.
+    // labdeck's own part of the tool's page: the script that tells it the colour scheme.
     if let Some(rest) = request.uri().path().strip_prefix("/__labdeck/") {
-        if rest == "scheme.js" && request.method() == Method::GET {
-            return assets::file("scheme.js").unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found"));
-        }
-        let rest = rest.to_string();
-        return match &tool.ink {
-            Some(ink) => own(&state, tool, ink, &rest, request).await,
-            None => refused(StatusCode::NOT_FOUND, "not found"),
+        return match rest {
+            "scheme.js" if request.method() == Method::GET => assets::file("scheme.js").unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found")),
+            _ => refused(StatusCode::NOT_FOUND, "not found"),
         };
     }
-    forward(&state, port, device, &host, outside.as_deref(), request, tool.ink.is_some()).await
+    let signed = signed_in(&state, tool, port).await;
+    forward(&state, port, device, &host, outside.as_deref(), request, signed).await
 }
 
-/// A plain word: letters, digits, `-` and `_`.
-fn word(text: &str) -> bool {
-    !text.is_empty() && text.len() <= 64 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
+/// How long a tool's own host name is trusted, in seconds.
+const SITE_KEPT: i64 = 30;
 
-/// Where the notes of the tool's item are kept: beside the PDF it was sent from, or, for
-/// an item put into the tool directly, in labdeck's own folder. `None` when the PDF it was
-/// sent from is no longer there: its notes are not started anew somewhere else.
-fn notes_of(state: &AppState, tool: &Tool, id: &str) -> Option<std::path::PathBuf> {
-    match state.store.linked_path(&tool.name, id).ok().flatten() {
-        Some(path) => papers::resolve(&state.config.papers_dir, std::path::Path::new(&path)).map(|pdf| papers::notes_file(&pdf)),
+/// For a tool with a sign-in (Sunlight's Linux release): its secret header, and the host name
+/// it serves its pages under. The relay goes in as the user, who may hold the secret: the tool
+/// sees a request of its own user's, as from its own command.
+async fn signed_in(state: &AppState, tool: &Tool, port: u16) -> Option<(String, String)> {
+    let secret = tool.secret(&state.config.account);
+    let home = tool.launch.as_ref()?.home.as_ref()?;
+    if secret.is_empty() {
+        return None;
+    }
+    let now = state.clock.now();
+    let kept = state.relay.sites.lock().unwrap().get(&port).filter(|(_, at)| now - at < SITE_KEPT).map(|(site, _)| site.clone());
+    let site = match kept {
+        Some(site) => site,
         None => {
-            let name: String = tool.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
-            Some(state.config.state_dir.join("notes").join(format!("{name}-{id}.notes.json")))
+            let answer = reviews::post_empty(port, &tool.launch.as_ref()?.path, &secret).await?;
+            let site = crate::tools::at(&answer, home).as_str()?.strip_prefix("http://")?.trim_end_matches('/').to_string();
+            if !site.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b)) {
+                return None;
+            }
+            state.relay.sites.lock().unwrap().insert(port, (site.clone(), now));
+            site
         }
-    }
+    };
+    Some((secret, site))
 }
 
-async fn own(state: &AppState, tool: &Tool, ink: &Ink, rest: &str, request: Request) -> Response {
-    let get = request.method() == Method::GET;
-    match rest {
-        "ink.json" if get => ([(CACHE_CONTROL, "no-cache")], Json(ink)).into_response(),
-        "notes" => {
-            let paper = request.uri().query().and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("paper=")));
-            let Some(paper) = paper.filter(|paper| word(paper)) else {
-                return ApiError::bad_request("bad_paper", "paper가 올바르지 않습니다.").into_response();
-            };
-            let Some(file) = notes_of(state, tool, paper) else {
-                return ApiError::new(StatusCode::GONE, "moved", "이 논문의 PDF가 옮겨졌거나 지워져 필기를 열 수 없습니다. 논문 화면에서 다시 여세요.").into_response();
-            };
-            if get {
-                return api::papers::read_notes(file).await.map(|notes| ([(CACHE_CONTROL, "no-store")], notes)).into_response();
-            }
-            if request.method() != Method::PUT {
-                return refused(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
-            }
-            let Ok(body) = axum::body::to_bytes(request.into_body(), NOTES_LIMIT).await else {
-                return refused(StatusCode::PAYLOAD_TOO_LARGE, "too large");
-            };
-            match serde_json::from_slice(&body) {
-                Ok(sent) => api::papers::save_notes(file, sent).await.into_response(),
-                Err(_) => ApiError::bad_request("bad_request", "요청 형식이 올바르지 않습니다.").into_response(),
-            }
-        }
-        // The script and the pieces it loads are files of the web app.
-        _ if get && (rest == "ink.js" || rest.starts_with("assets/")) => assets::file(rest).unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found")),
-        _ => refused(StatusCode::NOT_FOUND, "not found"),
-    }
-}
-
-/// The page with the scheme script put first in its head, if it has one, and, for a tool that
-/// takes handwriting, the ink script before the end of its head, or at its end.
-fn added(page: &[u8], ink: bool) -> Vec<u8> {
+/// The page with the scheme script put first in its head, if it has one.
+fn added(page: &[u8]) -> Vec<u8> {
     let mut page = page.to_vec();
-    if ink {
-        let at = page.windows(7).position(|window| window.eq_ignore_ascii_case(b"</head>")).unwrap_or(page.len());
-        page.splice(at..at, INK_SCRIPT.iter().copied());
-    }
     if let Some(at) = head_opened(&page) {
         page.splice(at..at, SCHEME_SCRIPT.iter().copied());
     }
@@ -294,10 +267,13 @@ fn head_opened(page: &[u8]) -> Option<usize> {
 }
 
 /// Passes the request to the tool as if it had come to the tool's own port from the
-/// tool's own page, and passes the answer back as it is.
-async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: Option<&str>, mut request: Request, ink: bool) -> Response {
+/// tool's own page, and passes the answer back as it is, but for a page, which gets the
+/// scheme script.
+async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: Option<&str>, mut request: Request, signed: Option<(String, String)>) -> Response {
     let own = format!("http://{host}");
-    let theirs = format!("http://localhost:{port}");
+    // A tool with a sign-in serves its pages only under its own host name.
+    let their_host = signed.as_ref().map_or(format!("localhost:{port}"), |(_, site)| site.clone());
+    let theirs = format!("http://{their_host}");
     let target = format!("http://127.0.0.1:{port}{}", request.uri().path_and_query().map_or("/", |path| path.as_str()));
     let Ok(uri) = target.parse::<Uri>() else { return refused(StatusCode::BAD_REQUEST, "bad request") };
     *request.uri_mut() = uri;
@@ -312,7 +288,7 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
         .filter(|pair| !pair.is_empty() && !pair.starts_with("labdeck_"))
         .map(str::to_string)
         .collect();
-    // A page that gets labdeck's scripts has to come whole and readable, not from the browser's
+    // A page that gets labdeck's script has to come whole and readable, not from the browser's
     // own copy and not compressed.
     let page = request.method() == Method::GET && request.headers().get(ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|accept| accept.contains("text/html"));
     let referer = request.headers().get(REFERER).and_then(|v| v.to_str().ok()).map(|referer| referer.replacen(outside.filter(|outside| referer.starts_with(outside)).unwrap_or(&own), &theirs, 1));
@@ -328,8 +304,15 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
             headers.insert(COOKIE, cookies);
         }
     }
-    if let Ok(host) = HeaderValue::from_str(&format!("localhost:{port}")) {
+    if let Ok(host) = HeaderValue::from_str(&their_host) {
         headers.insert(HOST, host);
+    }
+    if let Some((secret, _)) = &signed {
+        if let Some((name, value)) = secret.trim_end().split_once(": ") {
+            if let (Ok(name), Ok(value)) = (axum::http::HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(value)) {
+                headers.insert(name, value);
+            }
+        }
     }
     if headers.contains_key(ORIGIN) {
         if let Ok(origin) = HeaderValue::from_str(&theirs) {
@@ -389,7 +372,7 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     let Ok(body) = axum::body::to_bytes(Body::new(body), PAGE_LIMIT).await else {
         return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.");
     };
-    let body = added(&body, ink);
+    let body = added(&body);
     // The page is whole now, whatever way it came.
     head.headers.remove(TRANSFER_ENCODING);
     head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));

@@ -5,40 +5,63 @@ fn script() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/sunlight.sh")
 }
 
-/// A folder that looks like a Sunlight source but cannot be built.
-fn source(dir: &Path, with_fonts: bool) {
-    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"sunlight\"\nversion = \"9.9.9\"\n").unwrap();
-    std::fs::create_dir_all(dir.join("static")).unwrap();
-    std::fs::write(dir.join("static/index.html"), "old pages").unwrap();
-    if with_fonts {
-        std::fs::create_dir_all(dir.join("fonts")).unwrap();
-        std::fs::write(dir.join("fonts/a.ttf"), "font").unwrap();
-    }
+/// A site laid out as Sunlight's: `linux.json` beside a package whose install.sh leaves a mark
+/// in the home folder. `listed` is the SHA-256 the list gives, None for the package's own.
+fn site(dir: &Path, listed: Option<&str>) {
+    let package = dir.join("sunlight-9.9.9-linux-x64");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("VERSION"), "9.9.9").unwrap();
+    std::fs::write(package.join("install.sh"), "#!/bin/sh\necho installed > \"$HOME/installed\"\n").unwrap();
+    std::fs::set_permissions(package.join("install.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let made = Command::new("tar").current_dir(dir).args(["-czf", "sunlight-9.9.9-linux-x64.tar.gz", "sunlight-9.9.9-linux-x64"]).status().unwrap();
+    assert!(made.success());
+    let summed = Command::new("sha256sum").arg(dir.join("sunlight-9.9.9-linux-x64.tar.gz")).output().unwrap();
+    let own = String::from_utf8_lossy(&summed.stdout).split_whitespace().next().unwrap().to_string();
+    let sha = listed.unwrap_or(&own);
+    std::fs::write(dir.join("linux.json"), format!("{{\n  \"version\": \"9.9.9\",\n  \"file\": \"sunlight-9.9.9-linux-x64.tar.gz\",\n  \"sha256\": \"{sha}\"\n}}\n")).unwrap();
+}
+
+fn run(home: &Path, site: &Path) -> std::process::Output {
+    Command::new(script()).env("HOME", home).env("SUNLIGHT_SITE", format!("file://{}", site.display())).output().unwrap()
 }
 
 #[test]
-fn refuses_a_source_without_fonts_before_touching_the_prefix() {
-    let (src, prefix) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    source(src.path(), false);
-    std::fs::create_dir_all(prefix.path().join("static")).unwrap();
-    std::fs::write(prefix.path().join("static/index.html"), "installed pages").unwrap();
-    let run = Command::new(script()).arg(src.path()).arg("--prefix").arg(prefix.path()).output().unwrap();
-    assert!(!run.status.success());
-    assert!(String::from_utf8_lossy(&run.stderr).contains("not a Sunlight source folder"), "{:?}", run);
-    assert_eq!(std::fs::read_to_string(prefix.path().join("static/index.html")).unwrap(), "installed pages");
-    assert!(!prefix.path().join("build").exists(), "nothing was built");
+fn installs_the_package_the_site_lists() {
+    let (home, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    site(place.path(), None);
+    let out = run(home.path(), place.path());
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read_to_string(home.path().join("installed")).unwrap(), "installed\n");
 }
 
 #[test]
-fn refuses_to_install_into_the_source_folder() {
-    let src = tempfile::tempdir().unwrap();
-    source(src.path(), true);
-    for prefix in [src.path().to_path_buf(), src.path().join("static")] {
-        let run = Command::new(script()).arg(src.path()).arg("--prefix").arg(&prefix).output().unwrap();
-        assert!(!run.status.success());
-        assert!(String::from_utf8_lossy(&run.stderr).contains("inside the source folder"), "{:?}", run);
-    }
-    assert_eq!(std::fs::read_to_string(src.path().join("static/index.html")).unwrap(), "old pages");
-    assert!(src.path().join("fonts/a.ttf").exists());
-    assert!(!src.path().join("build").exists());
+fn installs_nothing_when_the_download_is_not_the_one_listed() {
+    let (home, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    site(place.path(), Some(&"0".repeat(64)));
+    let out = run(home.path(), place.path());
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("SHA-256"), "{out:?}");
+    assert!(!home.path().join("installed").exists());
+}
+
+#[test]
+fn an_installed_sunlight_updates_itself() {
+    let (home, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    site(place.path(), None);
+    let command = home.path().join(".local/bin/sunlight");
+    std::fs::create_dir_all(command.parent().unwrap()).unwrap();
+    std::fs::write(&command, "#!/bin/sh\necho \"$@\" > \"$HOME/asked\"\n").unwrap();
+    std::fs::set_permissions(&command, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let out = run(home.path(), place.path());
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read_to_string(home.path().join("asked")).unwrap(), "update\n");
+    assert!(!home.path().join("installed").exists());
+}
+
+#[test]
+fn a_source_folder_is_no_longer_taken() {
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(script()).env("HOME", home.path()).arg("/some/source").output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("takes no arguments"), "{out:?}");
 }

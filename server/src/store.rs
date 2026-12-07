@@ -161,11 +161,6 @@ impl Store {
         self.conn().query_row("SELECT id FROM sent WHERE tool = ?1 AND path = ?2", params![tool, path], |row| row.get(0)).optional()
     }
 
-    /// The file that the tool's item `id` was sent from.
-    pub fn linked_path(&self, tool: &str, id: &str) -> Result<Option<String>> {
-        self.conn().query_row("SELECT path FROM sent WHERE tool = ?1 AND id = ?2", params![tool, id], |row| row.get(0)).optional()
-    }
-
     /// Every file handed to the tool, with its id there.
     pub fn links(&self, tool: &str) -> Result<Vec<(String, String)>> {
         let conn = self.conn();

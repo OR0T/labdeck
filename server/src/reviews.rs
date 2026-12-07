@@ -140,26 +140,32 @@ async fn exchange(port: u16, head: String, before: &[u8], file: Option<&Path>, a
 }
 
 /// The JSON a tool answers on `path`, or nothing if it does not answer in time.
-async fn ask(port: u16, path: &str) -> Option<Value> {
-    let head = format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
+async fn ask(port: u16, path: &str, secret: &str) -> Option<Value> {
+    let head = format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n{secret}Connection: close\r\n\r\n");
     exchange(port, head, &[], None, &[], ASK_WAIT).await.filter(|(status, answer)| *status == 200 && !answer.is_null()).map(|(_, answer)| answer)
 }
 
 /// Whether the tool answers `path` with a 2xx status.
-pub async fn answers(port: u16, path: &str) -> bool {
-    let head = format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
+pub async fn answers(port: u16, path: &str, secret: &str) -> bool {
+    let head = format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n{secret}Connection: close\r\n\r\n");
     exchange(port, head, &[], None, &[], ASK_WAIT).await.is_some_and(|(status, _)| (200..300).contains(&status))
 }
 
 /// Posts a file of `size` bytes, wrapped in `before` and `after`, to a tool and returns
 /// what it answered with a 2xx status.
 #[allow(clippy::too_many_arguments)]
-pub async fn post_file(port: u16, path: &str, content_type: &str, before: &str, file: &Path, size: u64, after: &str, wait: Duration) -> Option<Value> {
+pub async fn post_file(port: u16, path: &str, secret: &str, content_type: &str, before: &str, file: &Path, size: u64, after: &str, wait: Duration) -> Option<Value> {
     let head = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n{secret}Content-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         before.len() as u64 + size + after.len() as u64
     );
     exchange(port, head, before.as_bytes(), Some(file), after.as_bytes(), wait).await.filter(|(status, _)| (200..300).contains(status)).map(|(_, answer)| answer)
+}
+
+/// Posts an empty JSON object and returns what the tool answered with a 2xx status.
+pub async fn post_empty(port: u16, path: &str, secret: &str) -> Option<Value> {
+    let head = format!("POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n{secret}Content-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    exchange(port, head, &[], None, &[], ASK_WAIT).await.filter(|(status, _)| (200..300).contains(status)).map(|(_, answer)| answer)
 }
 
 /// A string, or a number written out; anything else is absent.
@@ -186,8 +192,8 @@ fn entry(list: &List, id: Option<String>, item: &Value) -> Option<Entry> {
 }
 
 /// The folder and the items the tool's list tells.
-async fn entries(list: &List, port: u16) -> Option<(Option<String>, Vec<Entry>, bool)> {
-    let answer = ask(port, &list.path).await?;
+async fn entries(list: &List, port: u16, secret: &str) -> Option<(Option<String>, Vec<Entry>, bool)> {
+    let answer = ask(port, &list.path, secret).await?;
     let left_over = text(&field(&answer, &list.config)).is_some_and(|config| !std::path::Path::new(&config).exists());
     let folder = text(&field(&answer, &list.folder));
     let entries = match &list.each {
@@ -205,7 +211,7 @@ async fn entries(list: &List, port: u16) -> Option<(Option<String>, Vec<Entry>, 
     Some((folder, entries, left_over))
 }
 
-async fn describe(tool: Tool, port: u16, projects: Arc<Projects>, now: i64) -> Option<Review> {
+async fn describe(tool: Tool, secret: String, port: u16, projects: Arc<Projects>, now: i64) -> Option<Review> {
     let mut review = Review { tool: tool.name.clone(), title: tool.title.clone(), kind: tool.kind.clone(), port, folder: None, items: Vec::new() };
     let Some(list) = &tool.list else { return Some(review) };
     let kept = {
@@ -217,7 +223,7 @@ async fn describe(tool: Tool, port: u16, projects: Arc<Projects>, now: i64) -> O
     let (folder, entries) = match kept {
         Some(kept) => kept,
         None => {
-            let Some((folder, entries, left_over)) = entries(list, port).await else { return Some(review) };
+            let Some((folder, entries, left_over)) = entries(list, port, &secret).await else { return Some(review) };
             if left_over {
                 return None;
             }
@@ -232,7 +238,7 @@ async fn describe(tool: Tool, port: u16, projects: Arc<Projects>, now: i64) -> O
         let id = entry.id.as_deref().unwrap_or("");
         let mut open = entry.open;
         if let (Some(count), Some(_)) = (&tool.count, &entry.id) {
-            let counted = ask(port, &fill(&count.path, id)).await;
+            let counted = ask(port, &fill(&count.path, id), &secret).await;
             open = counted.and_then(|counted| at(&counted, &count.array).as_array().map(Vec::len)).unwrap_or(0) as u64;
         }
         review.items.push(Item { path: fill(&tool.open, id), name: entry.name, id: entry.id, layout: entry.layout, open, busy: entry.busy });
@@ -254,9 +260,10 @@ pub async fn readers(config: Arc<Config>, tools: Arc<Vec<Tool>>) -> Vec<(Tool, u
 
 pub async fn list(config: Arc<Config>, tools: Arc<Vec<Tool>>, projects: Arc<Projects>, now: i64) -> Vec<Review> {
     let listed = tools.clone();
+    let home = config.account.clone();
     let found = tokio::task::spawn_blocking(move || find(&config, &listed)).await.unwrap_or_default();
     projects.0.lock().await.retain(|port, _| found.iter().any(|(_, found)| found == port));
-    let asked: Vec<_> = found.into_iter().map(|(tool, port)| tokio::spawn(describe(tools[tool].clone(), port, projects.clone(), now))).collect();
+    let asked: Vec<_> = found.into_iter().map(|(tool, port)| tokio::spawn(describe(tools[tool].clone(), tools[tool].secret(&home), port, projects.clone(), now))).collect();
     let mut reviews = Vec::new();
     for task in asked {
         if let Ok(Some(review)) = task.await {

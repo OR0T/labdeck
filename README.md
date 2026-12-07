@@ -77,11 +77,26 @@ scripts/install.sh            # build, copy to ~/.local/bin/labdeck, start
 scripts/install.sh --cron     # the same, and start after every reboot
 ```
 
-`--sunlight DIR` also builds [Sunlight](#sunlight) from its source folder. `--port N` picks another port (default: the settings file's, else 8770), `--prefix DIR` another install location, and
+`--sunlight` also installs [Sunlight](#sunlight). `--port N` picks another port (default: the settings file's, else 8770), `--prefix DIR` another install location, and
 `--no-start` only builds and copies. Without `--cron` the script prints the crontab line and
 changes nothing.
 
 If your tmux is not the first one on `PATH`, set `LABDECK_TMUX=/path/to/tmux`.
+
+### Updates
+
+Once installed, labdeck follows this repository by itself. Its supervisor asks GitHub for the
+latest release a minute after it starts and every 6 hours after that. When the release is newer,
+it downloads the program built for it (one static x86-64 Linux build, so it runs on any
+distribution), checks its SHA-256 and that it runs here, puts it in place of
+`~/.local/bin/labdeck` and starts again. Terminals live in tmux, so they stay; open pages
+reconnect. What it did is in the log (`~/.local/state/labdeck/labdeck.log`, lines starting with
+`supervise:`).
+
+Nothing needs setting up. `update = false` in the settings file keeps the installed program. A
+program built in a checkout (under `target/`) and a server started with `labdeck serve` are never
+replaced. An installation older than 1.1.0 has no updater yet: pull and run
+`scripts/install.sh` once.
 
 ## Settings
 
@@ -284,19 +299,25 @@ before new notes are saved, never written over.
 
 ### Sunlight
 
-Translation, summaries and questions about a paper come from Sunlight, which uses the Claude
-Code or Codex signed in on the server. Build it once from its source folder:
+Translation, summaries and questions about a paper come from
+[Sunlight](https://suffier1.github.io/sunlight/#linux), which uses the Claude Code, Codex or
+Gemini signed in on the server. Install its Linux release once:
 
 ```
-scripts/sunlight.sh ~/tools/Sunlight-rs-1.1.0-src     # --port N, --prefix DIR
+scripts/sunlight.sh
 ```
 
-`scripts/install.sh --sunlight ~/tools/Sunlight-rs-1.1.0-src` does the same while it installs
-labdeck. Either way there is nothing to start by hand afterwards.
+`scripts/install.sh --sunlight` does the same while it installs labdeck. The script downloads the
+package the Sunlight site lists, checks its SHA-256 and runs its installer: the program goes to
+`~/.local/opt/sunlight`, its command to `~/.local/bin/sunlight` and the library to
+`~/.local/share/sunlight`. Run with Sunlight already there, it runs `sunlight update`. Sunlight
+also says by itself when there is a new version.
 
-This puts it in `~/.local/share/labdeck/tools/sunlight` (port 8785). Run the script again with a
-newer source folder to update; `config.ini` and `data/` are kept. Sunlight has no sign-in of its
-own: like the review servers, anyone with an account on the server can reach its port.
+Sunlight answers only its own account, and only requests that carry the secret it writes at every
+start. labdeck runs as the same account and reads that secret to send papers. A browser gets in
+through an address made for one sign-in, so Sunlight opens in a tab of its own: its window in
+labdeck has a "Sunlight 열기" button that makes the address and opens the paper there. The port
+is the one `sunlight status` shows; forward it too (`ssh -L <port>:127.0.0.1:<port> ...`).
 
 From then on it is part of the "논문" screen:
 
@@ -305,15 +326,9 @@ From then on it is part of the "논문" screen:
 - "Sunlight로 열기" in the reader sends the PDF and opens it there. It asks the first time,
   because Sunlight then starts translating with your subscription. A paper that was sent is
   marked "Sunlight" in the list and opens there directly; "원본" beside it is labdeck's own reader.
-- Opened as `labdeck.localhost`, Sunlight's pages take handwriting too, with the same palette.
-  It is the same notes file beside the PDF, so what is written in one reader shows in the other.
-  Notes on a translated page are kept apart from those on the original (`t3` beside `3`). A paper
-  put into Sunlight directly has its notes in `~/.local/share/labdeck/notes`. When the PDF a
-  paper was sent from is moved or deleted, its Sunlight pages take no handwriting until it is
-  opened from the "논문" screen again.
 
 How Sunlight is started and where its pages are is in its description (`server/tools/sunlight.toml`,
-`[start]` and `[ink]`); copy it to `~/.config/labdeck/tools/` to change either.
+`[start]`, `[session]` and `[launch]`); copy it to `~/.config/labdeck/tools/` to change either.
 
 ## Themes
 
@@ -452,7 +467,7 @@ labdeck puts other people's tools on one screen and owes its shape to them.
   to them over HTTP.
 - [Sunlight](https://github.com/suffier1/sunlight) by Won: the paper reader labdeck sends PDFs
   to. It is its author's program and is not part of this repository; `scripts/sunlight.sh`
-  builds it from a source folder you have.
+  installs the release its author publishes.
 
 Problems with one of these tools belong with its own project.
 

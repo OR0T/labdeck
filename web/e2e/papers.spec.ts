@@ -427,170 +427,6 @@ test("the library is walked by folder and searched by name", async ({ lab, signe
   await expect(page.getByTestId("paper")).toHaveText([/placement/]);
 });
 
-/** A stand-in for Sunlight whose page is built the way Sunlight builds its own. */
-function sunlightLike(): Promise<Server> {
-  const page = `<!doctype html><html><head><title>reader</title>
-<style>.page{position:relative;background:#fff;width:300px;height:400px;margin:12px}.row{display:flex}</style></head>
-<body><div id="viewer"><div id="pages"></div></div><script>
-function build() {
-  const box = document.getElementById('pages');
-  box.innerHTML = '';
-  if (!/^#\\/paper\\//.test(location.hash)) return;
-  for (let i = 0; i < 2; i++) {
-    const row = document.createElement('div');
-    row.className = 'row';
-    for (const kind of i === 0 ? ['original', 'translated'] : ['original']) {
-      const el = document.createElement('div');
-      el.className = 'page';
-      el.dataset.page = i;
-      el.dataset.kind = kind;
-      row.appendChild(el);
-    }
-    box.appendChild(row);
-  }
-}
-// As Sunlight does: the page's first canvas is the PDF's, put in place of the one there, and
-// taken away when the page is far from the screen.
-window.paint = (i) => {
-  const el = document.querySelector('.page[data-page="' + i + '"]');
-  const canvas = document.createElement('canvas');
-  canvas.width = 300; canvas.height = 400;
-  const old = el.querySelector('canvas');
-  if (old) old.replaceWith(canvas); else el.prepend(canvas);
-};
-window.release = (i) => el(i).querySelector('canvas')?.remove();
-const el = (i) => document.querySelector('.page[data-page="' + i + '"]');
-window.addEventListener('hashchange', build);
-window.rebuild = build;
-build();
-</script></body></html>`;
-  const server = createServer((request, response) => {
-    if (request.method === "POST" && request.url === "/api/papers") {
-      request.resume();
-      request.on("end", () => {
-        response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ id: "abc123" }));
-      });
-    } else if (request.url === "/api/papers/abc123") {
-      response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({ id: "abc123" }));
-    } else {
-      response.setHeader("content-type", "text/html; charset=utf-8");
-      response.end(page);
-    }
-  });
-  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
-}
-
-test("what is written in the reader shows over Sunlight's pages, and the other way round", async ({ lab, signedIn: page }) => {
-  const server = await sunlightLike();
-  try {
-    const pdf = shelve(lab, "paper.pdf");
-    lab.review(300, "sunlight", (server.address() as AddressInfo).port);
-    await lab.signInOneSite(page);
-    await page.goto(`${lab.oneSite}/papers`);
-    await page.getByTestId("paper").click();
-    await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
-    await unfold(page);
-    await page.getByRole("button", { name: "펜", exact: true }).click();
-    await drag(page, [0.2, 0.2], [0.6, 0.3]);
-    await written(page, 1);
-
-    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "보내고 열기" }).click();
-    await expect(page).toHaveURL(/\/reviews\/open\?/);
-    const frame = page.frameLocator('iframe[title="Sunlight"]');
-    const first = frame.locator('.page[data-page="0"][data-kind="original"]');
-    // The stroke from labdeck's reader is on the first page here too.
-    await expect(first).toHaveAttribute("data-strokes", "1");
-    await expect(frame.locator('.page[data-page="1"]')).toHaveAttribute("data-strokes", "0");
-
-    // The same palette, floating over the tool's page; the tool chosen is the device's own.
-    await unfold(frame);
-    const across = async (target: typeof first) => {
-      const box = (await target.boundingBox())!;
-      await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.6);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.65, { steps: 4 });
-      await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.6, { steps: 4 });
-      await page.mouse.up();
-    };
-    await frame.getByRole("button", { name: "펜", exact: true }).click();
-    await across(first);
-    await expect(first).toHaveAttribute("data-strokes", "2");
-    // A translated page is another sheet: what is written there stays there.
-    const translated = frame.locator('.page[data-kind="translated"]');
-    await across(translated);
-    await expect(translated).toHaveAttribute("data-strokes", "1");
-    await expect(frame.getByRole("status")).toHaveText("저장됨");
-    const notes = JSON.parse(readFileSync(notesOf(pdf), "utf8"));
-    expect(notes.pages["1"]).toHaveLength(2);
-    expect(notes.pages["t1"]).toHaveLength(1);
-
-    // The tool builds its pages again (a zoom): the ink is drawn on the new ones.
-    await frame.locator("#pages").evaluate(() => (window as unknown as { rebuild(): void }).rebuild());
-    await expect(first).toHaveAttribute("data-strokes", "2");
-
-    // From now on the paper opens in Sunlight directly, without being sent again.
-    await page.goto(`${lab.oneSite}/papers`);
-    const row = page.getByTestId("paper");
-    await expect(row).toContainText("Sunlight");
-    await row.click();
-    await expect(page).toHaveURL(/\/reviews\/open\?/);
-    await expect(page.frameLocator('iframe[title="Sunlight"]').locator('.page[data-page="0"][data-kind="original"]')).toHaveAttribute("data-strokes", "2");
-    // And labdeck's own reader is one step away, with the same strokes.
-    await page.goto(`${lab.oneSite}/papers`);
-    await row.getByRole("link", { name: "원본" }).click();
-    await expect(page).toHaveURL(/\/papers\/view\?/);
-    await written(page, 2);
-  } finally {
-    server.close();
-  }
-});
-
-test("ink over Sunlight's page stays when Sunlight draws the page or lets it go", async ({ lab, signedIn: page }) => {
-  const server = await sunlightLike();
-  try {
-    shelve(lab, "paper.pdf");
-    lab.review(300, "sunlight", (server.address() as AddressInfo).port);
-    await lab.signInOneSite(page);
-    await page.goto(`${lab.oneSite}/papers`);
-    await page.getByTestId("paper").click();
-    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "보내고 열기" }).click();
-    const frame = page.frameLocator('iframe[title="Sunlight"]');
-    const first = frame.locator('.page[data-page="0"][data-kind="original"]');
-    await unfold(frame);
-    await frame.getByRole("button", { name: "펜", exact: true }).click();
-    const box = (await first.boundingBox())!;
-    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.6);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.65, { steps: 6 });
-    await page.mouse.up();
-    await expect(first).toHaveAttribute("data-strokes", "1");
-    expect(await inkOn(first)).toBeGreaterThan(0);
-
-    const sunlight = (call: string) => first.evaluate((_, call) => (window as unknown as Record<string, (i: number) => void>)[call](0), call);
-    // The PDF arrives after the ink, then goes and comes back as the page is scrolled past.
-    await sunlight("paint");
-    expect(await inkOn(first)).toBeGreaterThan(0);
-    await sunlight("release");
-    await sunlight("paint");
-    expect(await inkOn(first)).toBeGreaterThan(0);
-    // What is written afterwards shows too.
-    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.35, { steps: 6 });
-    await page.mouse.up();
-    await expect(first).toHaveAttribute("data-strokes", "2");
-    await sunlight("release");
-    await sunlight("paint");
-    expect(await inkOn(first)).toBeGreaterThan(0);
-  } finally {
-    server.close();
-  }
-});
-
 test("the papers screen starts Sunlight when none runs", async ({ lab, signedIn: page }) => {
   const mark = join(lab.home, "started");
   const script = join(lab.home, "fake-sunlight");
@@ -751,4 +587,57 @@ test("a second finger makes a pinch of what the first began writing, and leaves 
   // One finger alone still writes.
   await pointer(page, [["pointerdown", 73, "touch", 0.3, 0.6, 0.5], ["pointermove", 73, "touch", 0.6, 0.6, 0.5], ["pointerup", 73, "touch", 0.6, 0.6, 0]]);
   await written(page, 1);
+});
+
+/** A stand-in for Sunlight's Linux release: every API call needs the secret of its session
+ *  file, and a browser comes in only through an address made for once. */
+function signingReader(secret: string, got: { bytes: number; codes: number }): Promise<Server> {
+  const server = createServer((request, response) => {
+    const json = (status: number, body: unknown) => {
+      response.statusCode = status;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify(body));
+    };
+    if (request.url?.startsWith("/api/") && request.headers["x-sunlight-session"] !== secret) return json(401, { detail: "session" });
+    if (request.method === "POST" && request.url === "/api/papers") {
+      let size = 0;
+      request.on("data", (chunk: Buffer) => (size += chunk.length));
+      request.on("end", () => {
+        got.bytes = size;
+        json(200, { id: "abc123" });
+      });
+    } else if (request.method === "POST" && request.url === "/api/launch-code") {
+      got.codes += 1;
+      json(200, { code: `c${got.codes}`, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/open?code=c${got.codes}` });
+    } else {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.setHeader("content-security-policy", "frame-ancestors 'none'");
+      response.end("<!doctype html><title>reader</title><h1>signed in</h1>");
+    }
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+test("a reader that lets a browser in only by an address made for once opens in a tab of its own", async ({ lab, signedIn: page }) => {
+  const got = { bytes: 0, codes: 0 };
+  const server = await signingReader("s3cret", got);
+  try {
+    const port = (server.address() as AddressInfo).port;
+    mkdirSync(join(lab.home, ".local/share/sunlight/data"), { recursive: true });
+    writeFileSync(join(lab.home, ".local/share/sunlight/data/session.json"), JSON.stringify({ token: "s3cret", port, pid: 300 }));
+    lab.review(300, "sunlight-server", port);
+    shelve(lab, "paper.pdf");
+    await openPaper(page, lab, "paper.pdf");
+    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "보내고 열기" }).click();
+    await expect(page.getByRole("status")).toContainText("새 탭에서 열립니다");
+    expect(got.bytes).toBeGreaterThan(tinyPdf(2).length);
+    await expect(page.locator("iframe")).toHaveCount(0);
+
+    const [tab] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Sunlight 열기" }).click()]);
+    await expect(tab).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${port}/open\\?code=c\\d+&next=%2F%23%2Fpaper%2Fabc123$`));
+    await expect(tab.getByRole("heading")).toHaveText("signed in");
+  } finally {
+    server.close();
+  }
 });

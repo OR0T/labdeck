@@ -1,0 +1,54 @@
+name: release
+
+# Every published release gets the program that installations take by themselves
+# (server/src/update.rs): one static x86-64 Linux build, so it runs on any distribution,
+# and its SHA-256.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "the release to build for, such as v1.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  program:
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - name: musl
+        run: sudo apt-get install -y musl-tools
+      - name: Web app
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Program
+        run: cargo build --release --locked -p labdeck --target x86_64-unknown-linux-musl
+      - name: Check it
+        run: |
+          program=target/x86_64-unknown-linux-musl/release/labdeck
+          file "$program" | tee /dev/stderr | grep -qE "statically linked|static-pie linked"
+          test "$("$program" --version)" = "labdeck ${TAG#v}"
+          cp "$program" labdeck-x86_64-linux
+          sha256sum labdeck-x86_64-linux > labdeck-x86_64-linux.sha256
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" labdeck-x86_64-linux labdeck-x86_64-linux.sha256 --clobber

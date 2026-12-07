@@ -337,11 +337,10 @@ async fn reader() -> u16 {
     port
 }
 
-const INK: &str = r#"<script type="module" src="/__labdeck/ink.js"></script>"#;
 const SCHEME: &str = r#"<script src="/__labdeck/scheme.js"></script>"#;
 
 #[tokio::test]
-async fn a_page_of_a_tool_that_takes_handwriting_gets_the_ink_script() {
+async fn a_tools_page_gets_the_scheme_script_and_nothing_else_is_touched() {
     let tool = reader().await;
     let app = spawn_app().await;
     let signed = app.login().await;
@@ -350,92 +349,22 @@ async fn a_page_of_a_tool_that_takes_handwriting_gets_the_ink_script() {
     let get = |path: &'static str| bare().get(app.url(path)).header("host", &host).header("accept", "text/html,*/*").send();
 
     let page = get("/").await.unwrap().text().await.unwrap();
-    assert_eq!(page, format!("<!doctype html><html><head>{SCHEME}<title>reader</title>{INK}</head><body><div id=pages></div></body></html>"));
-    assert_eq!(get("/bare").await.unwrap().text().await.unwrap(), format!("<p>no head here</p>{INK}"));
+    assert_eq!(page, format!("<!doctype html><html><head>{SCHEME}<title>reader</title></head><body><div id=pages></div></body></html>"));
+    // A page without a head has no place for it.
+    assert_eq!(get("/bare").await.unwrap().text().await.unwrap(), "<p>no head here</p>");
     // A page sent in pieces is put together first.
-    assert_eq!(get("/streamed").await.unwrap().text().await.unwrap(), format!("<html><head>{SCHEME}{INK}</head><body>streamed</body></html>"));
+    assert_eq!(get("/streamed").await.unwrap().text().await.unwrap(), format!("<html><head>{SCHEME}</head><body>streamed</body></html>"));
     // What is not a page, or cannot be read, passes as it is.
     assert_eq!(get("/data").await.unwrap().json::<Value>().await.unwrap(), json!({"html": "</head>"}));
     assert_eq!(get("/packed").await.unwrap().bytes().await.unwrap().as_ref(), [0x1f, 0x8b, 0x08]);
+    // Asked for as something other than a page, it passes as it is.
+    let untouched = bare().get(app.url("/")).header("host", &host).send().await.unwrap().text().await.unwrap();
+    assert!(!untouched.contains("__labdeck"), "{untouched}");
 
-    let settings: Value = get("/__labdeck/ink.json").await.unwrap().json().await.unwrap();
-    assert_eq!(settings["pages"], "#pages .page");
-    assert_eq!(settings["first"], 0);
-}
-
-#[tokio::test]
-async fn a_tool_without_handwriting_gets_the_scheme_script_alone() {
-    let tool = reader().await;
-    let app = spawn_app().await;
-    let signed = app.login().await;
-    running(&app, "html-mcp", tool);
-    let host = open(&app, &signed, tool).await;
-    let page = bare().get(app.url("/")).header("host", &host).header("accept", "text/html,*/*").send().await.unwrap().text().await.unwrap();
-    assert_eq!(page, format!("<!doctype html><html><head>{SCHEME}<title>reader</title></head><body><div id=pages></div></body></html>"));
     let script = bare().get(app.url("/__labdeck/scheme.js")).header("host", &host).send().await.unwrap();
     assert_eq!(script.status(), 200);
     assert!(script.headers()["content-type"].to_str().unwrap().contains("javascript"));
     assert!(script.text().await.unwrap().contains("prefers-color-scheme"));
-    // Asked for as something other than a page, it passes as it is.
-    let untouched = bare().get(app.url("/")).header("host", &host).send().await.unwrap().text().await.unwrap();
-    assert!(!untouched.contains("__labdeck"), "{untouched}");
+    // labdeck keeps no other address of its own under the tool's name.
     assert_eq!(bare().get(app.url("/__labdeck/ink.json")).header("host", &host).send().await.unwrap().status(), 404);
-    assert_eq!(bare().get(app.url("/__labdeck/notes?paper=abc")).header("host", &host).send().await.unwrap().status(), 404);
-}
-
-#[tokio::test]
-async fn notes_written_in_the_tool_are_kept_beside_the_pdf_it_was_sent_from() {
-    let tool = reader().await;
-    let app = spawn_app().await;
-    let signed = app.login().await;
-    running(&app, "sunlight", tool);
-    let host = open(&app, &signed, tool).await;
-    let origin = format!("http://{host}");
-    let shelf = app.state.config.papers_dir.clone();
-    std::fs::create_dir_all(&shelf).unwrap();
-    let pdf = shelf.canonicalize().unwrap().join("a.pdf");
-    std::fs::write(&pdf, b"%PDF-1.4\n%%EOF\n").unwrap();
-    app.state.store.link("sunlight", "abc123", pdf.to_str().unwrap()).unwrap();
-
-    let notes = |paper: &str| app.url(&format!("/__labdeck/notes?paper={paper}"));
-    let stroke = json!({"tool": "pen", "colour": "#111", "width": 0.002, "points": [0.1, 0.1, 0.2, 0.2]});
-    let empty: Value = bare().get(notes("abc123")).header("host", &host).send().await.unwrap().json().await.unwrap();
-    assert_eq!(empty, json!({"version": 1, "rev": 0, "pages": {}}));
-    let saved = bare().put(notes("abc123")).header("host", &host).header("origin", &origin).json(&json!({"version": 1, "rev": 0, "pages": {"1": [stroke]}})).send().await.unwrap();
-    assert_eq!(saved.json::<Value>().await.unwrap(), json!({"rev": 1}));
-    let beside: Value = serde_json::from_slice(&std::fs::read(pdf.with_extension("notes.json")).unwrap()).unwrap();
-    assert_eq!(beside["pages"]["1"][0]["tool"], "pen");
-    // The same notes as the reader's: its address tells them too.
-    let path: String = pdf.to_str().unwrap().bytes().map(|b| format!("%{b:02X}")).collect();
-    let read: Value = signed.get(app.url(&format!("/api/papers/notes?path={path}"))).send().await.unwrap().json().await.unwrap();
-    assert_eq!(read["rev"], 1);
-    // An older revision does not write over a newer one.
-    let stale = bare().put(notes("abc123")).header("host", &host).header("origin", &origin).json(&json!({"version": 1, "rev": 0, "pages": {}})).send().await.unwrap();
-    assert_eq!(stale.status(), 409);
-    assert_eq!(stale.json::<Value>().await.unwrap()["error"], "stale");
-
-    // A paper put into the tool directly has its notes in labdeck's own folder.
-    let own = bare().put(notes("xyz_9")).header("host", &host).header("origin", &origin).json(&json!({"version": 1, "rev": 0, "pages": {"t2": [stroke]}})).send().await.unwrap();
-    assert_eq!(own.status(), 200);
-    assert!(app.state_dir.path().join("notes/sunlight-xyz_9.notes.json").is_file());
-    let read: Value = bare().get(notes("xyz_9")).header("host", &host).send().await.unwrap().json().await.unwrap();
-    assert_eq!(read["pages"]["t2"][0]["points"][3], 0.2);
-
-    // The PDF is moved away: its notes are not looked for somewhere else, where the ink
-    // written so far would seem gone and new ink would be parted from it.
-    let moved = pdf.with_file_name("b.pdf");
-    std::fs::rename(&pdf, &moved).unwrap();
-    assert_eq!(bare().get(notes("abc123")).header("host", &host).send().await.unwrap().status(), 410);
-    assert_eq!(bare().put(notes("abc123")).header("host", &host).header("origin", &origin).json(&json!({"version": 1, "rev": 1, "pages": {}})).send().await.unwrap().status(), 410);
-    assert!(!app.state_dir.path().join("notes/sunlight-abc123.notes.json").exists());
-    // Sent again from where it is now, the item belongs to that file alone.
-    app.state.store.link("sunlight", "abc123", moved.to_str().unwrap()).unwrap();
-    assert_eq!(app.state.store.linked_path("sunlight", "abc123").unwrap().as_deref(), moved.to_str());
-    assert_eq!(app.state.store.linked("sunlight", pdf.to_str().unwrap()).unwrap(), None);
-
-    // An id is a plain word, and the pass is needed as for everything under the name.
-    assert_eq!(bare().get(notes("..%2Fx")).header("host", &host).send().await.unwrap().status(), 400);
-    assert_eq!(bare().get(app.url("/__labdeck/notes")).header("host", &host).send().await.unwrap().status(), 400);
-    let other = host.replacen(&host[host.find('-').unwrap() + 1..host.find('.').unwrap()], &"0".repeat(32), 1);
-    assert_eq!(bare().get(notes("abc123")).header("host", &other).send().await.unwrap().status(), 401);
 }

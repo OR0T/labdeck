@@ -20,3 +20,4 @@ pub mod term;
 pub mod tools;
 pub mod usage;
 pub mod tmux;
+pub mod update;

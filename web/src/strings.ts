@@ -241,6 +241,10 @@ export const strings = {
     again: "다시 확인",
     opening: "밖에서 여는 길을 만드는 중입니다. 보통 10초쯤, 길면 1분 남짓 걸립니다.",
     unlisted: "이 포트에는 띄워 둔 페이지가 없습니다.",
+    ownTab: (name: string) => `${name}는 다른 화면 안에 들어가지 않아 새 탭에서 열립니다.`,
+    openTab: (name: string) => `${name} 열기`,
+    tabForward: (port: number) => `새 탭이 열리지 않으면 이 기기에서 포트 ${port}도 전달해야 합니다.`,
+    launchFailed: "열 주소를 받지 못했습니다. 다시 눌러 주세요.",
     unreachable: "페이지 목록을 받지 못했습니다. 연결을 확인해 주세요.",
   },
   machine: {

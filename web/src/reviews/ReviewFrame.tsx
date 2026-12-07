@@ -29,7 +29,7 @@ export default function ReviewFrame() {
   const direct = reviewUrl(window.location.hostname, port, path);
   // The reader is opened from the papers screen, which is also what starts it.
   const reader = params.get("from") === "papers";
-  const [reach, setReach] = useState<"checking" | "starting" | "opening" | "yes" | "no" | "failed" | "unlisted">("checking");
+  const [reach, setReach] = useState<"checking" | "starting" | "opening" | "yes" | "no" | "failed" | "unlisted" | "tab">("checking");
   const [why, setWhy] = useState("");
   const frame = useRef<HTMLIFrameElement>(null);
   /** Counts the checks, so an answer for an earlier one is dropped. */
@@ -81,6 +81,21 @@ export default function ReviewFrame() {
         },
       );
     const none = () => mine === round.current && setReach("unlisted");
+    // A reader that signs a browser in only through an address made for once does not go
+    // into a frame; it is opened in a tab of its own instead.
+    const open = () =>
+      api.post<{ url: string }>("/api/papers/reader/launch", { port, path }).then(
+        () => mine === round.current && setReach("tab"),
+        (error) => {
+          if (mine !== round.current) return;
+          // Review servers and readers opened as they are.
+          if (error instanceof ApiError && (error.code === "no_launch" || error.code === "no_reader")) void ask(80);
+          else {
+            setWhy(error instanceof ApiError ? error.message : t.launchFailed);
+            setReach("failed");
+          }
+        },
+      );
     // The reader is started by the papers screen. A window of it that was kept comes back
     // without that screen, so it starts the reader itself and looks until it listens.
     const look = (left: number) =>
@@ -88,14 +103,14 @@ export default function ReviewFrame() {
         if (mine !== round.current) return;
         listed().then((there) => {
           if (mine !== round.current) return;
-          if (there) void ask(80);
+          if (there) void open();
           else if (left > 1) look(left - 1);
           else none();
         }, none);
       }, 1000);
     listed().then((there) => {
       if (mine !== round.current) return;
-      if (there) return void ask(80);
+      if (there) return void open();
       if (!reader) return none();
       setReach("starting");
       api.post("/api/papers/reader/start").then(() => mine === round.current && look(START_TRIES), none);
@@ -117,7 +132,25 @@ export default function ReviewFrame() {
     return () => window.removeEventListener(THEME_CHANGED, tell);
   }, [tell]);
 
-  const valid = reach !== "unlisted";
+  const valid = reach !== "unlisted" && reach !== "tab";
+  // Made at the press: an address is good once and for two minutes. The tab is opened at once,
+  // while the press still counts, and sent on when the address comes.
+  const [tabError, setTabError] = useState(false);
+  const openTab = () => {
+    const tab = window.open("", "_blank");
+    setTabError(false);
+    api.post<{ url: string }>("/api/papers/reader/launch", { port, path }).then(
+      ({ url }) => {
+        if (!tab) return void window.open(url, "_blank", "noopener");
+        tab.opener = null;
+        tab.location.replace(url);
+      },
+      () => {
+        tab?.close();
+        setTabError(true);
+      },
+    );
+  };
   // A wide screen has the documents of the same tool as tabs. The reader, opened from the papers, has none.
   const tabbed = wide && params.get("from") !== "papers";
   return (
@@ -146,6 +179,18 @@ export default function ReviewFrame() {
         </header>
       )}
       {reach === "yes" && <iframe ref={frame} name={`labdeck-${scheme()}`} onLoad={tell} title={name} src={shown.frame} allow="clipboard-read; clipboard-write; fullscreen" />}
+      {reach === "tab" && (
+        <div className="review-hint" role="status">
+          <p>{t.ownTab(name)}</p>
+          <button className="btn primary" onClick={openTab}>
+            {t.openTab(name)}
+          </button>
+          <p>{tabError ? t.launchFailed : t.tabForward(port)}</p>
+          <code>
+            ssh -L {port}:127.0.0.1:{port} …
+          </code>
+        </div>
+      )}
       {reach === "starting" && (
         <div className="review-hint" role="status">
           <p>{strings.papers.starting}</p>

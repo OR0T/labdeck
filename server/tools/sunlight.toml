@@ -1,8 +1,10 @@
 # Sunlight: a paper reader with translation, summary and questions.
+# Its Linux release (https://suffier1.github.io/sunlight/#linux) runs as `sunlight-server`;
+# a copy built from its source folder before 1.8 runs as `sunlight`.
 name = "sunlight"
 title = "Sunlight"
 kind = "reader"
-commands = ["sunlight"]
+commands = ["sunlight-server", "sunlight"]
 open = "/"
 
 [send]
@@ -12,16 +14,23 @@ id = "id"
 open = "/#/paper/{id}"
 check = "/api/papers/{id}"
 
-# Started by labdeck when the papers screen opens and no Sunlight runs.
+# Started by labdeck when the papers screen opens and no Sunlight runs. `sunlight start`
+# starts the server in the background and ends once it answers.
 [start]
-command = "~/.local/share/labdeck/tools/sunlight/sunlight"
-env = { SUNLIGHT_NO_BROWSER = "1" }
+command = "~/.local/bin/sunlight"
+args = ["start"]
 
-# Handwriting over Sunlight's pages, when it is opened through labdeck.
-[ink]
-pages = "#pages .page"
-number = "page"
-first = 0
-kind = "kind"
-plain = "original"
-paper = "^#/paper/([\\w-]+)"
+# The release answers only requests with the secret it writes at every start, and a browser
+# opens it only through an address made for once. A copy from before 1.8 has neither file nor
+# address, and is opened as it is.
+[session]
+file = "~/.local/share/sunlight/data/session.json"
+field = "token"
+header = "x-sunlight-session"
+
+[launch]
+path = "/api/launch-code"
+url = "url"
+home = "home"
+next = "next"
+

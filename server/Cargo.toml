@@ -1,8 +1,9 @@
 [package]
 name = "labdeck"
-version = "1.0.2"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
+repository = "https://github.com/OR0T/labdeck"
 
 [lib]
 path = "src/lib.rs"
