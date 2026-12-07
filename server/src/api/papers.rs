@@ -121,14 +121,14 @@ pub struct Notes {
     pages: serde_json::Map<String, Value>,
 }
 
-pub async fn read_notes(file: PathBuf) -> Result<Json<Value>, ApiError> {
+async fn read_notes(file: PathBuf) -> Result<Json<Value>, ApiError> {
     Ok(Json(blocking(tokio::task::spawn_blocking(move || papers::read_notes(&file)).await)?))
 }
 
 /// One save at a time, so two devices cannot both pass the revision check.
 static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub async fn save_notes(file: PathBuf, sent: Notes) -> Result<Json<Value>, ApiError> {
+async fn save_notes(file: PathBuf, sent: Notes) -> Result<Json<Value>, ApiError> {
     if sent.version != 1 {
         return Err(ApiError::bad_request("bad_request", "요청 형식이 올바르지 않습니다."));
     }

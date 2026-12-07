@@ -323,17 +323,9 @@ From then on it is part of the "논문" screen:
 - "Sunlight로 열기" in the reader sends the PDF and opens it there. It asks the first time,
   because Sunlight then starts translating with your subscription. A paper that was sent is
   marked "Sunlight" in the list and opens there directly; "원본" beside it is labdeck's own reader.
-- Shown inside labdeck, as `labdeck.localhost`, Sunlight's pages take handwriting too, with the
-  same palette. Sunlight's Linux release does not let other pages show it yet, so for now this
-  works with a copy built from its source before 1.8.
-  It is the same notes file beside the PDF, so what is written in one reader shows in the other.
-  Notes on a translated page are kept apart from those on the original (`t3` beside `3`). A paper
-  put into Sunlight directly has its notes in `~/.local/share/labdeck/notes`. When the PDF a
-  paper was sent from is moved or deleted, its Sunlight pages take no handwriting until it is
-  opened from the "논문" screen again.
 
 How Sunlight is started and where its pages are is in its description (`server/tools/sunlight.toml`,
-`[start]`, `[session]`, `[launch]` and `[ink]`); copy it to `~/.config/labdeck/tools/` to change either.
+`[start]`, `[session]` and `[launch]`); copy it to `~/.config/labdeck/tools/` to change either.
 
 ## Themes
 

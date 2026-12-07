@@ -7,8 +7,8 @@
 // canvas of its own so the page's other strokes are not drawn again, and that canvas asks
 // for the low-latency path where the browser has one.
 //
-// The canvases are kept in a shadow root of their own: a tool that looks for "the canvas" of
-// its page (Sunlight puts its PDF in place of the first one) cannot take the ink for it.
+// The canvases are kept in a shadow root of their own, so code of the page that looks for
+// "the canvas" never takes the ink for it.
 
 import { paint } from "./draw";
 import { inkStyle } from "./style";

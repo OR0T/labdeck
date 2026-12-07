@@ -34,11 +34,3 @@ url = "url"
 home = "home"
 next = "next"
 
-# Handwriting over Sunlight's pages, when it is opened through labdeck.
-[ink]
-pages = "#pages .page"
-number = "page"
-first = 0
-kind = "kind"
-plain = "original"
-paper = "^#/paper/([\\w-]+)"

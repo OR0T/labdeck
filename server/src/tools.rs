@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 const BUILT_IN: [&str; 3] =
@@ -28,7 +28,6 @@ pub struct Tool {
     pub count: Option<Count>,
     pub send: Option<Send>,
     pub start: Option<Start>,
-    pub ink: Option<Ink>,
     pub session: Option<Session>,
     pub launch: Option<Launch>,
 }
@@ -108,24 +107,6 @@ pub struct Launch {
     pub home: Option<String>,
     /// The query parameter that names where the address lands.
     pub next: Option<String>,
-}
-
-/// Where handwriting goes on the tool's own page. Read by the script the relay adds to it.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct Ink {
-    /// Selects one positioned element per page, as large as the page.
-    pub pages: String,
-    /// The data attribute holding the page's index.
-    pub number: String,
-    /// The index of page one.
-    #[serde(default)]
-    pub first: i64,
-    /// The data attribute telling variants of a page apart (a translation beside the original).
-    pub kind: Option<String>,
-    /// The variant that is the PDF itself.
-    pub plain: Option<String>,
-    /// Over `location.hash`: its first group is the id of the item shown.
-    pub paper: String,
 }
 
 impl Tool {
