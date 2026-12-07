@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent 
 import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, readPref, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
-import { chooseDockSide, chosenDockSide, DOCK_SIDES, onDockSide, type DockSide } from "../shell/dock";
+import { chooseDockSide, chosenDockSide, DOCK_SIDES, onDock, type DockSide } from "../shell/dock";
 import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
 import { chooseWallpaper, chosenWallpaper, putUp, WALLPAPERS, type Wallpaper } from "../shell/wallpaper";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
@@ -19,7 +19,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [look, setLook] = useState<Theme>(theme);
   const [shape, setShape] = useState<Design>(design);
   const layout = useSyncExternalStore(onLayout, chosenLayout);
-  const dockSide = useSyncExternalStore(onDockSide, chosenDockSide);
+  const dockSide = useSyncExternalStore(onDock, chosenDockSide);
   const [terminalLook, setTerminalLook] = useState<TerminalTheme>(terminalTheme);
   const [wallpaper, setWallpaper] = useState<Wallpaper>(chosenWallpaper);
   const [wallpaperError, setWallpaperError] = useState("");

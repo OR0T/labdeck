@@ -62,8 +62,8 @@ shows the same pane as a terminal.
 
 <img src="docs/images/chat.gif" width="300" alt="A conversation with Claude Code on a phone. A new question appears, then the command Claude runs to answer it, then the answer.">
 
-On a wide screen (900 px or more) every screen is a window, as in the first picture; see
-[Themes](#themes) for the windows and their keys.
+On a screen 600 px wide or more, a phone that unfolds and a tablet held upright among them, every
+screen is a window, as in the first picture; see [Themes](#themes) for the windows and their keys.
 
 ## Requirements
 
@@ -323,8 +323,9 @@ and "Mac 그대로": the system's own fonts (SF, SF Mono), small corners, plain 
 terminal with colours like iTerm's, so the app looks like the Mac tools beside it. All three are
 kept per device.
 
-A wide screen (900 px or more) is a desktop, laid out as a Mac's: a menu bar along the top,
-windows, and a Dock. "화면 구성" in "설정" goes back to the menu at the side ("기본"). The bare
+A screen 600 px wide or more is a desktop, laid out as a Mac's: a menu bar along the top,
+windows, and a Dock. "화면 구성" in "설정" goes back to one screen at a time ("기본"): with the menu
+at the side on a wide screen, 900 px or more, and along the bottom under that. The bare
 address shows the wallpaper alone, which "배경화면" in "설정" chooses or takes from a picture put
 up. Every screen of the app opens in a window that fills the space at first. A window is moved by
 its title bar and resized by either side or any corner, each drawn on the window. Its three lights
@@ -340,10 +341,16 @@ opens its window in front.
 - The Dock has the applications, each named under its mark, at the bottom, the left or the right
   edge, as "Dock 위치" in "설정" says. A press on an icon opens another window of that application,
   and a dot under it says a window of it is open. The pointer on an icon, or a right click, lists
-  its windows, to bring one forward or close it.
-- On a touch screen the Dock has a row or a column of its own. With a mouse the windows have the
-  whole space, and the Dock is out while no window lies where it stands. Otherwise it waits past
-  its edge, sliding out when the pointer reaches that edge or goes out of the page across it, and
+  its windows, to bring one forward or close it. A finger cannot rest on an icon, so its first
+  press lists the windows and the next opens another.
+- The Dock is kept or put away by the name "labdeck" at the left of the menu bar. Kept, it has a
+  row or a column of its own, with the wallpaper behind it, and the windows have the rest. Put
+  away, it slides past its edge and the windows take its room: one that fills the space, or a half
+  or a quarter of it, grows with the space and gives the room back when the Dock is kept again.
+- A touch screen starts with the Dock kept, at the left when the screen is wider than it is tall
+  and at the bottom when it is held upright. A mouse starts with it put away at the bottom. With a
+  mouse a Dock put away is out while no window lies where it stands. Otherwise it waits past its
+  edge, sliding out when the pointer reaches that edge or goes out of the page across it, and
   back when the pointer comes over the windows again.
 - The menu bar is a line of its own along the top: the "창" menu, the desktops, how busy the
   server is, the AI subscriptions, all windows at once, search, the whole screen and the clock.

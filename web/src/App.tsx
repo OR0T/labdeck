@@ -10,7 +10,7 @@ import { HostContext } from "./host";
 import { Login } from "./screens/Login";
 import { PhoneShell } from "./shell/PhoneShell";
 import { useViewportHeight } from "./shell/useViewportHeight";
-import { useWide } from "./shell/useWide";
+import { useRoomForWindows, useWide } from "./shell/useWide";
 import { WideShell } from "./shell/WideShell";
 import { strings } from "./strings";
 import "./ui.css";
@@ -73,6 +73,7 @@ function Gate() {
 
 function Signed({ onSignedOut }: { onSignedOut: () => void }) {
   const wide = useWide();
+  const room = useRoomForWindows();
   useViewportHeight();
   const layout = useSyncExternalStore(onLayout, chosenLayout);
   return (
@@ -80,7 +81,7 @@ function Signed({ onSignedOut }: { onSignedOut: () => void }) {
       <ConnectionBanner />
       <Notices />
       <Suspense fallback={null}>
-        {wide && layout === "desktop" ? (
+        {room && layout === "desktop" ? (
           <Desktop onSignedOut={onSignedOut} />
         ) : (
         <Routes>

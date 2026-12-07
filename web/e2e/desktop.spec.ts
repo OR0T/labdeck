@@ -52,7 +52,7 @@ async function desktop(lab: Lab, page: Page, path = "/sessions") {
 
 test("the bare address is the wallpaper alone, which Settings chooses or takes from a picture put up", async ({ lab, signedIn: page }) => {
   await desktop(lab, page, "/");
-  const space = page.locator(".desk-area");
+  const space = page.locator(".desk-wall");
   await expect(space).toHaveAttribute("data-wallpaper", "dusk");
   await expect(windows(page)).toHaveCount(0);
   expect(await space.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain("gradient");
@@ -750,7 +750,7 @@ test("a wide screen is a desktop from the start, and the side menu can be had in
   await page.goto(lab.url);
   await expect(dock(page)).toBeVisible();
   // It starts with the wallpaper alone, as a Mac's desktop does; the Dock opens the applications.
-  await expect(page.locator(".desk-area")).toHaveAttribute("data-wallpaper", "dusk");
+  await expect(page.locator(".desk-wall")).toHaveAttribute("data-wallpaper", "dusk");
   await expect(windows(page)).toHaveCount(0);
   await dock(page).getByRole("button", { name: "설정" }).click();
   await win(page, "설정").getByRole("combobox", { name: "화면 구성" }).selectOption("classic");
@@ -764,7 +764,9 @@ test("every icon of the Dock says what it is", async ({ lab, signedIn: page }) =
   for (const name of ["터미널", "파일", "서버", "페이지", "논문", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
 });
 
-test("the Dock stands at the bottom: in a row of its own on a touch screen, and with a mouse out while no window lies where it stands", async ({ lab, signedIn: page, browser }) => {
+test("the Dock at the bottom: kept, it has a row of its own; a mouse starts with it there and put away, out while no window lies where it stands", async ({ lab, signedIn: page, browser }) => {
+  await page.goto(lab.url);
+  await page.evaluate(() => localStorage.setItem("labdeck.dock", '"bottom"'));
   await desktop(lab, page);
   await box(win(page, "터미널"));
   const screen = page.viewportSize()!;
@@ -825,9 +827,119 @@ test("the Dock stands at the bottom: in a row of its own on a touch screen, and 
     await mouse.keyboard.press("Shift");
     await shelf.getByRole("button", { name: "서버", exact: true }).focus();
     await expect(shelf.getByRole("menu", { name: "서버 창" })).toBeVisible();
+
+    // The name in the menu bar keeps the Dock in a row of its own, which the windows give up,
+    // and puts it away again.
+    const name = mouse.getByRole("banner", { name: "메뉴 막대" }).getByRole("button", { name: "labdeck" });
+    await expect(name).toHaveAttribute("aria-pressed", "false");
+    await name.click();
+    await expect(name).toHaveAttribute("aria-pressed", "true");
+    const bottom = async () => ((space) => Math.round(space.y + space.height))((await mouse.locator(".desk-area").boundingBox())!);
+    await expect.poll(async () => (await bottom()) <= (await top())).toBe(true);
+    await mouse.mouse.move(700, 400);
+    await mouse.waitForTimeout(800);
+    expect(await top()).toBeLessThan(900 - 40);
+    await name.click();
+    await expect.poll(bottom).toBe(900);
   } finally {
     await context.close();
   }
+});
+
+test("a touch screen starts with the Dock kept at the left, the wallpaper behind its column; the name in the menu bar puts it away and keeps it again, and the windows take that room and give it back", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const screen = page.viewportSize()!;
+  const desk = page.locator(".desk");
+  await expect(desk).toHaveAttribute("data-dock", "left");
+  const name = bar(page).getByRole("button", { name: "labdeck" });
+  await expect(name).toHaveAttribute("aria-pressed", "true");
+  const area = async () => (await page.locator(".desk-area").boundingBox())!;
+  const strip = (await dock(page).boundingBox())!;
+  expect(strip.x).toBeGreaterThanOrEqual(0);
+  expect((await area()).x).toBeGreaterThanOrEqual(strip.x + strip.width);
+  // The wallpaper is behind the column too, above and below the Dock.
+  const wall = (await page.locator(".desk-wall").boundingBox())!;
+  expect([Math.round(wall.x), Math.round(wall.width)]).toEqual([0, screen.width]);
+  expect(wall.y).toBeLessThan(strip.y);
+  expect(wall.y + wall.height).toBeGreaterThan(strip.y + strip.height);
+
+  // The window that has all of the space has all of it as it grows: the column closes as the Dock slides out.
+  const terminal = win(page, "터미널");
+  const kept = await area();
+  expect(Math.round((await box(terminal)).width)).toBe(Math.round(kept.width));
+  await name.tap();
+  await expect(name).toHaveAttribute("aria-pressed", "false");
+  const seen: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    seen.push((await area()).x);
+    await page.waitForTimeout(25);
+  }
+  expect(seen.some((x) => x > 2 && x < kept.x - 2)).toBe(true);
+  await expect.poll(async () => ((space) => [Math.round(space.x), Math.round(space.width)])(await area())).toEqual([0, screen.width]);
+  await expect.poll(async () => ((placed) => [Math.round(placed.x), Math.round(placed.width)])(await box(terminal))).toEqual([0, screen.width]);
+  await expect.poll(async () => ((put) => put.x + put.width)((await dock(page).boundingBox())!)).toBeLessThanOrEqual(0);
+  // A window in a half has that half of the space as it is now.
+  await page.keyboard.press("Control+Alt+ArrowLeft");
+  await expect.poll(async () => Math.round((await box(terminal)).width)).toBe(Math.round(screen.width / 2));
+  // The device keeps it: a reload finds the Dock put away.
+  await page.reload();
+  await expect(name).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".desk-area")).toBeVisible();
+  await expect.poll(async () => Math.round((await area()).width)).toBe(screen.width);
+
+  await name.tap();
+  await expect(name).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(async () => Math.round((await area()).x)).toBe(Math.round(kept.x));
+  await expect.poll(async () => ((placed) => [Math.round(placed.x), Math.round(placed.width)])(await box(terminal))).toEqual([Math.round(kept.x), Math.round(kept.width / 2)]);
+  await expect.poll(async () => (await dock(page).boundingBox())!.x).toBeGreaterThanOrEqual(0);
+});
+
+test("a phone that unfolds, held upright, is a desktop too: the Dock kept at the bottom, at the left once the screen lies wider than tall, and a menu bar that fits", async ({ lab, signedIn: _account, browser }) => {
+  const context = await browser.newContext({ viewport: { width: 705, height: 935 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await lab.signIn(page);
+    await page.goto(`${lab.url}/sessions`);
+    await expect(win(page, "터미널")).toBeVisible();
+    const desk = page.locator(".desk");
+    await expect(desk).toHaveAttribute("data-dock", "bottom");
+    await expect(desk).toHaveAttribute("data-dock-kept", "true");
+    const strip = (await dock(page).boundingBox())!;
+    const area = (await page.locator(".desk-area").boundingBox())!;
+    expect(Math.round(area.width)).toBe(705);
+    expect(area.y + area.height).toBeLessThanOrEqual(strip.y);
+    // The bar tells the CPU alone, and nothing of it is past the screen's edge.
+    await expect(bar(page).getByRole("button", { name: /^CPU [^·]*$/ })).toBeVisible();
+    expect(await bar(page).evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    // Turned, the Dock is where the screen has more room to give.
+    await page.setViewportSize({ width: 935, height: 651 });
+    await expect(desk).toHaveAttribute("data-dock", "left");
+    await expect.poll(async () => (await page.locator(".desk-area").boundingBox())!.x).toBeGreaterThan(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test("under a finger, which cannot rest on an icon to see its windows, an icon of the Dock lists them at the first press and opens another at the next", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  await expect(windows(page)).toHaveCount(1);
+  const icon = dock(page).getByRole("button", { name: "터미널", exact: true });
+  const list = dock(page).getByRole("menu", { name: "터미널 창" });
+  await icon.tap();
+  await expect(list).toBeVisible();
+  await expect(windows(page)).toHaveCount(1);
+  await icon.tap();
+  await expect(windows(page)).toHaveCount(2);
+  await expect(list).toBeHidden();
+  // With none to list, the first press opens one.
+  await dock(page).getByRole("button", { name: "서버", exact: true }).tap();
+  await expect(windows(page)).toHaveCount(3);
+  // A press elsewhere puts the list away, and a window in it comes forward.
+  await icon.tap();
+  await expect(list).toBeVisible();
+  await bar(page).tap({ position: { x: 300, y: 10 } });
+  await expect(list).toBeHidden();
+  await expect(windows(page)).toHaveCount(3);
 });
 
 test("the Dock slides out and in also where less motion is asked for, and waits before it goes, so a pointer passing by does not make it blink", async ({ lab, signedIn: _account, browser }) => {

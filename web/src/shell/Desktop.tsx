@@ -17,8 +17,9 @@ import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
 import { Dialog } from "../ui/Dialog";
-import { chosenDockSide, onDockSide } from "./dock";
+import { chosenDockSide, dockKept, keepDock, onDock, withMouse } from "./dock";
 import { useFullScreen } from "./fullScreen";
+import { useWide } from "./useWide";
 import { arrive, DURATION, leave } from "./motion";
 import { Search, type Found } from "./Search";
 import * as desk from "./windows";
@@ -332,11 +333,22 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
 
   useLayoutEffect(() => {
     const element = space.current!;
-    const measure = () => setArea({ w: element.clientWidth, h: element.clientHeight });
+    let settled = 0;
+    const measure = () => {
+      setArea({ w: element.clientWidth, h: element.clientHeight });
+      // The windows follow their space at once, as it grows or shrinks: they slide only when it
+      // is they that are moved. The mark stays until the windows fitted to this size are drawn.
+      element.setAttribute("data-fitting", "true");
+      cancelAnimationFrame(settled);
+      settled = requestAnimationFrame(() => (settled = requestAnimationFrame(() => element.removeAttribute("data-fitting"))));
+    };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(element);
-    return () => watch.disconnect();
+    return () => {
+      watch.disconnect();
+      cancelAnimationFrame(settled);
+    };
   }, []);
   const areaWas = useRef<Area | undefined>(undefined);
   useEffect(() => {
@@ -435,8 +447,11 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const spots = overview && area ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - STRIP })].map(([id, spot]) => [id, { ...spot, y: spot.y + STRIP }])) : null;
   /** The desktop whose name is being changed. */
   const [naming, setNaming] = useState<{ space: number; name: string } | null>(null);
-  /** The application whose windows are listed over its icon by a right click: a finger has no hover. */
+  /** The application whose windows are listed over its icon by a press of a finger, which has no
+   *  hover, or by a right click. */
   const [listing, setListing] = useState<App | null>(null);
+  /** Whether the press on a Dock icon now going on is a finger's. */
+  const byFinger = useRef(false);
   const screen = useFullScreen();
   useEffect(() => {
     if (!listing) return;
@@ -448,12 +463,16 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const [zone, setZone] = useState<desk.Zone | null>(null);
   const [wallpaper, setWallpaper] = useState(() => ({ choice: chosenWallpaper(), version: wallpaperVersion() }));
   useEffect(() => onWallpaper(() => setWallpaper({ choice: chosenWallpaper(), version: wallpaperVersion() })), []);
-  const dockSide = useSyncExternalStore(onDockSide, chosenDockSide);
-  // With a mouse the Dock is out while no window lies where it stands. Otherwise it waits past its
+  const dockSide = useSyncExternalStore(onDock, chosenDockSide);
+  // Kept, the Dock has a strip of its own beside the windows. Put away, it leaves them that room.
+  // With a mouse it is then out while no window lies where it stands, and otherwise waits past its
   // edge: the pointer at that edge calls it out, and so does the pointer going out of the page
   // across it, as in a browser's window the pointer does not stop at the page's edge. It stays
   // while the pointer is on it or outside the page, and goes when the pointer comes back over
-  // the windows.
+  // the windows. A finger calls nothing out: the name in the menu bar keeps the Dock again.
+  const kept = useSyncExternalStore(onDock, dockKept);
+  const mouse = useSyncExternalStore(onDock, withMouse);
+  const wide = useWide();
   const shelf = useRef<HTMLElement>(null);
   const [called, setCalled] = useState(false);
   useEffect(() => {
@@ -476,11 +495,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     const nav = shelf.current;
     const room = space.current;
     if (!nav || !room || !area) return;
-    // Where it stands when it is out, in the space of the windows: its own place, less the half
-    // of its size that it is moved by along its edge.
-    const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = nav;
-    const at = dockSide === "bottom" ? { x: x - w / 2, y } : { x, y: y - h / 2 };
-    setClear(!desk.covers(state, { x: at.x - room.offsetLeft, y: at.y - room.offsetTop, w, h }, area));
+    // Where it stands when it is out, in the space of the windows.
+    setClear(!desk.covers(state, { x: nav.offsetLeft - room.offsetLeft, y: nav.offsetTop - room.offsetTop, w: nav.offsetWidth, h: nav.offsetHeight }, area));
   });
   const lines = area ? desk.dividers(state, area) : [];
   /** The highest of the windows in zones, which the lines between them go just over. */
@@ -615,7 +631,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     });
   const memoryUsed = load ? used(load.memory.total, load.memory.available) : null;
   const gpuBusy = load && load.gpus.length > 0 ? Math.max(...load.gpus.map((gpu) => gpu.busy ?? 0)) : null;
-  const loadName = [`CPU ${percent(load?.cpu.busy ?? null)}`, `${strings.machine.memory} ${percent(memoryUsed)}`, ...(gpuBusy === null ? [] : [`GPU ${percent(gpuBusy)}`])].join(" · ");
+  // A bar too narrow for all of it tells the CPU alone; the rest is in the list under it.
+  const loadName = [`CPU ${percent(load?.cpu.busy ?? null)}`, ...(wide ? [`${strings.machine.memory} ${percent(memoryUsed)}`, ...(gpuBusy === null ? [] : [`GPU ${percent(gpuBusy)}`])] : [])].join(" · ");
   const loadEntries: Entry[] = load
     ? [
         { label: `CPU ${percent(load.cpu.busy)} · ${strings.machine.cpuDetail(load.cpu.cores, load.cpu.load[0].toFixed(2))}` },
@@ -640,7 +657,10 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   // A line of its own along the top of the screen, as on a Mac.
   const bar = (
   <header className="menubar" role="banner" aria-label={t.menuBar} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
-    <span className="menubar-brand">{strings.appName}</span>
+    {/* The name keeps the Dock in its strip, or puts it away. */}
+    <button className="menu-name menubar-brand" aria-pressed={kept} title={kept ? t.dockAway : t.dockKeep} onClick={() => keepDock(!kept)}>
+      {strings.appName}
+    </button>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
     {/* The desktops, each by its name; a double click names it. */}
     <span className="menubar-spaces" role="group" aria-label={t.spaces}>
@@ -690,21 +710,21 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         </svg>
       </button>
     )}
-    {host && <span className="menubar-host ellipsis">{host}</span>}
+    {host && wide && <span className="menubar-host ellipsis">{host}</span>}
     <Clock />
   </header>
   );
 
   return (
-    <div className="desk" data-dock={dockSide} data-dock-out={clear || called}>
+    <div className="desk" data-dock={dockSide} data-dock-kept={kept} data-dock-out={kept || (mouse && (clear || called))}>
       {bar}
+      {/* The wallpaper, behind the windows and the Dock's strip. */}
+      <div className="desk-wall" aria-hidden="true" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined} />
       <div
         className="desk-area"
         ref={space}
         data-overview={overview}
         data-moving={moving}
-        data-wallpaper={wallpaper.choice}
-        style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined}
         // With all windows shown, a press on the wallpaper puts them back.
         onClick={(event) => overview && event.target === event.currentTarget && showAll(false)}
       >
@@ -787,14 +807,15 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           ))}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
-      {/* With a mouse, the line at the Dock's edge that calls it out while a window lies where it stands. */}
-      <div className="dock-edge" aria-hidden="true" />
+      {/* With a mouse, the line at the edge of a Dock put away, which calls it out while a window lies where it stands. */}
+      {mouse && !kept && <div className="dock-edge" aria-hidden="true" />}
       <nav className="dock" ref={shelf} aria-label={t.dock}>
         {APPS.map((app) => {
           const mine = state.windows.filter((win) => appOf(win.path) === app);
           return (
             <div key={app} className="dock-item" data-listed={listing === app}>
-              {/* An icon opens another window of its application. */}
+              {/* An icon opens another window of its application. Under a finger, which cannot see
+                  the windows there are by resting on it, it lists them first and opens at the next press. */}
               <button
                 className="dock-app"
                 aria-label={t.apps[app]}
@@ -802,7 +823,15 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
                 data-dock={app}
                 data-open={mine.length > 0}
                 data-front={frontApp === app}
-                onClick={() => area && change((now) => desk.open(now, HOME[app], area))}
+                onPointerDown={(event) => (byFinger.current = event.pointerType !== "mouse")}
+                onClick={() => {
+                  const finger = byFinger.current;
+                  byFinger.current = false;
+                  if (!area) return;
+                  if (finger && mine.length > 0 && listing !== app) return setListing(app);
+                  setListing(null);
+                  change((now) => desk.open(now, HOME[app], area));
+                }}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   setListing(listing === app ? null : app);

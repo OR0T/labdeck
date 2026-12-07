@@ -1,8 +1,10 @@
 /* The desktop, as a Mac's: a menu bar along the top, the space the windows live in, and the Dock
-   at the edge chosen in Settings: the bottom, the left or the right. On a touch screen the Dock has
-   a row or a column of its own. With a mouse the windows have the whole space, and the Dock is out
-   while no window lies where it stands; otherwise it waits past its edge until it is called out. */
+   at the edge chosen in Settings: the bottom, the left or the right. Kept, the Dock has a row or a
+   column of its own. Put away, it leaves the windows that room: with a mouse it is then out while
+   no window lies where it stands, and otherwise waits past its edge until it is called out. */
 .desk {
+  /* How much of the screen the Dock takes across its edge. */
+  --dock-across: 75px;
   position: relative;
   height: var(--app-height, 100%);
   padding-top: env(safe-area-inset-top, 0px);
@@ -31,11 +33,7 @@
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.menubar-brand {
-  font-family: var(--font-num);
-  font-weight: 600;
-  color: var(--muted);
-}
+
 .menubar-host {
   min-width: 0;
   color: var(--muted);
@@ -69,9 +67,22 @@
   color: inherit;
   font: inherit;
 }
+/* The name, which keeps the Dock or puts it away: where a word of the bar would stand. */
+.menu-name.menubar-brand {
+  margin: 0 -8px;
+  font-family: var(--font-num);
+  font-weight: 600;
+  color: var(--muted);
+}
 .menu-name[aria-expanded="true"],
 .menu-name:hover {
   background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+/* A finger leaves no pointer on the name: it is not marked after the press. */
+@media not (hover: hover) {
+  .menu-name.menubar-brand:hover {
+    background: none;
+  }
 }
 .menu-list {
   position: absolute;
@@ -156,11 +167,15 @@
   border-top: 1px solid var(--line);
 }
 
-/* The wallpaper, behind the windows and in the small pictures of the desktops: labdeck's own
-   are drawn, the one put up is a picture. */
-.desk-area,
+/* The wallpaper, behind the windows and the Dock's strip, and in the small pictures of the
+   desktops: labdeck's own are drawn, the one put up is a picture. */
+.desk-wall,
 .space-mini {
   background: center / cover no-repeat;
+}
+.desk-wall {
+  grid-column: 1 / -1;
+  grid-row: 2 / -1;
 }
 [data-wallpaper="dusk"] {
   background-image:
@@ -215,7 +230,8 @@
     height 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 .win[data-dragging],
-.desk-area[data-dividing] .win {
+.desk-area[data-dividing] .win,
+.desk-area[data-fitting] .win {
   transition: box-shadow 200ms ease;
 }
 .win[data-front="true"] {
@@ -478,11 +494,13 @@
 
 /* The Dock. */
 .dock {
+  grid-column: 1;
   grid-row: 3;
   justify-self: center;
   /* Over the windows, so that the lists of windows over its icons are too. */
   position: relative;
   z-index: 10000;
+  height: var(--dock-across);
   max-width: calc(100% - 16px);
   margin: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px));
   padding: 5px 6px;
@@ -495,13 +513,16 @@
   border: 1px solid var(--line);
   border-radius: 18px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
-}
-.dock-edge {
-  display: none;
+  /* It slides, as a Mac's does, also where the device asks for less motion: without the slide
+     it only blinks in and out. */
+  transition:
+    margin 250ms ease,
+    translate 250ms ease;
 }
 /* At the left or the right, a column of its own beside the windows, in the middle of its height. */
 .desk[data-dock="left"],
 .desk[data-dock="right"] {
+  --dock-across: 70px;
   grid-template-rows: auto minmax(0, 1fr);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -520,6 +541,8 @@
   align-self: center;
   justify-self: auto;
   flex-direction: column;
+  width: var(--dock-across);
+  height: auto;
   max-width: none;
   max-height: calc(100% - 16px);
 }
@@ -531,69 +554,53 @@
   grid-column: 2;
   margin: 8px calc(6px + env(safe-area-inset-right, 0px)) 8px 4px;
 }
-/* With a mouse the Dock waits past its edge, and is out while the desktop says so: no window lies
-   where it stands, or the pointer called it. The keys on it bring it out too. */
+/* Put away, the Dock stays where it stood and its row or column closes under it: the margin on
+   the side of the windows takes back what the Dock takes across its edge. */
+.desk[data-dock-kept="false"][data-dock="bottom"] > .dock {
+  margin-top: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-bottom, 0px));
+}
+.desk[data-dock-kept="false"][data-dock="left"] > .dock {
+  margin-right: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-left, 0px));
+}
+.desk[data-dock-kept="false"][data-dock="right"] > .dock {
+  margin-left: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-right, 0px));
+}
+/* And while it is not out, it waits past its edge. The keys on it bring it out too. */
+.desk[data-dock-out="false"] > .dock:not(:has(:focus-visible)) {
+  translate: 0 calc(100% + 18px + env(safe-area-inset-bottom, 0px));
+}
+.desk[data-dock-out="false"][data-dock="left"] > .dock:not(:has(:focus-visible)) {
+  translate: calc(-100% - 18px - env(safe-area-inset-left, 0px)) 0;
+}
+.desk[data-dock-out="false"][data-dock="right"] > .dock:not(:has(:focus-visible)) {
+  translate: calc(100% + 18px + env(safe-area-inset-right, 0px)) 0;
+}
+/* With a mouse it waits a moment before it goes, so that a pointer passing by does not make it blink. */
 @media (hover: hover) and (pointer: fine) {
-  .dock {
-    position: absolute;
-    left: 50%;
-    bottom: 0;
-    z-index: 10000;
-    margin: 0 0 calc(6px + env(safe-area-inset-bottom, 0px));
-    translate: -50% calc(100% + 12px);
-    /* It slides, as a Mac's does, also where the device asks for less motion: without the slide
-       it only blinks in and out. It waits a moment before it goes. */
-    transition: translate 250ms ease 300ms;
+  .desk[data-dock-out="false"] > .dock {
+    transition-delay: 0ms, 300ms;
   }
-  /* The last line of the page at the Dock's edge. */
-  .dock-edge {
-    display: block;
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 3px;
-    z-index: 9999;
-  }
-  .desk[data-dock-out="true"] > .dock,
-  .dock:has(:focus-visible) {
-    translate: -50% 0;
-    transition-delay: 0ms;
-  }
-  .desk[data-dock="left"] > .dock,
-  .desk[data-dock="right"] > .dock {
-    top: 50%;
-    bottom: auto;
-  }
-  .desk[data-dock="left"] > .dock {
-    left: 0;
-    margin: 0 0 0 calc(6px + env(safe-area-inset-left, 0px));
-    translate: calc(-100% - 12px) -50%;
-  }
-  .desk[data-dock="right"] > .dock {
-    left: auto;
-    right: 0;
-    margin: 0 calc(6px + env(safe-area-inset-right, 0px)) 0 0;
-    translate: calc(100% + 12px) -50%;
-  }
-  .desk[data-dock="left"] > .dock-edge,
-  .desk[data-dock="right"] > .dock-edge {
-    top: 0;
-    width: 3px;
-    height: auto;
-  }
-  .desk[data-dock="left"] > .dock-edge {
-    right: auto;
-  }
-  .desk[data-dock="right"] > .dock-edge {
-    left: auto;
-  }
-  .desk[data-dock-out="true"][data-dock="left"] > .dock,
-  .desk[data-dock-out="true"][data-dock="right"] > .dock,
-  .desk[data-dock="left"] > .dock:has(:focus-visible),
-  .desk[data-dock="right"] > .dock:has(:focus-visible) {
-    translate: 0 -50%;
-  }
+}
+/* With a mouse, the last line of the page at the edge of a Dock put away. */
+.dock-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 9999;
+}
+.desk[data-dock="left"] > .dock-edge,
+.desk[data-dock="right"] > .dock-edge {
+  top: 0;
+  width: 3px;
+  height: auto;
+}
+.desk[data-dock="left"] > .dock-edge {
+  right: auto;
+}
+.desk[data-dock="right"] > .dock-edge {
+  left: auto;
 }
 .dock .dock-app {
   position: relative;

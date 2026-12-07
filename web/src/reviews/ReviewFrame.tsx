@@ -132,15 +132,15 @@ export default function ReviewFrame() {
         </ReviewTabs>
       ) : (
         <header className="review-head">
-          <Link className="btn" to={back.to}>
-            {back.label}
+          <Link className="head-btn" to={back.to} aria-label={back.label} title={back.label}>
+            ‹
           </Link>
           <h1 className="ellipsis">
             {name} {mark && <span className="review-mark">{mark}</span>}
           </h1>
           {valid && (
-            <a className="btn" href={shown.url} target="_blank" rel="noreferrer">
-              {t.newTab}
+            <a className="head-btn" href={shown.url} target="_blank" rel="noreferrer" aria-label={t.newTab} title={t.newTab}>
+              ↗
             </a>
           )}
         </header>
