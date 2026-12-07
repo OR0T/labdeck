@@ -455,7 +455,7 @@ npx playwright test -c tour.config.ts && python3 tour/gif.py     # needs Pillow
 |---|---|---|
 | [@OR0T](https://github.com/OR0T) | Junghyun Yoon | labdeck: the server and the web app |
 | [@gyum-lab](https://github.com/gyum-lab) | Gyumin Kim | [tmux-mobile](https://github.com/q-mini/tmux-mobile): tmux from a phone, the idea labdeck started from |
-| [@MiiKiyoshi](https://github.com/MiiKiyoshi) | Kijung Kong | [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web): the paper and slide review servers behind the "페이지" screen |
+| [@MiiKiyoshi](https://github.com/MiiKiyoshi) | MiiKiyoshi | [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web): the paper and slide review servers behind the "페이지" screen |
 | [@suffier1](https://github.com/suffier1) | Won | [Sunlight](https://github.com/suffier1/sunlight): the paper reader behind translation, summaries and questions on the "논문" screen |
 
 ## Credits
@@ -465,7 +465,7 @@ labdeck puts other people's tools on one screen and owes its shape to them.
 - [tmux-mobile](https://github.com/q-mini/tmux-mobile) by Gyumin Kim: tmux from a phone, the
   idea labdeck started from. No code of it is in this repository.
 - [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and
-  [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web) by Kijung Kong (MIT): the paper and
+  [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web) by MiiKiyoshi (MIT): the paper and
   slide review servers labdeck lists and opens. They run as their own programs; labdeck talks
   to them over HTTP.
 - [Sunlight](https://github.com/suffier1/sunlight) by Won: the paper reader labdeck sends PDFs
