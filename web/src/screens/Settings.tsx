@@ -16,6 +16,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [fontSize, setFontSize] = useState(terminalFontSize);
   const [termTools, setTermTools] = useState(() => readPref<string>("term.tools", "auto"));
+  const [licenses, setLicenses] = useState(() => readPref("machine.licenses", true));
   const [look, setLook] = useState<Theme>(theme);
   const [shape, setShape] = useState<Design>(design);
   const layout = useSyncExternalStore(onLayout, chosenLayout);
@@ -203,6 +204,23 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
             {DOCK_SIDES.map((value) => (
               <option key={value} value={value}>
                 {t.dockSides[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          <span style={{ fontWeight: 700 }}>{t.licenses}</span>
+          <select
+            aria-label={t.licenses}
+            value={licenses ? "show" : "hide"}
+            onChange={(e) => {
+              writePref("machine.licenses", e.target.value === "show");
+              setLicenses(e.target.value === "show");
+            }}
+          >
+            {(["show", "hide"] as const).map((value) => (
+              <option key={value} value={value}>
+                {t.licensesHow[value]}
               </option>
             ))}
           </select>

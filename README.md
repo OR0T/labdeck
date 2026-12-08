@@ -236,6 +236,10 @@ them. Other users' command lines are never read.
   on it) and each user's part. labdeck measures nothing there itself; it reads the `pod*.json`
   files a monitor of your own leaves in that folder, and a pod the monitor could not reach says
   so. Command lines in those files are not passed on. Without the setting there is no such part.
+- EDA license seats are shown from the `lic.json` the same monitor leaves in that folder: for
+  each license server, every tool with the seats taken of all, the seats left, and who of the
+  lab holds them, the lab's own first. A server that did not answer says so. Where the license
+  servers are is not passed on. "서버 화면의 라이선스 좌석" in "설정" hides them on that device.
 - "알림" on a job tells you, while the app is open, when that job has ended.
 - Jobs are not stopped from the app; use the pane's terminal.
 
