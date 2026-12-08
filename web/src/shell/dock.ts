@@ -1,8 +1,6 @@
-// The Dock: the edge of the screen it stands at, as a Mac lets it be chosen, and whether it is kept
-// in a strip of its own beside the windows or put away, leaving them its room. Each device keeps
-// its own. A mouse calls a Dock put away out with its pointer, so it starts put away at the bottom;
-// a finger cannot, so a touch screen starts with it kept, at the edge where the screen has more
-// room to give: the left when it is wider than it is tall, the bottom when it is held upright.
+// The Dock: the edge of the screen it stands at, as a Mac lets it be chosen. Each device keeps its
+// own. It has no strip of its own: it waits past its edge and comes out over the windows. Left to
+// the screen, it is at the bottom, and on a touch screen lying wider than tall at the left.
 
 import { readPref, removePref, writePref } from "../prefs";
 
@@ -28,14 +26,6 @@ export const chosenDockSide = (): DockSide => keptDockSide() ?? (!withMouse() &&
 export function chooseDockSide(side: DockSide | null) {
   if (side) writePref("dock", side);
   else removePref("dock");
-  window.dispatchEvent(new Event(CHANGED));
-}
-
-/** Whether the Dock is kept in a strip of its own. */
-export const dockKept = (): boolean => readPref<boolean | null>("dockKept", null) ?? !withMouse();
-
-export function keepDock(kept: boolean) {
-  writePref("dockKept", kept);
   window.dispatchEvent(new Event(CHANGED));
 }
 

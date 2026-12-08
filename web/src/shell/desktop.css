@@ -554,15 +554,15 @@
   grid-column: 2;
   margin: 8px calc(6px + env(safe-area-inset-right, 0px)) 8px 4px;
 }
-/* Put away, the Dock stays where it stood and its row or column closes under it: the margin on
-   the side of the windows takes back what the Dock takes across its edge. */
-.desk[data-dock-kept="false"][data-dock="bottom"] > .dock {
+/* The Dock's row or column closes under it, so the windows have all the room: the margin on the
+   side of the windows takes back what the Dock takes across its edge. */
+.desk[data-dock="bottom"] > .dock {
   margin-top: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-bottom, 0px));
 }
-.desk[data-dock-kept="false"][data-dock="left"] > .dock {
+.desk[data-dock="left"] > .dock {
   margin-right: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-left, 0px));
 }
-.desk[data-dock-kept="false"][data-dock="right"] > .dock {
+.desk[data-dock="right"] > .dock {
   margin-left: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-right, 0px));
 }
 /* And while it is not out, it waits past its edge. The keys on it bring it out too. */
