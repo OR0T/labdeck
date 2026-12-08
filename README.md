@@ -363,16 +363,13 @@ opens its window in front.
   and a dot under it says a window of it is open. The pointer on an icon, or a right click, lists
   its windows, to bring one forward or close it. A finger cannot rest on an icon, so its first
   press lists the windows and the next opens another.
-- The Dock is kept or put away by the name "labdeck" at the left of the menu bar. Kept, it has a
-  row or a column of its own, with the wallpaper behind it, and the windows have the rest. Put
-  away, it slides past its edge and the windows take its room: one that fills the space, or a half
-  or a quarter of it, grows with the space and gives the room back when the Dock is kept again.
-- A touch screen starts with the Dock kept, and "자동" has it at the left when the screen is
-  wider than it is tall and at the bottom when it is held upright. A mouse starts with it put
-  away, and "자동" has it at the bottom. With a
-  mouse a Dock put away is out while no window lies where it stands. Otherwise it waits past its
-  edge, sliding out when the pointer reaches that edge or goes out of the page across it, and
-  back when the pointer comes over the windows again.
+- The Dock has no row or column of its own: the windows have the whole screen below the menu bar,
+  and the Dock waits past its edge and slides out over them. With a mouse it comes out when the
+  pointer reaches that edge or goes out of the page across it, and goes back when the pointer
+  comes over the windows again. A finger calls it out with the name "labdeck" at the left of the
+  menu bar, and it goes back once a window is opened from it, at a press anywhere else, or at the
+  name again.
+- "자동" has the Dock at the bottom, and on a touch screen wider than it is tall at the left.
 - The menu bar is a line of its own along the top: the "창" menu, the desktops, how busy the
   server is, the AI subscriptions, all windows at once, search, the whole screen and the clock.
 - The "창" menu closes, puts away and fills the window in front, opens a second window of its
