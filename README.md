@@ -262,6 +262,12 @@ tool is opened at its own port, which has to be forwarded as well, for example
 `ssh -L 8770:localhost:8770 -L 8774:localhost:8774 you@server`. When a port is not forwarded,
 the screen says which one.
 
+What a tool's page keeps in the browser's localStorage, such as tex-mcp-web's split, its
+translation and the sizes of its panels, labdeck keeps for that tool, whatever its port, and puts
+back when the page is opened through labdeck again. A reload, a tool started again on another
+port, another browser, or Safari keeping little of a frame's storage then still finds it as it
+was left.
+
 What labdeck knows about a tool is one TOML file: its process names, the address that lists its
 items, the fields of the answer and the address to open. With `whole = true` under `[list]` the
 server is one row, its folder, opened at `/` with the open comments of all its items together, for

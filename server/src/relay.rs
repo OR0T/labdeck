@@ -49,6 +49,10 @@ const PAGE_LIMIT: usize = 4 * 1024 * 1024;
 /// What is put first in the head of every page of a tool, before its own scripts: it answers the
 /// page's question for the colour scheme with labdeck's, which Safari does not tell a frame.
 const SCHEME_SCRIPT: &[u8] = br#"<script src="/__labdeck/scheme.js"></script>"#;
+/// Put after it: the script that keeps the tool's localStorage in labdeck (see storage.js).
+const STORAGE_SCRIPT: &[u8] = br#"<script src="/__labdeck/storage.js"></script>"#;
+/// The most labdeck keeps of one tool's localStorage, written out as JSON.
+const STORAGE_LIMIT: usize = 512 * 1024;
 
 /// When the running tools were looked up, and which tool listens on which port.
 type Ports = Option<(i64, Vec<(usize, u16)>)>;
@@ -60,6 +64,8 @@ pub struct Relay {
     /// For a tool with a sign-in: the host name its pages are served under, by port, and when
     /// it was asked. It changes whenever the tool starts again.
     sites: Mutex<HashMap<u16, (String, i64)>>,
+    /// Taken while a tool's localStorage is changed, so that two pages' changes do not undo each other's.
+    storage: tokio::sync::Mutex<()>,
     client: Client<HttpConnector, Body>,
 }
 
@@ -69,6 +75,7 @@ impl Default for Relay {
             names: Mutex::default(),
             ports: Mutex::default(),
             sites: Mutex::default(),
+            storage: tokio::sync::Mutex::default(),
             client: Client::builder(TokioExecutor::new()).build_http(),
         }
     }
@@ -205,10 +212,13 @@ async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Re
     let Some(tool) = tool_at(&state, port).await.map(|tool| &state.tools[tool]) else {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
     };
-    // labdeck's own part of the tool's page: the script that tells it the colour scheme.
+    // labdeck's own part of the tool's page: the script that tells it the colour scheme, and
+    // the one that keeps its localStorage, with what is kept of it.
     if let Some(rest) = request.uri().path().strip_prefix("/__labdeck/") {
         return match rest {
             "scheme.js" if request.method() == Method::GET => assets::file("scheme.js").unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found")),
+            "storage.js" if request.method() == Method::GET => storage_script(&state, &tool.name),
+            "storage" if request.method() == Method::POST => keep_storage(&state, &tool.name, request).await,
             _ => refused(StatusCode::NOT_FOUND, "not found"),
         };
     }
@@ -245,11 +255,63 @@ async fn signed_in(state: &AppState, tool: &Tool, port: u16) -> Option<(String, 
     Some((secret, site))
 }
 
-/// The page with the scheme script put first in its head, if it has one.
+/// Where what is kept of a tool's localStorage is. One for each tool, whatever its port and
+/// whichever document it has open: a choice made in one is there in the next.
+fn storage_key(tool: &str) -> String {
+    format!("tool-storage.{tool}")
+}
+
+fn kept_storage(state: &AppState, tool: &str) -> serde_json::Map<String, Value> {
+    let text = state.store.meta(&storage_key(tool)).ok().flatten();
+    text.and_then(|text| serde_json::from_str::<Value>(&text).ok()).and_then(|kept| kept.as_object().cloned()).unwrap_or_default()
+}
+
+/// storage.js with what is kept of the tool's localStorage written in front of it. Never from
+/// the browser's own copy: it is what was kept last.
+fn storage_script(state: &AppState, tool: &str) -> Response {
+    let Some(script) = assets::data("storage.js") else { return refused(StatusCode::NOT_FOUND, "not found") };
+    let mut body = format!("self.__labdeckKept = {};\n", Value::Object(kept_storage(state, tool))).into_bytes();
+    body.extend_from_slice(&script);
+    ([(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "no-store")], body).into_response()
+}
+
+/// Changes the tool's page made to its localStorage: a name with its value, or with null when
+/// it was taken away.
+async fn keep_storage(state: &AppState, tool: &str, request: Request) -> Response {
+    let Ok(body) = axum::body::to_bytes(request.into_body(), STORAGE_LIMIT).await else {
+        return refused(StatusCode::PAYLOAD_TOO_LARGE, "too large");
+    };
+    let Ok(Value::Object(changed)) = serde_json::from_slice::<Value>(&body) else {
+        return refused(StatusCode::BAD_REQUEST, "bad request");
+    };
+    let _one_at_a_time = state.relay.storage.lock().await;
+    let mut kept = kept_storage(state, tool);
+    for (name, value) in changed {
+        match value {
+            Value::String(_) => {
+                kept.insert(name, value);
+            }
+            Value::Null => {
+                kept.remove(&name);
+            }
+            _ => return refused(StatusCode::BAD_REQUEST, "bad request"),
+        }
+    }
+    let text = Value::Object(kept).to_string();
+    if text.len() > STORAGE_LIMIT {
+        return refused(StatusCode::PAYLOAD_TOO_LARGE, "too large");
+    }
+    match state.store.set_meta(&storage_key(tool), &text) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => refused(StatusCode::INTERNAL_SERVER_ERROR, "storage"),
+    }
+}
+
+/// The page with the scheme script and the storage script put first in its head, if it has one.
 fn added(page: &[u8]) -> Vec<u8> {
     let mut page = page.to_vec();
     if let Some(at) = head_opened(&page) {
-        page.splice(at..at, SCHEME_SCRIPT.iter().copied());
+        page.splice(at..at, SCHEME_SCRIPT.iter().chain(STORAGE_SCRIPT).copied());
     }
     page
 }

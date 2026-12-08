@@ -227,3 +227,65 @@ test("on a wide screen the documents of one tool are tabs: TeX with TeX, HTML wi
     for (const server of [one, two, pages, reader]) server.close();
   }
 });
+
+test("what a tool's page keeps in its browser storage is there again after a reload, and in another browser", async ({ lab, signedIn: page, browser }) => {
+  // A stand-in tex-mcp-web whose page keeps a choice in localStorage, as its split and translation are.
+  const server = createServer((request, response) => {
+    if (request.url === "/paper") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ main_file: "main.tex", watch_dir: "/work/papers/fusion cell", compiling: false, comments: { open: 0, resolved: 0, archived: 0, stale: 0 } }));
+      return;
+    }
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(
+      `<!doctype html><html><head><title>paper</title></head><body><h1 id="split"></h1><button id="more">더</button><script>
+        const show = () => (document.getElementById("split").textContent = "split " + (localStorage.getItem("split") ?? "none"));
+        document.getElementById("more").onclick = () => { localStorage.setItem("split", String(Number(localStorage.getItem("split") ?? 0) + 1)); show(); };
+        show();
+      </script></body></html>`,
+    );
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    lab.review(100, "tex-mcp", port);
+    const at = `${lab.url}/reviews/open?port=${port}&name=main.tex`;
+    await page.goto(at);
+    const tool = page.frameLocator('iframe[title="main.tex"]');
+    await expect(tool.getByRole("heading")).toHaveText("split none");
+    await tool.getByRole("button", { name: "더" }).click();
+    await tool.getByRole("button", { name: "더" }).click();
+    await expect(tool.getByRole("heading")).toHaveText("split 2");
+    // Sent on a moment after the change.
+    await page.waitForTimeout(800);
+    await page.reload();
+    await expect(page.frameLocator('iframe[title="main.tex"]').getByRole("heading")).toHaveText("split 2");
+
+    // Another browser, which has nothing of the tool's origin, as Safari may keep nothing of a
+    // frame's storage: labdeck puts it back. (Signing in there signs this one out.)
+    const fresh = async (then: (page: import("@playwright/test").Page) => Promise<void>) => {
+      const other = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+      try {
+        const there = await other.newPage();
+        await lab.signIn(there);
+        await there.goto(at);
+        await then(there);
+      } finally {
+        await other.close();
+      }
+    };
+    await fresh(async (there) => {
+      const again = there.frameLocator('iframe[title="main.tex"]');
+      await expect(again.getByRole("heading")).toHaveText("split 2");
+      await again.getByRole("button", { name: "더" }).click();
+      await expect(again.getByRole("heading")).toHaveText("split 3");
+      // Leaving the page at once still sends it.
+      await there.goto(`${lab.url}/sessions`);
+    });
+    await fresh(async (there) => {
+      await expect(there.frameLocator('iframe[title="main.tex"]').getByRole("heading")).toHaveText("split 3");
+    });
+  } finally {
+    server.close();
+  }
+});
