@@ -12,7 +12,9 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: color-mix(in srgb, var(--ink) 7%, var(--bg));
-  overflow: hidden;
+  /* Clipped, not hidden: the Dock waiting past the bottom edge must not give the desktop room to
+     be scrolled into, as focus or a link brought into view would. */
+  overflow: clip;
 }
 
 .menubar {
