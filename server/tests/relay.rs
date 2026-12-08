@@ -337,7 +337,7 @@ async fn reader() -> u16 {
     port
 }
 
-const SCHEME: &str = r#"<script src="/__labdeck/scheme.js"></script>"#;
+const SCHEME: &str = r#"<script src="/__labdeck/scheme.js"></script><script src="/__labdeck/storage.js"></script>"#;
 
 #[tokio::test]
 async fn a_tools_page_gets_the_scheme_script_and_nothing_else_is_touched() {
@@ -367,4 +367,45 @@ async fn a_tools_page_gets_the_scheme_script_and_nothing_else_is_touched() {
     assert!(script.text().await.unwrap().contains("prefers-color-scheme"));
     // labdeck keeps no other address of its own under the tool's name.
     assert_eq!(bare().get(app.url("/__labdeck/ink.json")).header("host", &host).send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn a_tools_local_storage_is_kept_by_labdeck_for_that_tool_whatever_its_port() {
+    let (first, second) = (tool().await, tool().await);
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    // One tool listening on both ports, as two of its instances would.
+    running(&app, "sunlight", first);
+    let me = unsafe { libc::getuid() };
+    let _ = std::os::unix::fs::symlink("socket:[12]", app.proc_dir.path().join("100/fd/4"));
+    let line = |port: u16, inode: u32| format!("   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {me}        0 {inode} 1 0000000000000000 100 0 0 10 0\n");
+    put(&app.proc_dir.path().join("net/tcp"), &format!("head\n{}{}", line(first, 11), line(second, 12)));
+    let host = open(&app, &signed, first).await;
+    let script = |host: String| {
+        let app = &app;
+        async move {
+            let answer = bare().get(app.url("/__labdeck/storage.js")).header("host", &host).send().await.unwrap();
+            assert_eq!(answer.status(), 200);
+            assert_eq!(answer.headers()["cache-control"], "no-store");
+            answer.text().await.unwrap()
+        }
+    };
+    let store = |host: &String, body: Value| bare().post(app.url("/__labdeck/storage")).header("host", host).header("origin", format!("http://{host}")).json(&body).send();
+    // Nothing kept yet.
+    assert!(script(host.clone()).await.starts_with("self.__labdeckKept = {};\n"));
+
+    assert_eq!(store(&host, json!({"split": "0.4", "translation": "1", "gone": "x"})).await.unwrap().status(), 204);
+    assert_eq!(store(&host, json!({"gone": null, "split": "0.6"})).await.unwrap().status(), 204);
+    assert!(script(host.clone()).await.starts_with(r#"self.__labdeckKept = {"split":"0.6","translation":"1"};"#));
+
+    // The same tool under another port has it too.
+    let again = open(&app, &signed, second).await;
+    assert!(script(again.clone()).await.starts_with(r#"self.__labdeckKept = {"split":"0.6","translation":"1"};"#));
+
+    // Only names with text or null, and only from the tool's own page.
+    assert_eq!(store(&again, json!({"split": 3})).await.unwrap().status(), 400);
+    assert_eq!(store(&again, json!(["split"])).await.unwrap().status(), 400);
+    let elsewhere = bare().post(app.url("/__labdeck/storage")).header("host", &again).header("origin", "http://evil.example").json(&json!({"split": "1"})).send().await.unwrap();
+    assert_eq!(elsewhere.status(), 403);
+    assert!(script(again).await.contains(r#""split":"0.6""#));
 }

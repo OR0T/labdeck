@@ -11,6 +11,11 @@ use crate::error::ApiError;
 #[folder = "../web/dist"]
 struct Dist;
 
+/// A file of the app as it is.
+pub fn data(path: &str) -> Option<std::borrow::Cow<'static, [u8]>> {
+    Dist::get(path).map(|file| file.data)
+}
+
 /// One file of the web app, if there is one of that name.
 pub fn file(path: &str) -> Option<Response> {
     let file = Dist::get(path)?;
