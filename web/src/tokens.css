@@ -38,6 +38,16 @@
   color-scheme: light;
 }
 
+/* Until the script has put the chosen theme on the page, a dark device gets a dark ground, not a
+   white flash. This rule is also how a browser sees that the page follows the device's scheme. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #0f1418;
+    --ink: #e6ebef;
+    color-scheme: dark;
+  }
+}
+
 :root[data-theme="dark"] {
   --bg: #0f1418;
   --surface: #1a2229;
@@ -160,6 +170,12 @@ body {
   line-height: 1.45;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* The app itself never scrolls: a scroll past the end of what is in a window stops there, and the
+   page does not bounce or pull down to reload. */
+html,
+body {
   overscroll-behavior: none;
 }
 

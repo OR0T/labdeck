@@ -4,6 +4,7 @@ import { api, ApiError } from "../api";
 import { fileSize } from "../files/format";
 import { HostContext } from "../host";
 import { unwatch, watch, watched } from "../notices/jobs";
+import { readPref } from "../prefs";
 import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { cores, lasted, percent, points, ranked, used } from "./format";
@@ -302,7 +303,7 @@ export default function Machine() {
 
           <Pods />
 
-          <Licenses />
+          {readPref("machine.licenses", true) && <Licenses />}
 
           <section aria-label={t.jobs}>
             <p className="group-label">{t.jobs}</p>

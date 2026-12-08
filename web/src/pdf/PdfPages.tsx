@@ -14,14 +14,23 @@ export type Overlay = (host: HTMLElement, page: number) => () => void;
 
 /** A4 until the page itself says. */
 const USUAL_ASPECT = 1.414;
-/** The zooms the buttons step through; a pinch may stop anywhere between the first and the last. */
-export const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4];
+/** The zooms the buttons step through; a pinch may stop anywhere between the first and the last.
+ *  The width of the screen is 100%, so on a wide screen a whole page fits only well under half. */
+export const ZOOMS = [0.25, 0.33, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 const LEAST = ZOOMS[0];
 const MOST = ZOOMS[ZOOMS.length - 1];
 
+/** Gives a canvas's bitmap back at once; a phone allows little canvas memory in all. */
+function letGo(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?: Overlay }) {
   const holder = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  /** The drawing on screen. It is made here rather than by React, so that a new drawing,
+   *  made aside, can take its place whole. */
+  const canvas = useRef<HTMLCanvasElement | null>(null);
   const [near, setNear] = useState(false);
   const [aspect, setAspect] = useState(USUAL_ASPECT);
   const [width, setWidth] = useState(0);
@@ -43,10 +52,11 @@ function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?:
   // canvas memory than a phone or tablet allows.
   useEffect(() => {
     if (!near) {
-      const target = canvas.current!;
-      target.width = 0;
-      target.height = 0;
-      target.removeAttribute("data-drawn");
+      const shown = canvas.current;
+      if (shown) {
+        letGo(shown);
+        shown.removeAttribute("data-drawn");
+      }
       return;
     }
     if (width === 0) return;
@@ -57,16 +67,26 @@ function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?:
       const base = page.getViewport({ scale: 1 });
       setAspect(base.height / base.width);
       const viewport = page.getViewport({ scale: drawScale(width, window.devicePixelRatio, base.width, base.height) });
-      const target = canvas.current!;
-      target.width = Math.round(viewport.width);
-      target.height = Math.round(viewport.height);
-      task = page.render({ canvasContext: target.getContext("2d")!, viewport });
+      // Drawn aside and put in its place once done, as pdf.js's own viewer does: until then the
+      // page keeps its last drawing, stretched to its new size, instead of going blank for as
+      // long as the drawing takes.
+      const aside = document.createElement("canvas");
+      aside.width = Math.round(viewport.width);
+      aside.height = Math.round(viewport.height);
+      task = page.render({ canvasContext: aside.getContext("2d")!, viewport });
       task.promise.then(
         () => {
-          if (!over) target.setAttribute("data-drawn", "true");
           page.cleanup();
+          if (over) return letGo(aside);
+          aside.setAttribute("data-drawn", "true");
+          const before = canvas.current;
+          if (before) {
+            before.replaceWith(aside);
+            letGo(before);
+          } else holder.current!.prepend(aside);
+          canvas.current = aside;
         },
-        () => undefined, // cancelled by a newer drawing
+        () => letGo(aside), // cancelled by a newer drawing
       );
     });
     return () => {
@@ -82,9 +102,7 @@ function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?:
   }, [near, overlay, number]);
 
   return (
-    <div className="pdf-page" data-testid="page" ref={holder} style={{ aspectRatio: `1 / ${aspect}` }} aria-label={strings.papers.page(number)}>
-      <canvas ref={canvas} />
-    </div>
+    <div className="pdf-page" data-testid="page" ref={holder} style={{ aspectRatio: `1 / ${aspect}` }} aria-label={strings.papers.page(number)} />
   );
 }
 

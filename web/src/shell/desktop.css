@@ -1,12 +1,16 @@
-/* The desktop: the Dock down the left edge, and beside it the space the windows live in. The
-   bottom edge is left to the device (an iPad has its own Dock there). */
+/* The desktop, as a Mac's: a menu bar along the top, the space the windows live in, and the Dock
+   at the edge chosen in Settings: the bottom, the left or the right. Kept, the Dock has a row or a
+   column of its own. Put away, it leaves the windows that room: with a mouse it is then out while
+   no window lies where it stands, and otherwise waits past its edge until it is called out. */
 .desk {
+  /* How much of the screen the Dock takes across its edge. */
+  --dock-across: 75px;
   position: relative;
   height: var(--app-height, 100%);
   padding-top: env(safe-area-inset-top, 0px);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   background: color-mix(in srgb, var(--ink) 7%, var(--bg));
   overflow: hidden;
 }
@@ -21,27 +25,15 @@
   user-select: none;
   -webkit-user-select: none;
 }
-/* A line of its own, while no window is in front. */
-.menubar[data-own="true"] {
-  grid-column: 2;
-  height: 32px;
-  padding: 0 max(14px, env(safe-area-inset-right, 0px)) 0 14px;
+.desk > .menubar {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  height: 28px;
+  padding: 0 max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-/* In the bar of the window in front, after its title. */
-.win-bar .menubar {
-  grid-column: 3;
-  justify-self: stretch;
-  gap: 12px;
-  padding-left: 12px;
-  font-size: 12.5px;
-}
-.menubar-brand {
-  font-family: var(--font-num);
-  font-weight: 600;
-  color: var(--muted);
-}
+
 .menubar-host {
   min-width: 0;
   color: var(--muted);
@@ -75,9 +67,22 @@
   color: inherit;
   font: inherit;
 }
+/* The name, which keeps the Dock or puts it away: where a word of the bar would stand. */
+.menu-name.menubar-brand {
+  margin: 0 -8px;
+  font-family: var(--font-num);
+  font-weight: 600;
+  color: var(--muted);
+}
 .menu-name[aria-expanded="true"],
 .menu-name:hover {
   background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+/* A finger leaves no pointer on the name: it is not marked after the press. */
+@media not (hover: hover) {
+  .menu-name.menubar-brand:hover {
+    background: none;
+  }
 }
 .menu-list {
   position: absolute;
@@ -162,12 +167,41 @@
   border-top: 1px solid var(--line);
 }
 
+/* The wallpaper, behind the windows and the Dock's strip, and in the small pictures of the
+   desktops: labdeck's own are drawn, the one put up is a picture. */
+.desk-wall,
+.space-mini {
+  background: center / cover no-repeat;
+}
+.desk-wall {
+  grid-column: 1 / -1;
+  grid-row: 2 / -1;
+}
+[data-wallpaper="dusk"] {
+  background-image:
+    radial-gradient(ellipse 70% 60% at 18% 22%, #4b5aa0 0%, transparent 65%),
+    radial-gradient(ellipse 60% 55% at 82% 28%, #9a5a8c 0%, transparent 60%),
+    radial-gradient(ellipse 90% 60% at 50% 105%, #e0915a 0%, transparent 62%),
+    linear-gradient(180deg, #1d2140 0%, #3a2c4a 60%, #5a3a45 100%);
+}
+[data-wallpaper="sea"] {
+  background-image:
+    radial-gradient(ellipse 80% 60% at 25% 15%, #3fb8a9 0%, transparent 60%),
+    radial-gradient(ellipse 70% 70% at 85% 80%, #1f6fa8 0%, transparent 65%),
+    linear-gradient(160deg, #0f3b4a 0%, #0b2233 100%);
+}
+[data-wallpaper="mist"] {
+  background-image:
+    radial-gradient(ellipse 70% 60% at 20% 25%, #e8e2f4 0%, transparent 65%),
+    radial-gradient(ellipse 70% 60% at 80% 75%, #d6e8ef 0%, transparent 65%),
+    linear-gradient(170deg, #f3efe8 0%, #dfe4ea 100%);
+}
 .desk-area {
-  grid-column: 2;
+  grid-column: 1;
   grid-row: 2;
   min-height: 0;
   position: relative;
-  /* What stands outside a window's edge is cut at the Dock; clip, so that the space never scrolls. */
+  /* What stands outside a window's edge is cut at the edge of the space, which never scrolls. */
   overflow: clip;
 }
 
@@ -184,6 +218,21 @@
 }
 .win[hidden] {
   display: none;
+}
+/* Put in a zone, filling the space or given its size back, a window slides to its new place;
+   while the hand moves it, its size or the line beside it, it follows the hand at once. */
+.win {
+  transition:
+    box-shadow 200ms ease,
+    left 220ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    top 220ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    width 220ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    height 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+.win[data-dragging],
+.desk-area[data-dividing] .win,
+.desk-area[data-fitting] .win {
+  transition: box-shadow 200ms ease;
 }
 .win[data-front="true"] {
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -214,6 +263,72 @@
   user-select: none;
   -webkit-user-select: none;
 }
+/* Close, put away and fill, as on a Mac: red, yellow and green on the window in front, grey on one
+   behind, each with its sign while the pointer is over them. A finger has a larger place to press. */
+.win-lights {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  margin-left: -4px;
+  isolation: isolate;
+}
+.win-lights button {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+.win-lights svg {
+  width: 8px;
+  height: 8px;
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.6);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  opacity: 0;
+}
+.win-lights svg .fill {
+  fill: rgba(0, 0, 0, 0.6);
+  stroke: none;
+}
+.win-lights button::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  z-index: -1;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18);
+}
+.win[data-front="true"] .win-lights .close::before {
+  background: #ff5f57;
+}
+.win[data-front="true"] .win-lights .min::before {
+  background: #febc2e;
+}
+.win[data-front="true"] .win-lights .full::before {
+  background: #28c840;
+}
+.win-lights:hover svg,
+.win-lights button:focus-visible svg {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .win-lights button {
+    width: 28px;
+    height: 28px;
+  }
+  .win-lights button::before {
+    inset: 7px;
+  }
+}
 .win-title {
   grid-column: 2;
   min-width: 0;
@@ -238,14 +353,7 @@
   flex: 1;
   min-height: 0;
 }
-/* A window behind another is looked at, not worked in: the first touch only brings it forward. */
-.win[data-front="false"] .win-body {
-  pointer-events: none;
-}
-.win[data-front="false"] {
-  pointer-events: auto;
-}
-/* Where a window is taken to change its size: both sides and every corner, half outside its edge so that
+/* Where a window is taken to change its size: every side and every corner, half outside its edge so that
    the content keeps its own edge, and each drawn, so that it is found without hunting for it. */
 .win-size {
   position: absolute;
@@ -258,6 +366,19 @@
   bottom: 22px;
   width: 14px;
   cursor: ew-resize;
+}
+.win-size.top,
+.win-size.bottom {
+  left: 22px;
+  right: 22px;
+  height: 14px;
+  cursor: ns-resize;
+}
+.win-size.top {
+  top: -7px;
+}
+.win-size.bottom {
+  bottom: -7px;
 }
 .win-size.left {
   left: -7px;
@@ -308,6 +429,14 @@
   width: 4px;
   height: 44px;
   margin-top: -22px;
+}
+.win-size.top::after,
+.win-size.bottom::after {
+  top: 5px;
+  left: 50%;
+  width: 44px;
+  height: 4px;
+  margin-left: -22px;
 }
 /* A bracket along each corner. */
 .win-size.top-left::after,
@@ -366,19 +495,114 @@
 /* The Dock. */
 .dock {
   grid-column: 1;
-  grid-row: 1 / -1;
-  width: calc(64px + env(safe-area-inset-left, 0px));
-  padding: 8px 4px 8px calc(4px + env(safe-area-inset-left, 0px));
+  grid-row: 3;
+  justify-self: center;
+  /* Over the windows, so that the lists of windows over its icons are too. */
+  position: relative;
+  z-index: 10000;
+  height: var(--dock-across);
+  max-width: calc(100% - 16px);
+  margin: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  padding: 5px 6px;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
-  overflow-y: auto;
-  scrollbar-width: none;
-  background: var(--surface);
-  border-right: 1px solid var(--line);
+  gap: 2px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  /* It slides, as a Mac's does, also where the device asks for less motion: without the slide
+     it only blinks in and out. */
+  transition:
+    margin 250ms ease,
+    translate 250ms ease;
 }
-.dock button {
+/* At the left or the right, a column of its own beside the windows, in the middle of its height. */
+.desk[data-dock="left"],
+.desk[data-dock="right"] {
+  --dock-across: 70px;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.desk[data-dock="left"] {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.desk[data-dock="right"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.desk[data-dock="left"] > .desk-area {
+  grid-column: 2;
+}
+.desk[data-dock="left"] > .dock,
+.desk[data-dock="right"] > .dock {
+  grid-row: 2;
+  align-self: center;
+  justify-self: auto;
+  flex-direction: column;
+  width: var(--dock-across);
+  height: auto;
+  max-width: none;
+  max-height: calc(100% - 16px);
+}
+.desk[data-dock="left"] > .dock {
+  grid-column: 1;
+  margin: 8px 4px 8px calc(6px + env(safe-area-inset-left, 0px));
+}
+.desk[data-dock="right"] > .dock {
+  grid-column: 2;
+  margin: 8px calc(6px + env(safe-area-inset-right, 0px)) 8px 4px;
+}
+/* Put away, the Dock stays where it stood and its row or column closes under it: the margin on
+   the side of the windows takes back what the Dock takes across its edge. */
+.desk[data-dock-kept="false"][data-dock="bottom"] > .dock {
+  margin-top: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-bottom, 0px));
+}
+.desk[data-dock-kept="false"][data-dock="left"] > .dock {
+  margin-right: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-left, 0px));
+}
+.desk[data-dock-kept="false"][data-dock="right"] > .dock {
+  margin-left: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-right, 0px));
+}
+/* And while it is not out, it waits past its edge. The keys on it bring it out too. */
+.desk[data-dock-out="false"] > .dock:not(:has(:focus-visible)) {
+  translate: 0 calc(100% + 18px + env(safe-area-inset-bottom, 0px));
+}
+.desk[data-dock-out="false"][data-dock="left"] > .dock:not(:has(:focus-visible)) {
+  translate: calc(-100% - 18px - env(safe-area-inset-left, 0px)) 0;
+}
+.desk[data-dock-out="false"][data-dock="right"] > .dock:not(:has(:focus-visible)) {
+  translate: calc(100% + 18px + env(safe-area-inset-right, 0px)) 0;
+}
+/* With a mouse it waits a moment before it goes, so that a pointer passing by does not make it blink. */
+@media (hover: hover) and (pointer: fine) {
+  .desk[data-dock-out="false"] > .dock {
+    transition-delay: 0ms, 300ms;
+  }
+}
+/* With a mouse, the last line of the page at the edge of a Dock put away. */
+.dock-edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 9999;
+}
+.desk[data-dock="left"] > .dock-edge,
+.desk[data-dock="right"] > .dock-edge {
+  top: 0;
+  width: 3px;
+  height: auto;
+}
+.desk[data-dock="left"] > .dock-edge {
+  right: auto;
+}
+.desk[data-dock="right"] > .dock-edge {
+  left: auto;
+}
+.dock .dock-app {
   position: relative;
   flex: none;
   width: 56px;
@@ -393,12 +617,12 @@
   color: color-mix(in srgb, var(--ink) 78%, var(--muted));
   transition: background 150ms ease;
 }
-.dock button:hover,
-.dock button[data-front="true"] {
+.dock .dock-app:hover,
+.dock .dock-app[data-front="true"] {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);
 }
-.dock button:active {
+.dock .dock-app:active {
   background: color-mix(in srgb, var(--ink) 12%, transparent);
 }
 .dock .app-mark {
@@ -413,25 +637,39 @@
   line-height: 1;
   white-space: nowrap;
 }
-/* A window of it is open. */
-.dock button::after {
+/* A window of it is open: a dot under it. */
+.dock .dock-app::after {
   content: "";
   position: absolute;
-  left: 1px;
-  top: 50%;
-  width: 3px;
-  height: 14px;
-  margin-top: -7px;
-  border-radius: 2px;
+  left: 50%;
+  bottom: 0;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
   background: var(--ink);
   opacity: 0;
   transition: opacity 200ms ease;
 }
-.dock button[data-open="true"]::after {
+.dock .dock-app[data-open="true"]::after {
   opacity: 0.55;
 }
+/* At the left or the right, the dot is beside the mark, on the side of the screen's edge. */
+.desk[data-dock="left"] .dock-app::after,
+.desk[data-dock="right"] .dock-app::after {
+  top: 21px;
+  bottom: auto;
+  margin-left: 0;
+}
+.desk[data-dock="left"] .dock-app::after {
+  left: 1px;
+}
+.desk[data-dock="right"] .dock-app::after {
+  left: auto;
+  right: 1px;
+}
 @media (prefers-reduced-motion: reduce) {
-  .dock button,
+  .dock .dock-app,
   .win {
     transition: none;
   }
@@ -548,4 +786,337 @@
   padding: 12px 18px 16px;
   border-top: 1px solid var(--line);
   color: var(--muted);
+}
+
+/* Where the window being dragged goes if it is let go now: a half, a quarter or all of the space. */
+.snap-zone {
+  position: absolute;
+  box-sizing: border-box;
+  border: 6px solid transparent;
+  background: color-mix(in srgb, var(--accent) 18%, transparent) padding-box;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 14px;
+  pointer-events: none;
+  transition:
+    left 120ms ease,
+    top 120ms ease,
+    width 120ms ease,
+    height 120ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .snap-zone {
+    transition: none;
+  }
+}
+
+/* The line between windows put side by side: both follow it when it is dragged. It shows a grip
+   while the pointer is on it, and always for a finger. */
+.snap-divider {
+  position: absolute;
+  touch-action: none;
+}
+.snap-divider[data-axis="x"] {
+  cursor: col-resize;
+}
+.snap-divider[data-axis="y"] {
+  cursor: row-resize;
+}
+.snap-divider::after {
+  content: "";
+  position: absolute;
+  border-radius: 3px;
+  background: var(--muted);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.snap-divider[data-axis="x"]::after {
+  left: 4px;
+  top: 50%;
+  width: 4px;
+  height: 56px;
+  margin-top: -28px;
+}
+.snap-divider[data-axis="y"]::after {
+  top: 4px;
+  left: 50%;
+  width: 56px;
+  height: 4px;
+  margin-left: -28px;
+}
+.snap-divider:hover::after,
+.snap-divider:active::after {
+  opacity: 0.85;
+}
+@media (pointer: coarse) {
+  .snap-divider::after {
+    opacity: 0.5;
+  }
+}
+
+/* An application's windows, over its icon in the Dock while the pointer or the keys are on it. */
+.dock-item {
+  position: relative;
+}
+.dock-list {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  translate: -50% 0;
+  display: none;
+  min-width: 200px;
+  max-width: 320px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+}
+/* The gap to the icon, which the pointer crosses on its way up. */
+.dock-list::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 12px;
+}
+/* At the left or the right, beside its icon, toward the windows. */
+.desk[data-dock="left"] .dock-list,
+.desk[data-dock="right"] .dock-list {
+  top: 50%;
+  bottom: auto;
+  translate: 0 -50%;
+}
+.desk[data-dock="left"] .dock-list {
+  left: calc(100% + 10px);
+}
+.desk[data-dock="right"] .dock-list {
+  left: auto;
+  right: calc(100% + 10px);
+}
+.desk[data-dock="left"] .dock-list::after,
+.desk[data-dock="right"] .dock-list::after {
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  height: auto;
+}
+.desk[data-dock="left"] .dock-list::after {
+  left: auto;
+  right: 100%;
+}
+.desk[data-dock="right"] .dock-list::after {
+  left: 100%;
+  right: auto;
+}
+@media (hover: hover) {
+  .dock-item:hover > .dock-list {
+    display: block;
+  }
+}
+/* The keys, not a press: a pressed icon keeps the focus, and its list would stay after the pointer left. */
+.dock-item:has(:focus-visible) > .dock-list,
+.dock-item[data-listed="true"] > .dock-list {
+  display: block;
+}
+.dock-window {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+}
+.dock-window:hover,
+.dock-window[data-front="true"] {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.dock-window-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 7px 10px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+.dock-window-name .ellipsis {
+  max-width: 100%;
+}
+.dock-window-where {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.dock-window-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+.dock-window-close:hover {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+}
+
+/* The desktops in the menu bar: the one shown stands out. */
+.menubar-spaces {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.menubar-spaces .menu-name {
+  min-width: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.menubar-spaces .menu-name[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* All windows at once: the strip of desktops along the top. */
+.spaces-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 14px 16px 0;
+  pointer-events: none;
+}
+.space-card {
+  position: relative;
+  width: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+.space-pick {
+  width: 160px;
+  height: 90px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+.space-card[data-current="true"] .space-pick {
+  border-color: color-mix(in srgb, #ffffff 85%, transparent);
+}
+.space-pick:hover {
+  border-color: color-mix(in srgb, #ffffff 55%, transparent);
+}
+.space-mini {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: color-mix(in srgb, var(--ink) 7%, var(--bg));
+}
+/* Each window of the desktop, where it is. */
+.space-mini i {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, #ffffff 45%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+.space-add {
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  color: #ffffff;
+  background: color-mix(in srgb, #ffffff 14%, transparent);
+  border: 2px dashed color-mix(in srgb, #ffffff 45%, transparent);
+  box-shadow: none;
+}
+.space-label {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+.space-remove {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.space-card:hover .space-remove,
+.space-remove:focus-visible {
+  opacity: 1;
+}
+
+/* A window while all are shown at once: its name under it, a cross over its corner while the
+   pointer is on it, and carried over the strip when it is dragged. */
+.win > .spread-title {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.win > .spread-close {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  transform-origin: top left;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0;
+  z-index: 5;
+}
+.desk-area[data-overview="true"] .win > .spread-close {
+  pointer-events: auto;
+}
+.desk-area[data-overview="true"] .win:hover > .spread-close,
+.win > .spread-close:focus-visible {
+  opacity: 1;
+}
+.desk-area[data-overview="true"] .win[data-carried] {
+  z-index: 100000 !important;
+  transition: none;
+  opacity: 0.9;
 }

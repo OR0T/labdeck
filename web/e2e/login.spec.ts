@@ -1,17 +1,23 @@
+import type { Page, ViewportSize } from "@playwright/test";
 import { expect, PASSWORD, test } from "./fixtures";
 
-test("first visit asks for a setup code, then the password signs in", async ({ lab, page }) => {
+/** Where signing in leads: on a wide screen the desktop, whose bare address is the wallpaper
+ *  alone; on a phone the sessions. */
+const landed = (page: Page, viewport: ViewportSize | null) =>
+  (viewport?.width ?? 0) >= 900 ? page.getByRole("banner", { name: "메뉴 막대" }) : page.getByRole("heading", { name: "세션" });
+
+test("first visit asks for a setup code, then the password signs in", async ({ lab, page, viewport }) => {
   await page.goto(lab.url);
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByText("labdeck setup-code")).toBeVisible();
   await page.getByLabel("설정 코드").fill(lab.setupCode());
   await page.getByLabel("새 비밀번호").fill(PASSWORD);
   await page.getByRole("button", { name: "비밀번호 정하기" }).click();
-  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
-  await expect(page).toHaveURL(lab.url + "/sessions");
+  await expect(landed(page, viewport)).toBeVisible();
+  await expect(page).toHaveURL((viewport?.width ?? 0) >= 900 ? lab.url + "/" : lab.url + "/sessions");
 });
 
-test("a short password is refused with the reason, and the code still works", async ({ lab, page }) => {
+test("a short password is refused with the reason, and the code still works", async ({ lab, page, viewport }) => {
   await page.goto(lab.url);
   const code = lab.setupCode();
   await page.getByLabel("설정 코드").fill(code);
@@ -20,10 +26,10 @@ test("a short password is refused with the reason, and the code still works", as
   await expect(page.getByRole("alert")).toContainText("10자");
   await page.getByLabel("새 비밀번호").fill(PASSWORD);
   await page.getByRole("button", { name: "비밀번호 정하기" }).click();
-  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
+  await expect(landed(page, viewport)).toBeVisible();
 });
 
-test("wrong password shows a message and keeps what was typed", async ({ lab, page, context }) => {
+test("wrong password shows a message and keeps what was typed", async ({ lab, page, context, viewport }) => {
   await lab.signIn(page);
   await context.clearCookies();
   await page.goto(lab.url);
@@ -34,17 +40,17 @@ test("wrong password shows a message and keeps what was typed", async ({ lab, pa
   await expect(page.getByLabel("비밀번호", { exact: true })).toHaveValue("not the password");
   await page.getByLabel("비밀번호", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "로그인" }).click();
-  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
+  await expect(landed(page, viewport)).toBeVisible();
 });
 
-test("remember me keeps the sign-in across a browser restart", async ({ lab, page, context, browser }) => {
+test("remember me keeps the sign-in across a browser restart", async ({ lab, page, context, browser, viewport }) => {
   await lab.signIn(page);
   await context.clearCookies();
   await page.goto(lab.url);
   await page.getByLabel("비밀번호", { exact: true }).fill(PASSWORD);
   await expect(page.getByLabel("이 기기에서 로그인 유지")).toBeChecked();
   await page.getByRole("button", { name: "로그인" }).click();
-  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
+  await expect(landed(page, viewport)).toBeVisible();
   const cookie = (await context.cookies()).find((c) => c.name === "labdeck_session")!;
   expect(cookie.httpOnly).toBe(true);
   expect(cookie.sameSite).toBe("Strict");
@@ -53,11 +59,11 @@ test("remember me keeps the sign-in across a browser restart", async ({ lab, pag
   const later = await browser.newContext({ storageState: await context.storageState() });
   const reopened = await later.newPage();
   await reopened.goto(lab.url);
-  await expect(reopened.getByRole("heading", { name: "세션" })).toBeVisible();
+  await expect(landed(reopened, viewport)).toBeVisible();
   await later.close();
 });
 
-test("forgotten password leads to the setup code form", async ({ lab, page, context }) => {
+test("forgotten password leads to the setup code form", async ({ lab, page, context, viewport }) => {
   await lab.signIn(page);
   await context.clearCookies();
   await page.goto(lab.url);
@@ -65,7 +71,7 @@ test("forgotten password leads to the setup code form", async ({ lab, page, cont
   await page.getByLabel("설정 코드").fill(lab.setupCode());
   await page.getByLabel("새 비밀번호").fill("a brand new password");
   await page.getByRole("button", { name: "비밀번호 정하기" }).click();
-  await expect(page.getByRole("heading", { name: "세션" })).toBeVisible();
+  await expect(landed(page, viewport)).toBeVisible();
 });
 
 test("logout returns to the login screen", async ({ lab, signedIn: page }) => {
@@ -153,4 +159,17 @@ test("being signed out from elsewhere returns an open terminal to the sign-in sc
   expect(await page.evaluate(async () => (await fetch("/api/auth/devices/all", { method: "DELETE" })).status)).toBe(204);
   await expect(page).toHaveURL(/\/login$/, { timeout: 3000 });
   await expect(page.getByLabel("비밀번호", { exact: true })).toBeVisible();
+});
+
+test("the page says before any script runs that it has a light and a dark theme of its own", async ({ lab, page }) => {
+  // A browser that paints light-only pages dark by itself reads this from the page as it is sent,
+  // and leaves labdeck's own dark theme alone.
+  const sent = await (await page.request.get(lab.url)).text();
+  expect(sent).toMatch(/<meta name="color-scheme" content="light dark"\s*\/?>/);
+  // On a dark device the ground is dark from the first paint, before the script chooses the theme.
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.route(/\.js$/, (route) => route.abort());
+  await page.goto(lab.url);
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(15, 20, 24)");
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
 });

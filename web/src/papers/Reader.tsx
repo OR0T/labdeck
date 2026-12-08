@@ -108,9 +108,10 @@ export default function Reader() {
   const notice = error || (book.replaced ? t.stale : "");
   return (
     <div className="reader">
+      {/* One row where it fits: on a narrow screen the pen and the zoom go under the name. */}
       <header className="reader-head">
-        <Link className="btn" to="/papers">
-          {t.title}
+        <Link className="head-btn" to="/papers" aria-label={t.title} title={t.title}>
+          ‹
         </Link>
         <h1 className="ellipsis">{baseName(path)}</h1>
         <span className="reader-status" role="status">
@@ -129,12 +130,12 @@ export default function Reader() {
             {t.send}
           </button>
         )}
+        <div className="reader-tools">
+          <div ref={palette} />
+          <span className="spacer" />
+          <ZoomButtons zoom={zoom} onZoom={setZoom} />
+        </div>
       </header>
-      <div className="reader-tools">
-        <div ref={palette} />
-        <span className="spacer" />
-        <ZoomButtons zoom={zoom} onZoom={setZoom} />
-      </div>
       {notice && (
         <div className="notice bad" role="alert">
           {notice}

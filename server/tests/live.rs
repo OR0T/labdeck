@@ -124,3 +124,27 @@ async fn an_open_socket_counts_as_using_the_session() {
         common::client().get(app.url("/api/auth/state")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
     assert_eq!(state["authed"], true);
 }
+
+#[tokio::test]
+async fn a_ping_from_the_page_is_answered_at_once() {
+    use futures_util::SinkExt;
+    let tmux = TestTmux::start();
+    // The server's own pings are far off, so what comes back is the answer.
+    let app = app_on(&tmux, Duration::from_secs(15)).await;
+    for path in paths(&tmux) {
+        let mut ws = open(&app, &path, &app.cookie().await).await;
+        ws.send(Message::Text(r#"{"type":"ping"}"#.into())).await.unwrap();
+        let answered = tokio::time::timeout(Duration::from_secs(1), async {
+            while let Some(Ok(frame)) = ws.next().await {
+                if let Message::Text(text) = frame {
+                    if serde_json::from_str::<Value>(&text).unwrap()["type"] == "pong" {
+                        return true;
+                    }
+                }
+            }
+            false
+        })
+        .await;
+        assert_eq!(answered, Ok(true), "{path}");
+    }
+}

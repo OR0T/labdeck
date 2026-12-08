@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent 
 import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, readPref, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
+import { chooseDockSide, DOCK_SIDES, keptDockSide, onDock, type DockSide } from "../shell/dock";
 import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
+import { chooseWallpaper, chosenWallpaper, putUp, WALLPAPERS, type Wallpaper } from "../shell/wallpaper";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
 import { Authenticator, Outside } from "./Authenticator";
@@ -14,10 +16,14 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [devices, setDevices] = useState<Device[]>([]);
   const [fontSize, setFontSize] = useState(terminalFontSize);
   const [termTools, setTermTools] = useState(() => readPref<string>("term.tools", "auto"));
+  const [licenses, setLicenses] = useState(() => readPref("machine.licenses", true));
   const [look, setLook] = useState<Theme>(theme);
   const [shape, setShape] = useState<Design>(design);
   const layout = useSyncExternalStore(onLayout, chosenLayout);
+  const dockSide = useSyncExternalStore(onDock, keptDockSide);
   const [terminalLook, setTerminalLook] = useState<TerminalTheme>(terminalTheme);
+  const [wallpaper, setWallpaper] = useState<Wallpaper>(chosenWallpaper);
+  const [wallpaperError, setWallpaperError] = useState("");
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [error, setError] = useState("");
@@ -190,6 +196,78 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
             ))}
           </select>
         </label>
+        <label className="row">
+          <span style={{ fontWeight: 700 }}>{t.dockSide}</span>
+          <select aria-label={t.dockSide} value={dockSide ?? ""} onChange={(e) => chooseDockSide((e.target.value || null) as DockSide | null)}>
+            {/* Left to the screen: the bottom with a mouse or held upright, the left on a touch screen lying wide. */}
+            <option value="">{t.dockAuto}</option>
+            {DOCK_SIDES.map((value) => (
+              <option key={value} value={value}>
+                {t.dockSides[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          <span style={{ fontWeight: 700 }}>{t.licenses}</span>
+          <select
+            aria-label={t.licenses}
+            value={licenses ? "show" : "hide"}
+            onChange={(e) => {
+              writePref("machine.licenses", e.target.value === "show");
+              setLicenses(e.target.value === "show");
+            }}
+          >
+            {(["show", "hide"] as const).map((value) => (
+              <option key={value} value={value}>
+                {t.licensesHow[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {/* Behind the windows of the desktop. */}
+        <div className="row">
+          <span style={{ fontWeight: 700 }}>{t.wallpaper}</span>
+          <span className="row-end">
+            <select
+              aria-label={t.wallpaper}
+              value={wallpaper}
+              onChange={(e) => {
+                setWallpaper(e.target.value as Wallpaper);
+                chooseWallpaper(e.target.value as Wallpaper);
+              }}
+            >
+              {WALLPAPERS.map((value) => (
+                <option key={value} value={value}>
+                  {t.wallpapers[value]}
+                </option>
+              ))}
+            </select>
+            <label className="btn">
+              {t.putUp}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setWallpaperError("");
+                  putUp(file).then(
+                    () => setWallpaper("image"),
+                    (failed) => setWallpaperError(failed instanceof ApiError ? failed.message : String(failed)),
+                  );
+                }}
+              />
+            </label>
+          </span>
+        </div>
+        {wallpaperError && (
+          <p className="notice bad" role="alert">
+            {wallpaperError}
+          </p>
+        )}
       </div>
 
       <p className="group-label">{t.terminal}</p>

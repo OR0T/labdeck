@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
+import { THEME_CHANGED } from "../theme";
 import { api, ApiError } from "../api";
 import { RELAY_HOST, reviewUrl, toolAddress, type Opened } from "./address";
+import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
 import { ReviewTabs } from "./ReviewTabs";
 import "./reviews.css";
@@ -11,10 +13,15 @@ const t = strings.reviews;
 /** How many seconds a reader that was just started is looked for. */
 const START_TRIES = 20;
 
+/** labdeck's colour scheme, which the tool's page in the frame follows while it follows the
+ *  system's: Safari does not tell a frame the system's (the relay's scheme.js takes it up). */
+const scheme = () => (document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+
 /** One review server's own page, shown inside the app. */
 export default function ReviewFrame() {
   const [params] = useSearchParams();
-  const wide = useWide();
+  const windowed = useDesktop();
+  const wide = useWide() || windowed;
   const port = Number(params.get("port"));
   const name = params.get("name") || t.port(port);
   const mark = params.get("mark");
@@ -26,6 +33,7 @@ export default function ReviewFrame() {
   const reader = params.get("from") === "papers";
   const [reach, setReach] = useState<"checking" | "starting" | "opening" | "yes" | "no" | "failed" | "unlisted" | "tab">("checking");
   const [why, setWhy] = useState("");
+  const frame = useRef<HTMLIFrameElement>(null);
   /** Counts the checks, so an answer for an earlier one is dropped. */
   const round = useRef(0);
   /** What the frame loads first, and the address for a new tab. */
@@ -115,6 +123,17 @@ export default function ReviewFrame() {
     return () => void round.current++;
   }, [check]);
 
+  // The frame's name says the scheme its first page starts with. A page loaded in it later, and
+  // every change, is told the scheme as it is then: a frame keeps the name it was given first.
+  const tell = useCallback(() => {
+    const target = frame.current;
+    target?.contentWindow?.postMessage({ type: "labdeck-scheme", dark: scheme() === "dark" }, new URL(target.src, location.href).origin);
+  }, []);
+  useEffect(() => {
+    window.addEventListener(THEME_CHANGED, tell);
+    return () => window.removeEventListener(THEME_CHANGED, tell);
+  }, [tell]);
+
   const valid = reach !== "unlisted" && reach !== "tab";
   // Made at the press: an address is good once and for two minutes. The tab is opened at once,
   // while the press still counts, and sent on when the address comes.
@@ -134,10 +153,10 @@ export default function ReviewFrame() {
       },
     );
   };
-  // A wide screen has the documents of the same tool as tabs. The reader, opened from the papers, has none.
+  // A wide screen and a window have the documents of the same tool as tabs. The reader, opened from the papers, has none.
   const tabbed = wide && params.get("from") !== "papers";
   return (
-    <div className="review-frame">
+    <div className={tabbed ? "review-frame tabs-by-edge" : "review-frame"}>
       {tabbed ? (
         <ReviewTabs port={port} path={path} mark={mark}>
           {valid && (
@@ -148,20 +167,20 @@ export default function ReviewFrame() {
         </ReviewTabs>
       ) : (
         <header className="review-head">
-          <Link className="btn" to={back.to}>
-            {back.label}
+          <Link className="head-btn" to={back.to} aria-label={back.label} title={back.label}>
+            ‹
           </Link>
           <h1 className="ellipsis">
             {name} {mark && <span className="review-mark">{mark}</span>}
           </h1>
           {valid && (
-            <a className="btn" href={shown.url} target="_blank" rel="noreferrer">
-              {t.newTab}
+            <a className="head-btn" href={shown.url} target="_blank" rel="noreferrer" aria-label={t.newTab} title={t.newTab}>
+              ↗
             </a>
           )}
         </header>
       )}
-      {reach === "yes" && <iframe title={name} src={shown.frame} allow="clipboard-read; clipboard-write; fullscreen" />}
+      {reach === "yes" && <iframe ref={frame} name={`labdeck-${scheme()}`} onLoad={tell} title={name} src={shown.frame} allow="clipboard-read; clipboard-write; fullscreen" />}
       {reach === "tab" && (
         <div className="review-hint" role="status">
           <p>{t.ownTab(name)}</p>

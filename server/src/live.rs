@@ -68,6 +68,13 @@ impl Liveness {
     }
 }
 
+/// The answer to a ping from the page, which asks when it is shown again: the way here may have
+/// died while it was hidden, and only an answer on this socket says it did not.
+pub fn answer(text: &str) -> Option<Message> {
+    let asked: serde_json::Value = serde_json::from_str(text).ok()?;
+    (asked["type"] == "ping").then(|| Message::Text(r#"{"type":"pong"}"#.into()))
+}
+
 #[derive(PartialEq, Eq)]
 pub enum Due {
     Ping,

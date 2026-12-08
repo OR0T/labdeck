@@ -99,6 +99,7 @@ pub fn build(state: AppState) -> Router {
         .merge(crate::relay::routes())
         .merge(api::tmux::routes())
         .merge(api::panes::routes())
+        .merge(api::wallpaper::routes())
         .route("/ws/events", get(events::socket))
         .route("/ws/term", get(term::socket))
         .fallback(assets::serve)

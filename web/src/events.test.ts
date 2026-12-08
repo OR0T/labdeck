@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNAUTHORIZED } from "./api";
 import { EventsClient } from "./events";
+import { ANSWER_MS } from "./live";
 
 class FakeSocket {
   static made: FakeSocket[] = [];
@@ -161,6 +162,22 @@ describe("EventsClient", () => {
     vi.setSystemTime(Date.now() + 60_000); // timers did not run while asleep
     client.wake();
     expect(FakeSocket.made.length).toBe(2);
+    client.stop();
+  });
+
+  it("wake asks an open socket for an answer, and replaces it when none comes", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    client.start();
+    latest().accept();
+    client.wake();
+    expect(latest().sent.map((text) => JSON.parse(text))).toEqual([{ type: "ping" }]);
+    latest().receive({ type: "pong" });
+    vi.advanceTimersByTime(ANSWER_MS);
+    expect(FakeSocket.made.length).toBe(1);
+    client.wake(); // the way to the server died while the page was hidden
+    vi.advanceTimersByTime(ANSWER_MS);
+    expect(FakeSocket.made.length).toBe(2);
+    expect(FakeSocket.made[0].readyState).toBe(3);
     client.stop();
   });
 

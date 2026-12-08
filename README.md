@@ -48,7 +48,7 @@ The screens are named in Korean:
 | 세션 (터미널 on a wide screen) | sessions | open a tmux session as a terminal, or read and answer the Claude Code that runs in it |
 | 파일 | files | browse, view, download and upload |
 | 서버 | server | watch CPU, memory, disks, GPUs, your jobs and your AI subscriptions |
-| 검토 | review | open the tex-mcp-web and html-mcp-web servers you have running |
+| 페이지 | review | open the tex-mcp-web and html-mcp-web servers you have running |
 | 논문 | papers | read the PDFs of `~/papers` and write on them |
 | 설정 | settings | theme, layout, password, the authenticator app, the door outside |
 
@@ -62,8 +62,8 @@ shows the same pane as a terminal.
 
 <img src="docs/images/chat.gif" width="300" alt="A conversation with Claude Code on a phone. A new question appears, then the command Claude runs to answer it, then the answer.">
 
-On a wide screen (900 px or more) every screen is a window, as in the first picture; see
-[Themes](#themes) for the windows and their keys.
+On a screen 600 px wide or more, a phone that unfolds and a tablet held upright among them, every
+screen is a window, as in the first picture; see [Themes](#themes) for the windows and their keys.
 
 ## Requirements
 
@@ -171,7 +171,7 @@ What to know:
   thirty minutes without use, when the device is signed out and when the door is closed; at
   most four are up at once.
   A tunnel takes ten seconds or more to come up, so it is asked for as soon as the tool is
-  listed (the "검토" screen, or search on a wide screen) and is there when the tool is opened.
+  listed (the "페이지" screen, or search on a wide screen) and is there when the tool is opened.
 - Cloudflare gives quick tunnels no promise of staying up. With a domain on a Cloudflare account
   the address can be one that does not change: run a named tunnel yourself
   (`cloudflared tunnel create`, `route dns`, a `config.yml` whose `ingress` sends your host name
@@ -236,14 +236,19 @@ them. Other users' command lines are never read.
   on it) and each user's part. labdeck measures nothing there itself; it reads the `pod*.json`
   files a monitor of your own leaves in that folder, and a pod the monitor could not reach says
   so. Command lines in those files are not passed on. Without the setting there is no such part.
+- EDA license seats are shown from the `lic.json` the same monitor leaves in that folder: for
+  each license server, every tool with the seats taken of all, the seats left, and who of the
+  lab holds them, the lab's own first. A server that did not answer says so. Where the license
+  servers are is not passed on. "서버 화면의 라이선스 좌석" in "설정" hides them on that device.
 - "알림" on a job tells you, while the app is open, when that job has ended.
 - Jobs are not stopped from the app; use the pane's terminal.
 
 ## Paper and slide review
 
-The "검토" screen lists the review servers you have running in two groups, "HTML" for
-html-mcp-web and "TeX" for tex-mcp-web, with each one's folder, port, state and open comments,
-and opens one inside the app. Sunlight is opened from the "논문" screen and is never part of
+The "페이지" screen lists the review servers you have running in two groups, "HTML" for
+html-mcp-web and "TeX" for tex-mcp-web, then one group for each other `kind` a tool description
+names, under that tool's title, with each one's folder, port, state and open comments, and opens
+one inside the app. Sunlight is opened from the "논문" screen and is never part of
 this list, its tabs or its windows.
 
 Open the app as `http://labdeck.localhost:8770` (or `http://localhost:8770`) and only labdeck's port has to be forwarded: each
@@ -258,7 +263,9 @@ tool is opened at its own port, which has to be forwarded as well, for example
 the screen says which one.
 
 What labdeck knows about a tool is one TOML file: its process names, the address that lists its
-items, the fields of the answer and the address to open. The three built-in descriptions are in
+items, the fields of the answer and the address to open. With `whole = true` under `[list]` the
+server is one row, its folder, opened at `/` with the open comments of all its items together, for
+a tool whose own page has its items as tabs. The three built-in descriptions are in
 `server/tools/`. A file of the same `name` in `~/.config/labdeck/tools/` replaces the built-in
 one, and any other file there adds a tool; restart labdeck after changing one. So when a tool
 renames its command or a field, copy its description there and edit it. No rebuild is needed.
@@ -335,37 +342,68 @@ and "Mac 그대로": the system's own fonts (SF, SF Mono), small corners, plain 
 terminal with colours like iTerm's, so the app looks like the Mac tools beside it. All three are
 kept per device.
 
-A wide screen (900 px or more) is a desktop: a Dock down the left edge and windows. "화면 구성" in
-"설정" goes back to the menu at the side ("기본"). Every screen of the app opens in a window that
-fills the space at first and is moved by its title bar, resized by either side or any corner
-(each drawn on the window, with a pointer that shows the way it goes), filled by a double click
-on its title bar, and takes half the screen when it is let go at the left or right edge. A window
-stays wholly inside the space, so every edge can be taken and none goes over the Dock. Each window is at a place of its own, so a terminal, a file and a paper stay open side by
-side. A link to a session, a file or a paper opens its window in front.
+A screen 600 px wide or more is a desktop, laid out as a Mac's: a menu bar along the top,
+windows, and a Dock. "화면 구성" in "설정" goes back to one screen at a time ("기본"): with the menu
+at the side on a wide screen, 900 px or more, and along the bottom under that. The bare
+address shows the wallpaper alone, which "배경화면" in "설정" chooses or takes from a picture put
+up. Every screen of the app opens in a window that fills the space at first. A window is moved by
+its title bar and resized by either side or any corner, each drawn on the window. Its three lights
+at the left close it, put it away and fill the space; a double click on its title bar fills the
+space too. A window moved by its title bar stays under the pointer, past the edges too, and keeps
+a piece of its title bar in the space to take it by again. Let go with the pointer at the left or
+right edge it takes that half, at a corner a quarter and at the top all of it, or the upper half
+when a window has the lower one; the part it would take is shown while the pointer is there.
+Windows side by side share the line between them, and dragging the line resizes both. Each window
+is at a place of its own, so a terminal, a file and a paper stay open side by side. A link to a session, a file or a paper
+opens its window in front.
 
+- The Dock has the applications, each named under its mark, at the bottom, the left or the right
+  edge, as "Dock 위치" in "설정" says, or where the screen has room for it while that is left at
+  "자동". A press on an icon opens another window of that application,
+  and a dot under it says a window of it is open. The pointer on an icon, or a right click, lists
+  its windows, to bring one forward or close it. A finger cannot rest on an icon, so its first
+  press lists the windows and the next opens another.
+- The Dock is kept or put away by the name "labdeck" at the left of the menu bar. Kept, it has a
+  row or a column of its own, with the wallpaper behind it, and the windows have the rest. Put
+  away, it slides past its edge and the windows take its room: one that fills the space, or a half
+  or a quarter of it, grows with the space and gives the room back when the Dock is kept again.
+- A touch screen starts with the Dock kept, and "자동" has it at the left when the screen is
+  wider than it is tall and at the bottom when it is held upright. A mouse starts with it put
+  away, and "자동" has it at the bottom. With a
+  mouse a Dock put away is out while no window lies where it stands. Otherwise it waits past its
+  edge, sliding out when the pointer reaches that edge or goes out of the page across it, and
+  back when the pointer comes over the windows again.
+- The menu bar is a line of its own along the top: the "창" menu, the desktops, how busy the
+  server is, the AI subscriptions, all windows at once, search, the whole screen and the clock.
 - The "창" menu closes, puts away and fills the window in front, opens a second window of its
   application and lists every window. Its keys are held with Control and Alt: N new window, W close,
-  M minimise, F fill, ← and → the halves, ↑ all windows at once, K search.
-- A session on a wide screen has every tmux session as a tab over the terminal; the plus at the
+  M minimise, F fill, ← and → the halves, ↑ all windows at once, K search, and a number shows
+  that desktop.
+- Windows live on desktops. The menu bar has a button for each, which a double click names, and a
+  plus for another; the "창" menu adds, names and removes them and moves the window in front to
+  another.
+- All windows at once shows the windows of the desktop shown, under a strip of every desktop, as
+  Mission Control does. A press brings a window forward; a window dropped on a desktop of the strip
+  goes there, and on its plus to a new one.
+- The whole-screen button in the menu bar gives labdeck the browser's whole screen and gives it back.
+  Escape stays the terminal's where the browser lets the page keep it.
+- A session on a wide screen, or in a window, has every tmux session as a tab over the terminal; the plus at the
   end of the tabs makes a new session. Command with a number is left to the browser's own tabs.
   A tab is found as it was left: its window, its pane, and whether the window
-  was shown whole. The tab line also has the chat/terminal switch and the session menu, so it is
-  the only line over the terminal.
+  was shown whole. The tab line also has the chat/terminal switch and the session menu. With a
+  mouse it is a thin edge until the pointer is on it or on the window's title bar.
 - On a wide screen the keyboard types into the terminal itself, and the keys and the line to
   write in under it are left out, for one pane and for a window shown whole. "터미널 아래 키 줄"
   in "설정" brings them back.
 - Search finds applications, open windows, sessions, papers and what the review tools have open.
   What is reviewed carries HTML or TeX after its name, in search, in its window's title and over
   its page, as the same paper can be under both tools.
-- A document under review has the other documents of its tool as tabs over it on a wide screen:
+- A document under review has the other documents of its tool as tabs over it on a wide screen
+  or in a window:
   TeX with TeX, HTML with HTML. Command with a number stays with the browser.
 - The menu bar shows how busy the server is (CPU, memory, GPU); its menu has the disks too and
   opens the server screen.
 - The menu bar shows the fullest AI subscription window; its menu has every tool's numbers.
-- The Dock has the applications only. The Dock names each application under its mark and stays along the left edge; the bottom
-  edge is left to the device (an iPad has its own Dock there).
-- The window in front carries the menu bar in its own title bar, so the top of the screen is
-  one line. With no window open the menu bar is a line of its own.
 - The windows, their places and what each shows are kept on the server per account, so another
   device continues where this one stopped.
 
@@ -421,7 +459,7 @@ npx playwright test -c tour.config.ts && python3 tour/gif.py     # needs Pillow
 |---|---|---|
 | [@OR0T](https://github.com/OR0T) | Junghyun Yoon | labdeck: the server and the web app |
 | [@gyum-lab](https://github.com/gyum-lab) | Gyumin Kim | [tmux-mobile](https://github.com/q-mini/tmux-mobile): tmux from a phone, the idea labdeck started from |
-| [@MiiKiyoshi](https://github.com/MiiKiyoshi) | Kijung Kong | [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web): the paper and slide review servers behind the "검토" screen |
+| [@MiiKiyoshi](https://github.com/MiiKiyoshi) | MiiKiyoshi | [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web): the paper and slide review servers behind the "페이지" screen |
 | [@suffier1](https://github.com/suffier1) | Won | [Sunlight](https://github.com/suffier1/sunlight): the paper reader behind translation, summaries and questions on the "논문" screen |
 
 ## Credits
@@ -431,7 +469,7 @@ labdeck puts other people's tools on one screen and owes its shape to them.
 - [tmux-mobile](https://github.com/q-mini/tmux-mobile) by Gyumin Kim: tmux from a phone, the
   idea labdeck started from. No code of it is in this repository.
 - [tex-mcp-web](https://github.com/MiiKiyoshi/tex-mcp-web) and
-  [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web) by Kijung Kong (MIT): the paper and
+  [html-mcp-web](https://github.com/MiiKiyoshi/html-mcp-web) by MiiKiyoshi (MIT): the paper and
   slide review servers labdeck lists and opens. They run as their own programs; labdeck talks
   to them over HTTP.
 - [Sunlight](https://github.com/suffier1/sunlight) by Won: the paper reader labdeck sends PDFs

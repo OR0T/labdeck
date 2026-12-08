@@ -9,8 +9,8 @@ import { NewSession, waitingAgent } from "./Sessions";
 
 const t = strings.sessions;
 
-/** Every session as a tab over the terminal, as a terminal application has them. What the line
- *  with the session's name had comes after the tabs. */
+/** Every session as a tab over the terminal, as a terminal application has them, after the way
+ *  back to the list. What the line with the session's name had comes after the tabs. */
 export function SessionTabs({ current, children }: { current: string; children?: ReactNode }) {
   const { snapshot } = useEvents();
   const [creating, setCreating] = useState(false);
@@ -21,7 +21,11 @@ export function SessionTabs({ current, children }: { current: string; children?:
   const path = sessions.find((session) => session.name === current)?.windows.find((w) => w.active)?.panes.find((p) => p.active)?.path ?? "";
 
   return (
+    <>
     <header className="session-tabs">
+      <Link className="head-btn" to="/sessions" aria-label={strings.session.toList} title={strings.session.toList}>
+        ‹
+      </Link>
       <div role="tablist" aria-label={t.title}>
         {sessions.map((session) => (
           <Link key={session.id} role="tab" aria-selected={session.name === current} className="session-tab" to={to(session.name)}>
@@ -34,7 +38,9 @@ export function SessionTabs({ current, children }: { current: string; children?:
         </button>
       </div>
       {children}
-      {creating && <NewSession path={path} onClose={() => setCreating(false)} />}
     </header>
+    {/* Outside the row, which may be cut down to a thin edge with a mouse. */}
+    {creating && <NewSession path={path} onClose={() => setCreating(false)} />}
+    </>
   );
 }

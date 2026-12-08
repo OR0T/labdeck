@@ -317,24 +317,54 @@ async fn a_page_of_another_origin_cannot_make_requests_through_the_relay() {
     assert_eq!(posted.status(), 403, "a form posted from another page");
 }
 
-/// A stand-in reader: a page.
+/// A stand-in reader: a page, and something that is not a page.
 async fn reader() -> u16 {
-    let router = Router::new().route("/", get(|| async { axum::response::Html("<!doctype html><html><head><title>reader</title></head><body><div id=pages></div></body></html>") }));
+    let router = Router::new()
+        .route("/", get(|| async { axum::response::Html("<!doctype html><html><head><title>reader</title></head><body><div id=pages></div></body></html>") }))
+        .route("/bare", get(|| async { axum::response::Html("<p>no head here</p>") }))
+        .route(
+            "/streamed",
+            get(|| async {
+                let parts = ["<html><head>", "</head><body>streamed</body></html>"].map(Ok::<_, std::io::Error>);
+                ([("content-type", "text/html")], axum::body::Body::from_stream(futures_util::stream::iter(parts)))
+            }),
+        )
+        .route("/packed", get(|| async { ([("content-type", "text/html"), ("content-encoding", "gzip")], vec![0x1f_u8, 0x8b, 0x08]) }))
+        .route("/data", get(|| async { Json(json!({"html": "</head>"})) }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     port
 }
 
+const SCHEME: &str = r#"<script src="/__labdeck/scheme.js"></script>"#;
+
 #[tokio::test]
-async fn a_readers_page_is_passed_untouched() {
+async fn a_tools_page_gets_the_scheme_script_and_nothing_else_is_touched() {
     let tool = reader().await;
     let app = spawn_app().await;
     let signed = app.login().await;
     running(&app, "sunlight", tool);
     let host = open(&app, &signed, tool).await;
-    let page = bare().get(app.url("/")).header("host", &host).header("accept", "text/html,*/*").send().await.unwrap().text().await.unwrap();
-    assert_eq!(page, "<!doctype html><html><head><title>reader</title></head><body><div id=pages></div></body></html>");
-    // labdeck keeps no addresses of its own under the tool's name.
+    let get = |path: &'static str| bare().get(app.url(path)).header("host", &host).header("accept", "text/html,*/*").send();
+
+    let page = get("/").await.unwrap().text().await.unwrap();
+    assert_eq!(page, format!("<!doctype html><html><head>{SCHEME}<title>reader</title></head><body><div id=pages></div></body></html>"));
+    // A page without a head has no place for it.
+    assert_eq!(get("/bare").await.unwrap().text().await.unwrap(), "<p>no head here</p>");
+    // A page sent in pieces is put together first.
+    assert_eq!(get("/streamed").await.unwrap().text().await.unwrap(), format!("<html><head>{SCHEME}</head><body>streamed</body></html>"));
+    // What is not a page, or cannot be read, passes as it is.
+    assert_eq!(get("/data").await.unwrap().json::<Value>().await.unwrap(), json!({"html": "</head>"}));
+    assert_eq!(get("/packed").await.unwrap().bytes().await.unwrap().as_ref(), [0x1f, 0x8b, 0x08]);
+    // Asked for as something other than a page, it passes as it is.
+    let untouched = bare().get(app.url("/")).header("host", &host).send().await.unwrap().text().await.unwrap();
+    assert!(!untouched.contains("__labdeck"), "{untouched}");
+
+    let script = bare().get(app.url("/__labdeck/scheme.js")).header("host", &host).send().await.unwrap();
+    assert_eq!(script.status(), 200);
+    assert!(script.headers()["content-type"].to_str().unwrap().contains("javascript"));
+    assert!(script.text().await.unwrap().contains("prefers-color-scheme"));
+    // labdeck keeps no other address of its own under the tool's name.
     assert_eq!(bare().get(app.url("/__labdeck/ink.json")).header("host", &host).send().await.unwrap().status(), 404);
 }

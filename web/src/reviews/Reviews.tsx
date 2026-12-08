@@ -34,6 +34,13 @@ const GROUPS = [
   { kind: "paper", title: t.paper },
 ];
 
+/** The two tables, then one for each other kind a tool description names, under that tool's title. */
+function groupsOf(reviews: Review[]): { kind: string; title: string }[] {
+  const others = reviews.filter((review) => review.kind !== "reader" && !GROUPS.some((group) => group.kind === review.kind));
+  const kinds = [...new Map(others.map((review) => [review.kind, { kind: review.kind, title: review.title }])).values()];
+  return [...GROUPS, ...kinds.sort((one, other) => one.title.localeCompare(other.title))];
+}
+
 /** A server with one document is known by its folder; documents of one server by their own names. */
 function nameOf(review: Review, item: Item | null): string {
   const folder = review.items.length < 2 ? review.folder?.split("/").filter(Boolean).pop() : undefined;
@@ -44,7 +51,7 @@ export interface Listed {
   review: Review;
   item: Item | null;
   name: string;
-  /** Which of the groups it is in: HTML or TeX. */
+  /** Which of the groups it is in: HTML, TeX, or the title of another tool. */
   mark: string;
   /** Where it opens inside the app. */
   to: string;
@@ -53,7 +60,7 @@ export interface Listed {
 /** What is reviewed, in the order it is shown everywhere: pages, then papers, each by name. A server that
  *  told nothing about itself is still one entry, known by its port. The reader is not among them. */
 export function listed(reviews: Review[]): Listed[] {
-  return GROUPS.flatMap((group) =>
+  return groupsOf(reviews).flatMap((group) =>
     reviews
       .filter((review) => review.kind === group.kind)
       .flatMap((review) => (review.items.length > 0 ? review.items.map((item) => item as Item | null) : [null]).map((item) => ({ review, item })))
@@ -108,10 +115,10 @@ export default function Reviews() {
   }, []);
 
   const all = listed(reviews ?? []);
-  const groups = GROUPS.map((group) => {
+  const groups = groupsOf(reviews ?? []).map((group) => {
     const rows = all.filter(({ review }) => review.kind === group.kind);
     const tools = [...new Set(rows.map(({ review }) => review.tool))].join(", ");
-    return { ...group, rows, label: `${group.title} (${tools})` };
+    return { ...group, rows, label: tools === group.title ? group.title : `${group.title} (${tools})` };
   }).filter((group) => group.rows.length > 0);
   return (
     <div className="page reviews">

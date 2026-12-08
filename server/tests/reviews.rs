@@ -277,6 +277,49 @@ folder = "where"
 }
 
 #[tokio::test]
+async fn a_whole_server_is_one_row_of_its_folder_with_all_its_open_comments() {
+    let pages = serve(
+        Router::new()
+            .route("/state", get(|| async { Json(json!({"project_dir": "/work/talks", "artifacts": {"b": {"main_file": "b.html"}, "a": {"main_file": "a.html"}}})) }))
+            .route("/artifacts/a/comments", get(|| async { Json(json!({"comments": [1, 2]})) }))
+            .route("/artifacts/b/comments", get(|| async { Json(json!({"comments": [3]})) })),
+    )
+    .await;
+    let tools = tempfile::tempdir().unwrap();
+    put(
+        tools.path(),
+        "html-mcp.toml",
+        r#"
+name = "html-mcp"
+kind = "pages"
+commands = ["html-mcp"]
+open = "/?artifact={id}"
+[list]
+path = "/state"
+each = "artifacts"
+name = "main_file"
+folder = "project_dir"
+whole = true
+[count]
+path = "/artifacts/{id}/comments"
+array = "comments"
+"#,
+    );
+    let dir = tools.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.tools_dir = dir).await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "html-mcp", me(), &[11]);
+    sockets(proc_dir, &[socket(LOOPBACK, pages, "0A", me(), 11)]);
+    assert_eq!(
+        reviews(&app, &client).await,
+        json!([{"tool": "html-mcp", "title": "html-mcp", "kind": "pages", "port": pages, "folder": "/work/talks", "items": [
+            {"name": "talks", "id": null, "layout": null, "open": 3, "busy": false, "path": "/"},
+        ]}])
+    );
+}
+
+#[tokio::test]
 async fn a_server_whose_config_file_is_gone_is_left_out() {
     // A review server left running after its project's config was removed or moved: the
     // user's own list of sites leaves these out, and so does this one.

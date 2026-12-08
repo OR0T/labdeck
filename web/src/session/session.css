@@ -19,7 +19,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: calc(6px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 6px
+  padding: calc(4px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 4px
     max(8px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line);
 }
@@ -32,7 +32,7 @@
 }
 .session-head .head-btn {
   width: var(--tap);
-  height: var(--tap);
+  height: 36px;
   flex: none;
   border: 0;
   background: none;
@@ -255,4 +255,31 @@
 .session-tab-new:hover {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
+}
+
+/* With a mouse, a row of tabs over a terminal or a document waits as a thin edge above it and
+   comes down over its top while the pointer is on it, or on the title bar of its window (but
+   not while the window is dragged by it), or while the keys are on one of its tabs, so what is
+   under it has the height. A tab chosen with the mouse does not hold it open. A finger has no
+   hover: there the tabs stay. */
+@media (hover: hover) and (pointer: fine) {
+  .tabs-by-edge {
+    position: relative;
+    padding-top: var(--tabs-edge);
+    --tabs-edge: 6px;
+  }
+  .tabs-by-edge > .session-tabs {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 2;
+    clip-path: inset(0 0 calc(100% - var(--tabs-edge)) 0);
+    transition: clip-path 0.12s ease 0.35s;
+  }
+  .tabs-by-edge > .session-tabs:hover,
+  .tabs-by-edge > .session-tabs:has(:focus-visible),
+  .win:not([data-dragging]):has(> .win-bar:hover) .tabs-by-edge > .session-tabs {
+    clip-path: inset(0 0 -12px 0);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent);
+    transition-delay: 0.1s;
+  }
 }

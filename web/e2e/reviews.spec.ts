@@ -32,7 +32,7 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     // Opened as labdeck.localhost, the app and the tools it relays are one site.
     await lab.signInOneSite(page);
     await page.goto(lab.oneSite);
-    await page.getByRole("link", { name: "검토", exact: true }).click();
+    await page.getByRole("link", { name: "페이지", exact: true }).click();
     await expect(page).toHaveURL(/\/reviews$/);
     // One table for each tool, as the review hub shows them: name, folder, port, state.
     const group = page.getByRole("region", { name: "TeX (tex-mcp)" });
@@ -59,7 +59,7 @@ test("lists review servers and opens one inside the app", async ({ lab, signedIn
     // The frame keeps no cookie: the name alone is the pass, which is what a new tab gets too.
     expect((await page.context().cookies()).filter((cookie) => cookie.domain.startsWith("p"))).toEqual([]);
     // On a wide screen the sidebar has a link of the same name; this is the way back above the frame.
-    await page.locator(".review-head, .review-tabs").getByRole("link", { name: "검토", exact: true }).click();
+    await page.locator(".review-head, .review-tabs").getByRole("link", { name: "페이지", exact: true }).click();
     await expect(page).toHaveURL(/\/reviews$/);
   } finally {
     server.close();
@@ -98,7 +98,7 @@ test("tells which port to forward when the review server cannot be reached", asy
 
 test("says so when no review server is running", async ({ lab, signedIn: page }) => {
   await page.goto(`${lab.url}/reviews`);
-  await expect(page.getByText("돌고 있는 검토 서버가 없습니다")).toBeVisible();
+  await expect(page.getByText("띄워 둔 페이지가 없습니다")).toBeVisible();
 });
 
 test("opens only review servers that are on the list", async ({ lab, signedIn: page }) => {
@@ -107,10 +107,10 @@ test("opens only review servers that are on the list", async ({ lab, signedIn: p
     // Something else of mine listens there; a link naming its port must not put it in the frame.
     const port = (server.address() as AddressInfo).port;
     await page.goto(`${lab.url}/reviews/open?port=${port}&name=main.tex`);
-    await expect(page.getByRole("alert")).toContainText("검토 서버가 없습니다");
+    await expect(page.getByRole("alert")).toContainText("띄워 둔 페이지가 없습니다");
     await expect(page.locator("iframe")).toHaveCount(0);
     await page.goto(`${lab.url}/reviews/open?port=abc`);
-    await expect(page.getByRole("alert")).toContainText("검토 서버가 없습니다");
+    await expect(page.getByRole("alert")).toContainText("띄워 둔 페이지가 없습니다");
   } finally {
     server.close();
   }
@@ -145,6 +145,48 @@ function paperIn(folder: string): Promise<Server> {
   return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
 }
 
+test("with a mouse, the tabs over a document are a thin edge that opens while the pointer is on it", async ({ lab, signedIn: _setUp, browser }) => {
+  const [one, two] = [await paperIn("/work/alpha"), await paperIn("/work/beta")];
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false });
+  try {
+    lab.review(100, "tex-mcp", (one.address() as AddressInfo).port);
+    lab.review(101, "tex-mcp", (two.address() as AddressInfo).port);
+    const page = await context.newPage();
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/reviews`);
+    await page.getByRole("link", { name: "alpha" }).click();
+    const frame = page.locator('iframe[title="alpha"]');
+    await expect(page.frameLocator('iframe[title="alpha"]').getByRole("heading", { name: "/work/alpha" })).toBeVisible();
+    const tabs = page.locator(".review-frame > .review-tabs");
+    const edge = (await tabs.boundingBox())!;
+    // Whether the tabs are what the pointer would meet halfway down their row, over the document's top.
+    const shown = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".review-tabs") !== null, [edge.x + 60, edge.y + edge.height / 2 + 4]);
+    // Closed, only the edge is left, and the document starts right under it.
+    await expect.poll(shown).toBe(false);
+    expect((await frame.boundingBox())!.y - edge.y).toBeLessThan(10);
+    // The pointer on the edge brings the tabs down over the document, and one can be chosen.
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 3);
+    await expect.poll(shown).toBe(true);
+    await tabs.getByRole("tab", { name: "beta" }).click();
+    await expect(page.frameLocator('iframe[title="beta"]').getByRole("heading", { name: "/work/beta" })).toBeVisible();
+    // Away from them, they go back to the edge.
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 400);
+    await expect.poll(shown).toBe(false);
+    // The window's title bar, which names the document, opens them too, and the pointer goes on down to them.
+    const title = (await page.getByTestId("window").locator(".win-title").boundingBox())!;
+    await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
+    await expect.poll(shown).toBe(true);
+    await page.mouse.move(edge.x + 60, edge.y + edge.height / 2, { steps: 5 });
+    await page.waitForTimeout(600);
+    expect(await shown()).toBe(true);
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 400);
+    await expect.poll(shown).toBe(false);
+  } finally {
+    await context.close();
+    for (const server of [one, two]) server.close();
+  }
+});
+
 test("on a wide screen the documents of one tool are tabs: TeX with TeX, HTML with HTML", async ({ lab, signedIn: page, viewport }) => {
   const [one, two, pages, reader] = [await paperIn("/work/alpha"), await paperIn("/work/beta"), await paperIn("/work/gamma"), await fakePaper()];
   try {
@@ -177,7 +219,7 @@ test("on a wide screen the documents of one tool are tabs: TeX with TeX, HTML wi
     expect(asked).toBe(false);
 
     // An HTML page has the HTML pages as its tabs.
-    await page.locator(".review-tabs").getByRole("link", { name: "검토", exact: true }).click();
+    await page.locator(".review-tabs").getByRole("link", { name: "페이지", exact: true }).click();
     await page.getByRole("region", { name: "HTML (html-mcp)" }).getByRole("link").click();
     await expect(page.getByRole("tablist", { name: "HTML" }).getByRole("tab")).toHaveText(["html-mcp"]);
     await expect(page.getByRole("tablist", { name: "TeX" })).toHaveCount(0);

@@ -28,6 +28,47 @@ test("a wide screen has every session as a tab over the terminal", async ({ lab,
   await expect(page).toHaveURL(/\/s\/third$/);
   await expect(tabs(page).getByRole("tab")).toHaveText(["build", "main", "third"]);
   await expect(tabs(page).getByRole("tab", { name: "third" })).toHaveAttribute("aria-selected", "true");
+
+  // The arrow before the tabs leads back to the list of sessions.
+  await page.locator(".session-tabs").getByRole("link", { name: "세션 목록으로" }).click();
+  await expect(page).toHaveURL(/\/sessions$/);
+});
+
+test("with a mouse, the tabs over a terminal are a thin edge that opens under the pointer or from the window's bar", async ({ lab, signedIn: _setUp, browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false });
+  try {
+    const page = await context.newPage();
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/s/main`);
+    await expect(page.getByTestId("terminal")).toBeVisible();
+    // Measured once its window has stopped arriving out of its icon.
+    await expect.poll(() => page.getByTestId("window").first().evaluate((element) => element.getAnimations().length)).toBe(0);
+    const row = page.locator(".tabs-by-edge > .session-tabs");
+    const edge = (await row.boundingBox())!;
+    // Whether the tabs are what the pointer would meet halfway down their row.
+    const shown = () => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest(".session-tabs") !== null, [edge.x + 200, edge.y + edge.height / 2 + 4]);
+    await page.mouse.move(edge.x + 200, edge.y + 400);
+    await expect.poll(shown).toBe(false);
+    // The edge brings them down, and they go up again when the pointer leaves.
+    await page.mouse.move(edge.x + 200, edge.y + 2);
+    await expect.poll(shown).toBe(true);
+    await page.mouse.move(edge.x + 200, edge.y + 400);
+    await expect.poll(shown).toBe(false);
+    // The window's title bar brings them down too.
+    const title = (await page.locator(".win-title").first().boundingBox())!;
+    await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
+    await expect.poll(shown).toBe(true);
+    // The tab to make a session opens its dialog whole, outside the row.
+    await page.mouse.move(edge.x + 200, edge.y + 2);
+    await page.locator(".session-tabs").getByRole("button", { name: "새 세션" }).click();
+    const dialog = page.getByRole("dialog", { name: "새 세션" });
+    await expect(dialog.getByLabel("이름")).toBeVisible();
+    await page.mouse.move(700, 700);
+    await page.waitForTimeout(600);
+    await expect(dialog.getByLabel("이름")).toBeInViewport();
+  } finally {
+    await context.close();
+  }
 });
 
 test.describe("on a wide screen", () => {

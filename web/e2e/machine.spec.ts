@@ -316,4 +316,11 @@ test("shows the license seats as the lab's monitor scanned them, the lab's own f
   await expect(licenses.getByRole("group", { name: "Vendor B" })).toContainText("응답 없음");
   await expect(licenses.getByRole("group", { name: "Vendor C" })).toContainText("조회 중");
   await expect(licenses).not.toContainText("10.0.0.9");
+
+  // Turned off in the settings, the seats are not shown.
+  await page.goto(`${lab.url}/settings`);
+  await page.getByRole("combobox", { name: "서버 화면의 라이선스 좌석" }).selectOption("hide");
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용량")).toBeVisible();
+  await expect(page.getByRole("region", { name: "라이선스" })).toHaveCount(0);
 });

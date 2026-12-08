@@ -1,5 +1,5 @@
 import { warm } from "../reviews/warm";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useEvents } from "../events-context";
@@ -16,9 +16,14 @@ import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
+import { Dialog } from "../ui/Dialog";
+import { chosenDockSide, dockKept, keepDock, onDock, withMouse } from "./dock";
+import { useFullScreen } from "./fullScreen";
+import { useWide } from "./useWide";
 import { arrive, DURATION, leave } from "./motion";
 import { Search, type Found } from "./Search";
 import * as desk from "./windows";
+import { chosenWallpaper, onWallpaper, wallpaperVersion } from "./wallpaper";
 import { appOf, type App, type Area, type Desk, type Spot, type Win } from "./windows";
 import "../session/session.css";
 import "./desktop.css";
@@ -28,11 +33,20 @@ const t = strings.desktop;
 const HOME: Record<App, string> = { terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", settings: "/settings" };
 const APPS = Object.keys(HOME) as App[];
 /** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
-const EDGE = 6;
+/** How far the pointer goes before a window in a zone, or filling the space, is taken out of it:
+ *  less is a click, and a double click fills it or gives it back its size. */
+const LIFT = 5;
+/** How high the strip of desktops is while all windows are shown at once. */
+const STRIP = 132;
+/** How near the Dock's edge the pointer can be last seen as it goes out of the page, for the Dock
+ *  to come out: a quick hand is last seen some way before the edge. */
+const LEAVE_NEAR = 48;
+/** How wide the line between windows put side by side is to take hold of. */
+const DIVIDER = 12;
 /** What the review tools have open is asked for this often, for search. */
 const TOOLS_EVERY_MS = 10_000;
 /** Where a window that is not full can be taken to change its size. */
-const HANDLES: desk.Handle[] = ["left", "right", "top-left", "top-right", "bottom-left", "bottom-right"];
+const HANDLES: desk.Handle[] = ["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"];
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
@@ -88,12 +102,20 @@ interface FrameProps {
   /** Where it is while all windows are shown at once, and what choosing it there does. */
   spot?: Spot;
   onPick: () => void;
-  /** The menu bar, for the window in front. */
-  bar?: ReactNode;
+  /** Told the zone the window would go to if it were let go now, while it is dragged. */
+  onZone: (zone: desk.Zone | null) => void;
+  /** Its handles that lie along a line it shares with the window beside it, which are left out. */
+  along: Set<desk.Handle>;
+  /** The zone it goes to at an edge, given the other windows. */
+  settle: (zone: desk.Zone) => desk.Zone;
+  /** On the desktop shown. */
+  here: boolean;
+  /** While all windows are shown at once: the window dropped on a desktop of the strip, or on its plus. */
+  onMoveTo: (space: number | "new") => void;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, bar, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, here, onMoveTo, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
@@ -105,42 +127,122 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, children 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
 
-  /** Follows the pointer from where it went down until it is let go. */
-  const drag = (event: ReactPointerEvent, each: (dx: number, dy: number) => void, end?: (x: number, y: number) => void) => {
+  // A window behind another is worked in as it is, and a press in it brings it forward. A press
+  // in a page inside it is that page's own, which the desktop does not hear: the page taking the
+  // keyboard from the desktop is what tells it.
+  useEffect(() => {
+    if (isFront || spot) return;
+    const taken = () => frame.current?.contains(document.activeElement) && change((now) => desk.front(now, win.id));
+    window.addEventListener("blur", taken);
+    return () => window.removeEventListener("blur", taken);
+  }, [isFront, spot, win.id, change]);
+
+  /** Follows the pointer from where it went down until it is let go; `each` is told how far it
+   *  went and where it is. `end` hears of a pointer let go, and of one taken away as `null`. */
+  const drag = (event: ReactPointerEvent, each: (dx: number, dy: number, x: number, y: number) => void, end?: (at: [number, number] | null) => void) => {
     if (event.button !== 0 || (event.target as Element).closest("button")) return;
     event.preventDefault();
     const grip = event.currentTarget as HTMLElement;
     grip.setPointerCapture(event.pointerId);
     const [x0, y0] = [event.clientX, event.clientY];
-    const onMove = (moved: PointerEvent) => each(moved.clientX - x0, moved.clientY - y0);
+    const onMove = (moved: PointerEvent) => each(moved.clientX - x0, moved.clientY - y0, moved.clientX, moved.clientY);
     const onEnd = (ended: PointerEvent) => {
       grip.removeEventListener("pointermove", onMove);
       grip.removeEventListener("pointerup", onEnd);
       grip.removeEventListener("pointercancel", onEnd);
-      if (ended.type === "pointerup") end?.(ended.clientX, ended.clientY);
+      end?.(ended.type === "pointerup" ? [ended.clientX, ended.clientY] : null);
     };
     grip.addEventListener("pointermove", onMove);
     grip.addEventListener("pointerup", onEnd);
     grip.addEventListener("pointercancel", onEnd);
   };
+  /** Taken by its title bar, as on Windows: a window in a zone or filling the space comes out
+   *  at its own size under the pointer, and let go at an edge it goes to the zone shown there. */
   const move = (event: ReactPointerEvent) => {
-    if (win.full) return;
-    const { x, y } = win;
+    const space = frame.current?.parentElement?.getBoundingClientRect();
+    const own = frame.current?.getBoundingClientRect();
+    if (!space || !own) return;
+    const share = (event.clientX - own.left) / own.width;
+    const down = event.clientY - own.top;
+    const inSpace = (x: number, y: number): [number, number] => [x - space.left, y - space.top];
+    /** Where the window is when the pointer is where it went down; none until it is taken out. */
+    let from = desk.liftable(win, area) ? null : { x: win.x, y: win.y };
+    let dragged = false;
+    /** The zone shown, which is where the window goes when it is let go. */
+    let zone: desk.Zone | null = null;
     drag(
       event,
-      (dx, dy) => change((now) => desk.place(now, win.id, { x: x + dx, y: y + dy }, area)),
-      (px, py) => {
-        const space = frame.current?.parentElement?.getBoundingClientRect();
-        if (!space) return;
-        if (py - space.top <= EDGE) change((now) => desk.toggleFull(now, win.id));
-        else if (px - space.left <= EDGE) change((now) => desk.snap(now, win.id, "left", area));
-        else if (space.right - px <= EDGE) change((now) => desk.snap(now, win.id, "right", area));
+      (dx, dy, x, y) => {
+        if (!dragged && Math.hypot(dx, dy) < LIFT) return;
+        dragged = true;
+        frame.current?.setAttribute("data-dragging", "true");
+        const at = inSpace(x, y);
+        if (!from) {
+          const size = desk.floating(win, area);
+          from = { x: Math.round(at[0] - share * size.w) - dx, y: Math.round(at[1] - down) - dy };
+          change((now) => desk.lift(now, win.id, at, share, down, area));
+          zone = desk.zoneAt(at[0], at[1], area);
+          zone = zone && settle(zone);
+        } else {
+          // Where the pointer takes it, past an edge too, with the place it was taken at under the
+          // pointer. The pointer itself at an edge shows the zone there.
+          const to = { x: from.x + dx, y: from.y + dy };
+          change((now) => desk.place(now, win.id, to, area));
+          const found = desk.zoneAt(at[0], at[1], area);
+          zone = found && settle(found);
+        }
+        onZone(zone);
+      },
+      (end) => {
+        frame.current?.removeAttribute("data-dragging");
+        onZone(null);
+        const to = end && zone;
+        if (to) change((now) => desk.snap(now, win.id, to, area));
       },
     );
   };
+  /** All windows shown at once: a press picks this one, a drag takes it to a desktop of the strip. */
+  const carry = (event: ReactPointerEvent) => {
+    const section = frame.current;
+    if (!spot || !section || event.button !== 0 || (event.target as Element).closest(".spread-close")) return;
+    event.preventDefault();
+    section.setPointerCapture(event.pointerId);
+    const [x0, y0] = [event.clientX, event.clientY];
+    let moved = false;
+    const onMove = (now: PointerEvent) => {
+      const [dx, dy] = [now.clientX - x0, now.clientY - y0];
+      if (!moved && Math.hypot(dx, dy) < LIFT) return;
+      moved = true;
+      section.setAttribute("data-carried", "true");
+      section.style.translate = `${dx}px ${dy}px`;
+    };
+    const onEnd = (ended: PointerEvent) => {
+      section.removeEventListener("pointermove", onMove);
+      section.removeEventListener("pointerup", onEnd);
+      section.removeEventListener("pointercancel", onEnd);
+      section.removeAttribute("data-carried");
+      section.style.translate = "";
+      if (ended.type !== "pointerup") return;
+      if (!moved) return onPick();
+      const card = document.elementsFromPoint(ended.clientX, ended.clientY).map((element) => element.closest<HTMLElement>("[data-space-card]")).find(Boolean);
+      if (card) onMoveTo(card.dataset.spaceCard === "new" ? "new" : Number(card.dataset.spaceCard));
+    };
+    section.addEventListener("pointermove", onMove);
+    section.addEventListener("pointerup", onEnd);
+    section.addEventListener("pointercancel", onEnd);
+  };
+  /** Into its icon in the Dock, and then `then`. */
+  const away = (then: (now: Desk) => Desk) => leave(frame.current, iconOf(app), () => change(then));
   const resize = (event: ReactPointerEvent, handle: desk.Handle) => {
     const start = { x: win.x, y: win.y, w: win.w, h: win.h };
-    drag(event, (dx, dy) => change((now) => desk.place(now, win.id, desk.stretch(start, handle, dx, dy, area), area)));
+    drag(
+      event,
+      (dx, dy) => {
+        frame.current?.setAttribute("data-dragging", "true");
+        change((now) => desk.place(now, win.id, desk.stretch(start, handle, dx, dy, area), area));
+      },
+      () => frame.current?.removeAttribute("data-dragging"),
+    );
   };
 
   return (
@@ -152,24 +254,60 @@ function Frame({ win, order, isFront, area, change, spot, onPick, bar, children 
       data-testid="window"
       data-front={isFront}
       data-full={win.full}
-      hidden={!shown && !spot}
+      hidden={(!shown || !here) && !spot}
       style={{
         ...(win.full ? { left: 0, top: 0, width: area.w, height: area.h } : { left: win.x, top: win.y, width: win.w, height: win.h }),
         ...(spot && { left: spot.x, top: spot.y, transform: `scale(${spot.scale})` }),
         zIndex: order,
       }}
       onPointerDownCapture={() => !spot && !isFront && change((now) => desk.front(now, win.id))}
-      onClick={() => spot && onPick()}
+      onPointerDown={carry}
     >
       <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
+        {/* Close, put away and fill, at the left of the bar as on a Mac. */}
+        <div className="win-lights" onDoubleClick={(event) => event.stopPropagation()}>
+          {/* Each sign drawn on the middle of its light: a typed ×, − or + sits by its font's
+              lines, a little above the middle. */}
+          <button className="close" aria-label={t.closeWindow} title={t.closeWindow} onClick={() => away((now) => desk.close(now, win.id))}>
+            <svg viewBox="0 0 8 8" aria-hidden="true">
+              <path d="M2 2l4 4M6 2L2 6" />
+            </svg>
+          </button>
+          <button className="min" aria-label={t.minimise} title={t.minimise} onClick={() => away((now) => desk.minimise(now, win.id))}>
+            <svg viewBox="0 0 8 8" aria-hidden="true">
+              <path d="M1.5 4h5" />
+            </svg>
+          </button>
+          <button className="full" aria-label={t.full} title={t.full} onClick={() => change((now) => desk.toggleFull(now, win.id))}>
+            <svg viewBox="0 0 8 8" aria-hidden="true">
+              <path className="fill" d="M2 2h2.6L2 4.6zM6 6H3.4L6 3.4z" />
+            </svg>
+          </button>
+        </div>
         <div className="win-title ellipsis">{title}</div>
-        {bar}
       </header>
       <div className="win-body shell-main">
         {children}
       </div>
+      {spot && (
+        // Its name under it and a cross over its corner, at their own size whatever its scale.
+        <>
+          <div className="spread-title ellipsis" style={{ fontSize: 13 / spot.scale, marginTop: 8 / spot.scale }}>
+            {title}
+          </div>
+          <button
+            className="spread-close"
+            aria-label={t.closeOne(title)}
+            title={t.closeOne(title)}
+            style={{ left: -12 / spot.scale, top: -12 / spot.scale, transform: `scale(${1 / spot.scale})` }}
+            onClick={() => change((now) => desk.close(now, win.id))}
+          >
+            ×
+          </button>
+        </>
+      )}
       {!win.full &&
-        HANDLES.map((handle) => <div key={handle} className={`win-size ${handle}`} aria-label={`${t.resize}: ${t.sides[handle]}`} onPointerDown={(event) => resize(event, handle)} />)}
+        HANDLES.filter((handle) => !along.has(handle)).map((handle) => <div key={handle} className={`win-size ${handle}`} aria-label={`${t.resize}: ${t.sides[handle]}`} onPointerDown={(event) => resize(event, handle)} />)}
     </section>
   );
 }
@@ -195,11 +333,22 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
 
   useLayoutEffect(() => {
     const element = space.current!;
-    const measure = () => setArea({ w: element.clientWidth, h: element.clientHeight });
+    let settled = 0;
+    const measure = () => {
+      setArea({ w: element.clientWidth, h: element.clientHeight });
+      // The windows follow their space at once, as it grows or shrinks: they slide only when it
+      // is they that are moved. The mark stays until the windows fitted to this size are drawn.
+      element.setAttribute("data-fitting", "true");
+      cancelAnimationFrame(settled);
+      settled = requestAnimationFrame(() => (settled = requestAnimationFrame(() => element.removeAttribute("data-fitting"))));
+    };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(element);
-    return () => watch.disconnect();
+    return () => {
+      watch.disconnect();
+      cancelAnimationFrame(settled);
+    };
   }, []);
   const areaWas = useRef<Area | undefined>(undefined);
   useEffect(() => {
@@ -253,9 +402,9 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     if (!area || !loaded) return;
     change((now) => {
-      // The bare address asks for nothing in particular once there are windows, and for the sessions before.
-      if (asked === "/" && now.windows.length > 0) return now;
-      const wanted = asked === "/" ? HOME.terminal : asked;
+      // The bare address asks for nothing: the desktop is its wallpaper and what was left open.
+      if (asked === "/") return now;
+      const wanted = asked;
       const there = desk.last(now.windows, (win) => win.path === wanted);
       return there ? desk.front(now, there.id) : desk.open(now, wanted, area);
     });
@@ -290,7 +439,88 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [overview]);
-  const spots = overview && area ? desk.spread(state.windows, area) : null;
+  const current = desk.shownSpace(state);
+  const spaces = desk.spacesOf(state);
+  /** What a desktop is called: the name it was given, else its number. */
+  const spaceName = (index: number) => spaces[index] || t.space(index + 1);
+  /** All windows shown at once: those of the desktop shown, under the strip of desktops. */
+  const spots = overview && area ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - STRIP })].map(([id, spot]) => [id, { ...spot, y: spot.y + STRIP }])) : null;
+  /** The desktop whose name is being changed. */
+  const [naming, setNaming] = useState<{ space: number; name: string } | null>(null);
+  /** The application whose windows are listed over its icon by a press of a finger, which has no
+   *  hover, or by a right click. */
+  const [listing, setListing] = useState<App | null>(null);
+  /** Whether the press on a Dock icon now going on is a finger's. */
+  const byFinger = useRef(false);
+  const screen = useFullScreen();
+  useEffect(() => {
+    if (!listing) return;
+    const away = (event: PointerEvent) => !(event.target as Element).closest?.(".dock-item") && setListing(null);
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [listing]);
+  /** Where the window being dragged would go if it were let go now. */
+  const [zone, setZone] = useState<desk.Zone | null>(null);
+  const [wallpaper, setWallpaper] = useState(() => ({ choice: chosenWallpaper(), version: wallpaperVersion() }));
+  useEffect(() => onWallpaper(() => setWallpaper({ choice: chosenWallpaper(), version: wallpaperVersion() })), []);
+  const dockSide = useSyncExternalStore(onDock, chosenDockSide);
+  // Kept, the Dock has a strip of its own beside the windows. Put away, it leaves them that room.
+  // With a mouse it is then out while no window lies where it stands, and otherwise waits past its
+  // edge: the pointer at that edge calls it out, and so does the pointer going out of the page
+  // across it, as in a browser's window the pointer does not stop at the page's edge. It stays
+  // while the pointer is on it or outside the page, and goes when the pointer comes back over
+  // the windows. A finger calls nothing out: the name in the menu bar keeps the Dock again.
+  const kept = useSyncExternalStore(onDock, dockKept);
+  const mouse = useSyncExternalStore(onDock, withMouse);
+  const wide = useWide();
+  const shelf = useRef<HTMLElement>(null);
+  const [called, setCalled] = useState(false);
+  useEffect(() => {
+    const ours = (target: EventTarget | null) => target instanceof Element && target.closest(".dock, .dock-edge") !== null;
+    const over = (event: PointerEvent) => event.pointerType === "mouse" && setCalled(ours(event.target));
+    const out = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || event.relatedTarget !== null) return;
+      const { clientX: x, clientY: y } = event;
+      setCalled(dockSide === "bottom" ? y >= window.innerHeight - LEAVE_NEAR : dockSide === "left" ? x <= LEAVE_NEAR : x >= window.innerWidth - LEAVE_NEAR);
+    };
+    document.addEventListener("pointerover", over);
+    document.addEventListener("pointerout", out);
+    return () => {
+      document.removeEventListener("pointerover", over);
+      document.removeEventListener("pointerout", out);
+    };
+  }, [dockSide]);
+  const [clear, setClear] = useState(true);
+  useLayoutEffect(() => {
+    const nav = shelf.current;
+    const room = space.current;
+    if (!nav || !room || !area) return;
+    // Where it stands when it is out, in the space of the windows.
+    setClear(!desk.covers(state, { x: nav.offsetLeft - room.offsetLeft, y: nav.offsetTop - room.offsetTop, w: nav.offsetWidth, h: nav.offsetHeight }, area));
+  });
+  const lines = area ? desk.dividers(state, area) : [];
+  /** The highest of the windows in zones, which the lines between them go just over. */
+  const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && desk.onScreen(state, win) ? index + 1 : 0)));
+  /** The line between windows put side by side, dragged: every window in a zone follows it. */
+  const divideBy = (event: ReactPointerEvent, axis: keyof desk.Split) => {
+    if (event.button !== 0 || !area || !space.current) return;
+    event.preventDefault();
+    const grip = event.currentTarget as HTMLElement;
+    grip.setPointerCapture(event.pointerId);
+    const room = space.current;
+    const box = room.getBoundingClientRect();
+    room.setAttribute("data-dividing", "true");
+    const onMove = (moved: PointerEvent) => change((now) => desk.divide(now, axis, axis === "x" ? moved.clientX - box.left : moved.clientY - box.top, area));
+    const onEnd = () => {
+      room.removeAttribute("data-dividing");
+      grip.removeEventListener("pointermove", onMove);
+      grip.removeEventListener("pointerup", onEnd);
+      grip.removeEventListener("pointercancel", onEnd);
+    };
+    grip.addEventListener("pointermove", onMove);
+    grip.addEventListener("pointerup", onEnd);
+    grip.addEventListener("pointercancel", onEnd);
+  };
 
   const [searching, setSearching] = useState(false);
   const [papers, setPapers] = useState<Library["papers"]>([]);
@@ -340,6 +570,14 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return;
+      // A number shows that desktop.
+      const number = /^Digit([1-9])$/.exec(event.code);
+      if (number) {
+        event.preventDefault();
+        event.stopPropagation();
+        change((now) => desk.showSpace(now, Number(number[1]) - 1));
+        return;
+      }
       const what = (Object.keys(KEYS) as Act[]).find((name) => KEYS[name] === event.code);
       if (!what) return;
       event.preventDefault();
@@ -357,7 +595,22 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     entry("new", t.newWindow),
     ...(top ? [entry("close", t.closeWindow), entry("minimise", t.minimise, true), entry("full", t.full), entry("left", t.left), entry("right", t.right)] : []),
     entry("all", t.all, true),
-    ...state.windows.map((win, index) => ({ label: titleOf(win.path), checked: win === top, rule: index === 0, run: () => change((now) => desk.front(now, win.id)) })),
+    // The desktops: another, a name, taking this one away, and where the window in front goes.
+    { label: t.addSpace, rule: true, run: () => change(desk.addSpace) },
+    { label: `${t.nameSpace}…`, run: () => setNaming({ space: current, name: spaces[current] }) },
+    ...(spaces.length > 1 ? [{ label: t.removeSpace, run: () => change((now) => desk.removeSpace(now, current)) }] : []),
+    ...(top && spaces.length > 1
+      ? [
+          { label: t.moveTo, rule: true },
+          ...spaces.flatMap((_, index) => (index === current ? [] : [{ label: spaceName(index), run: () => change((now) => desk.moveToSpace(now, top.id, index)) }])),
+        ]
+      : []),
+    ...state.windows.map((win, index) => ({
+      label: spaces.length > 1 ? `${titleOf(win.path)} · ${spaceName(desk.spaceOf(win))}` : titleOf(win.path),
+      checked: win === top,
+      rule: index === 0,
+      run: () => change((now) => desk.front(now, win.id)),
+    })),
   ];
   const found: Found[] = searching
     ? [
@@ -378,7 +631,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     });
   const memoryUsed = load ? used(load.memory.total, load.memory.available) : null;
   const gpuBusy = load && load.gpus.length > 0 ? Math.max(...load.gpus.map((gpu) => gpu.busy ?? 0)) : null;
-  const loadName = [`CPU ${percent(load?.cpu.busy ?? null)}`, `${strings.machine.memory} ${percent(memoryUsed)}`, ...(gpuBusy === null ? [] : [`GPU ${percent(gpuBusy)}`])].join(" · ");
+  // A bar too narrow for all of it tells the CPU alone; the rest is in the list under it.
+  const loadName = [`CPU ${percent(load?.cpu.busy ?? null)}`, ...(wide ? [`${strings.machine.memory} ${percent(memoryUsed)}`, ...(gpuBusy === null ? [] : [`GPU ${percent(gpuBusy)}`])] : [])].join(" · ");
   const loadEntries: Entry[] = load
     ? [
         { label: `CPU ${percent(load.cpu.busy)} · ${strings.machine.cpuDetail(load.cpu.cores, load.cpu.load[0].toFixed(2))}` },
@@ -400,13 +654,33 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     },
   ];
 
-  // One line at the top: the window in front carries the menu bar in its own bar. With no
-  // window in front, or with all of them laid out, it is a line of its own.
-  const inWindow = Boolean(top) && !overview;
+  // A line of its own along the top of the screen, as on a Mac.
   const bar = (
-  <header className="menubar" role="banner" aria-label={t.menuBar} data-own={!inWindow} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
-    {!inWindow && <span className="menubar-brand">{strings.appName}</span>}
+  <header className="menubar" role="banner" aria-label={t.menuBar} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+    {/* The name keeps the Dock in its strip, or puts it away. */}
+    <button className="menu-name menubar-brand" aria-pressed={kept} title={kept ? t.dockAway : t.dockKeep} onClick={() => keepDock(!kept)}>
+      {strings.appName}
+    </button>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
+    {/* The desktops, each by its name; a double click names it. */}
+    <span className="menubar-spaces" role="group" aria-label={t.spaces}>
+      {spaces.map((_, index) => (
+        <button
+          key={index}
+          className="menu-name"
+          aria-pressed={index === current}
+          aria-label={spaces[index] ? `${t.space(index + 1)}: ${spaces[index]}` : t.space(index + 1)}
+          title={`${spaceName(index)} ⌃⌥${index + 1}`}
+          onClick={() => change((now) => desk.showSpace(now, index))}
+          onDoubleClick={() => setNaming({ space: index, name: spaces[index] })}
+        >
+          {spaces[index] || index + 1}
+        </button>
+      ))}
+      <button className="menu-name bar-icon" aria-label={t.addSpace} title={t.addSpace} onClick={() => change(desk.addSpace)}>
+        +
+      </button>
+    </span>
     <span className="spacer" />
     {load && <Menu {...menuOf(loadName)} entries={loadEntries} side="right" />}
     {tools.length > 0 && <Menu {...menuOf(t.usage(Math.round(fullest)))} entries={usageEntries} side="right" />}
@@ -429,47 +703,189 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         <path d="M15 15l5 5" />
       </svg>
     </button>
-    {host && <span className="menubar-host ellipsis">{host}</span>}
+    {screen && (
+      <button className="menu-name bar-icon" aria-label={t.screen} title={t.screen} aria-pressed={screen.on} onClick={() => void screen.toggle()}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={screen.on ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} />
+        </svg>
+      </button>
+    )}
+    {host && wide && <span className="menubar-host ellipsis">{host}</span>}
     <Clock />
   </header>
   );
 
   return (
-    <div className="desk">
-      {!inWindow && bar}
-      <div className="desk-area" ref={space} data-overview={overview} data-moving={moving}>
+    <div className="desk" data-dock={dockSide} data-dock-kept={kept} data-dock-out={kept || (mouse && (clear || called))}>
+      {bar}
+      {/* The wallpaper, behind the windows and the Dock's strip. */}
+      <div className="desk-wall" aria-hidden="true" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined} />
+      <div
+        className="desk-area"
+        ref={space}
+        data-overview={overview}
+        data-moving={moving}
+        // With all windows shown, a press on the wallpaper puts them back.
+        onClick={(event) => overview && event.target === event.currentTarget && showAll(false)}
+      >
         {area &&
           loaded &&
           // Always in the order they were opened: a window moved in the page while it is being
           // pressed loses the click. Which is over which is told by `order` alone.
           [...state.windows].sort((one, other) => one.id - other.id).map((win) => (
-            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} bar={inWindow && win === top && bar} onPick={() => {
+            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} here={desk.spaceOf(win) === current} onMoveTo={(to) => change((now) => {
+              const there = to === "new" ? desk.addSpace(now, false) : now;
+              return desk.moveToSpace(there, win.id, to === "new" ? desk.spacesOf(there).length - 1 : to);
+            })} onPick={() => {
               showAll(false);
               change((now) => desk.front(now, win.id));
             }}>
               <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))}>
-                <Routes>{screenRoutes(onSignedOut)}</Routes>
+                {/* A screen whose code is still on its way leaves its own window empty: caught any
+                    further out, the wait would take the whole desktop away for that moment. */}
+                <Suspense fallback={null}>
+                  <Routes>{screenRoutes(onSignedOut)}</Routes>
+                </Suspense>
               </Place>
             </Frame>
           ))}
+        {spots && area && (
+          // The desktops, as Mission Control has them: each a small picture of its windows on the
+          // wallpaper, chosen by a press; a window dropped on one goes there, and on the plus to a new one.
+          <div className="spaces-strip" role="group" aria-label={t.spaces} style={{ height: STRIP, zIndex: state.windows.length + 2 }}>
+            {spaces.map((_, index) => (
+              <div key={index} className="space-card" data-space-card={index} data-current={index === current}>
+                <button
+                  className="space-pick"
+                  aria-label={spaces[index] ? `${t.space(index + 1)}: ${spaces[index]}` : t.space(index + 1)}
+                  onClick={() => {
+                    change((now) => desk.showSpace(now, index));
+                    showAll(false);
+                  }}
+                >
+                  <span className="space-mini" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined}>
+                    {state.windows
+                      .filter((win) => desk.spaceOf(win) === index && !win.min)
+                      .map((win) => {
+                        const rect = win.full ? { x: 0, y: 0, w: area.w, h: area.h } : win;
+                        return <i key={win.id} style={{ left: `${(rect.x / area.w) * 100}%`, top: `${(rect.y / area.h) * 100}%`, width: `${(rect.w / area.w) * 100}%`, height: `${(rect.h / area.h) * 100}%` }} />;
+                      })}
+                  </span>
+                </button>
+                <span className="space-label ellipsis" onDoubleClick={() => setNaming({ space: index, name: spaces[index] })}>
+                  {spaceName(index)}
+                </span>
+                {spaces.length > 1 && (
+                  <button className="space-remove" aria-label={`${t.removeSpace}: ${spaceName(index)}`} title={t.removeSpace} onClick={() => change((now) => desk.removeSpace(now, index))}>
+                    ×
+                  </button>
+                )}
+              </div>
+            ))}
+            <div className="space-card" data-space-card="new">
+              <button className="space-pick space-add" aria-label={t.addSpace} title={t.addSpace} onClick={() => change((now) => desk.addSpace(now, false))}>
+                +
+              </button>
+              <span className="space-label">{t.addSpace}</span>
+            </div>
+          </div>
+        )}
+        {zone && area && (
+          // Over the other windows and under the one being dragged, which is in front.
+          <div className="snap-zone" data-zone={zone} aria-hidden="true" style={(({ x, y, w, h }) => ({ left: x, top: y, width: w, height: h, zIndex: state.windows.length - 1 }))(desk.zoneRect(zone, area, state.split))} />
+        )}
+        {area &&
+          !spots &&
+          lines.map(({ axis, at, from, to }) => (
+            <div
+              key={axis}
+              className="snap-divider"
+              data-axis={axis}
+              role="separator"
+              aria-orientation={axis === "x" ? "vertical" : "horizontal"}
+              aria-label={t.divider}
+              // Over the windows put side by side, under any window in front of them.
+              style={{ ...(axis === "x" ? { left: at - DIVIDER / 2, top: from, width: DIVIDER, height: to - from } : { top: at - DIVIDER / 2, left: from, height: DIVIDER, width: to - from }), zIndex: zoneTop }}
+              onPointerDown={(event) => divideBy(event, axis)}
+            />
+          ))}
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
-      <nav className="dock" aria-label={t.dock}>
-        {APPS.map((app) => (
-          <button
-            key={app}
-            aria-label={t.apps[app]}
-            title={t.apps[app]}
-            data-dock={app}
-            data-open={state.windows.some((win) => appOf(win.path) === app)}
-            data-front={frontApp === app}
-            onClick={() => area && change((now) => desk.activate(now, app, HOME[app], area))}
-          >
-            <Mark app={app} />
-            <span className="dock-name">{t.apps[app]}</span>
-          </button>
-        ))}
+      {/* With a mouse, the line at the edge of a Dock put away, which calls it out while a window lies where it stands. */}
+      {mouse && !kept && <div className="dock-edge" aria-hidden="true" />}
+      <nav className="dock" ref={shelf} aria-label={t.dock}>
+        {APPS.map((app) => {
+          const mine = state.windows.filter((win) => appOf(win.path) === app);
+          return (
+            <div key={app} className="dock-item" data-listed={listing === app}>
+              {/* An icon opens another window of its application. Under a finger, which cannot see
+                  the windows there are by resting on it, it lists them first and opens at the next press. */}
+              <button
+                className="dock-app"
+                aria-label={t.apps[app]}
+                title={t.apps[app]}
+                data-dock={app}
+                data-open={mine.length > 0}
+                data-front={frontApp === app}
+                onPointerDown={(event) => (byFinger.current = event.pointerType !== "mouse")}
+                onClick={() => {
+                  const finger = byFinger.current;
+                  byFinger.current = false;
+                  if (!area) return;
+                  if (finger && mine.length > 0 && listing !== app) return setListing(app);
+                  setListing(null);
+                  change((now) => desk.open(now, HOME[app], area));
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setListing(listing === app ? null : app);
+                }}
+              >
+                <Mark app={app} />
+                <span className="dock-name">{t.apps[app]}</span>
+              </button>
+              {/* Its windows, over it while the pointer is on it: one brought forward, or closed. */}
+              {mine.length > 0 && (
+                <div className="dock-list" role="menu" aria-label={t.windowsOf(t.apps[app])}>
+                  {mine.map((win) => (
+                    <div key={win.id} className="dock-window" data-front={win === top}>
+                      <button role="menuitem" className="dock-window-name" onClick={() => (setListing(null), change((now) => desk.front(now, win.id)))}>
+                        <span className="ellipsis">{titleOf(win.path)}</span>
+                        {(spaces.length > 1 || win.min) && <span className="dock-window-where">{[spaces.length > 1 ? spaceName(desk.spaceOf(win)) : "", win.min ? t.putAway : ""].filter(Boolean).join(" · ")}</span>}
+                      </button>
+                      <button role="menuitem" className="dock-window-close" aria-label={t.closeOne(titleOf(win.path))} title={t.closeOne(titleOf(win.path))} onClick={() => change((now) => desk.close(now, win.id))}>
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </nav>
+      {naming && (
+        <Dialog title={t.nameSpace} onClose={() => setNaming(null)}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              change((now) => desk.nameSpace(now, naming.space, naming.name));
+              setNaming(null);
+            }}
+          >
+            <label className="field">
+              <span>{t.spaceName}</span>
+              <input autoFocus value={naming.name} placeholder={t.space(naming.space + 1)} maxLength={40} onChange={(event) => setNaming({ ...naming, name: event.target.value })} />
+            </label>
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setNaming(null)}>
+                {strings.common.cancel}
+              </button>
+              <button className="btn primary">{strings.common.save}</button>
+            </div>
+          </form>
+        </Dialog>
+      )}
     </div>
   );
 }

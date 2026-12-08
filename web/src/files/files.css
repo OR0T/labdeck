@@ -55,7 +55,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: calc(6px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 6px
+  padding: calc(4px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 4px
     max(8px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line);
 }
@@ -68,7 +68,7 @@
 }
 .fileview-head .head-btn {
   width: var(--tap);
-  height: var(--tap);
+  height: 36px;
   flex: none;
   display: grid;
   place-items: center;

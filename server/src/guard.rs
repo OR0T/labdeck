@@ -14,16 +14,18 @@ use axum::response::{IntoResponse, Response};
 use crate::app::AppState;
 use crate::error::ApiError;
 
+// `blob:` in frame-src: a tool in a frame saves a file it made by opening a blob: address of its
+// own, and Safari holds that download to this policy as a load of the frame.
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; \
 connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:* http://*.localhost:*; \
-frame-src 'self' http://localhost:* http://127.0.0.1:* http://*.localhost:*; img-src 'self' data: blob:; font-src 'self' data:; \
+frame-src 'self' blob: http://localhost:* http://127.0.0.1:* http://*.localhost:*; img-src 'self' data: blob:; font-src 'self' data:; \
 frame-ancestors 'none'";
 
 /// Outside there is the page itself, and a tool in a frame under the tunnel it is given.
 fn outside_csp(name: &str) -> String {
     format!(
         "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://{name}; \
-frame-src 'self' https://*.trycloudflare.com; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'"
+frame-src 'self' blob: https://*.trycloudflare.com; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'"
     )
 }
 

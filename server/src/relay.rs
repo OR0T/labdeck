@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::header::{CACHE_CONTROL, COOKIE, HOST, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, UPGRADE};
+use axum::http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, TRANSFER_ENCODING, UPGRADE};
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -30,6 +30,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::app::AppState;
+use crate::assets;
 use crate::auth::{self, Authed};
 use crate::error::{ApiError, Body as JsonBody};
 use crate::tools::Tool;
@@ -43,6 +44,11 @@ const PORTS_KEPT: i64 = 5;
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 /// How often a joined WebSocket asks whether its device is still signed in.
 const SOCKET_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
+/// The largest page the scheme script is added to.
+const PAGE_LIMIT: usize = 4 * 1024 * 1024;
+/// What is put first in the head of every page of a tool, before its own scripts: it answers the
+/// page's question for the colour scheme with labdeck's, which Safari does not tell a frame.
+const SCHEME_SCRIPT: &[u8] = br#"<script src="/__labdeck/scheme.js"></script>"#;
 
 /// When the running tools were looked up, and which tool listens on which port.
 type Ports = Option<(i64, Vec<(usize, u16)>)>;
@@ -199,6 +205,13 @@ async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Re
     let Some(tool) = tool_at(&state, port).await.map(|tool| &state.tools[tool]) else {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
     };
+    // labdeck's own part of the tool's page: the script that tells it the colour scheme.
+    if let Some(rest) = request.uri().path().strip_prefix("/__labdeck/") {
+        return match rest {
+            "scheme.js" if request.method() == Method::GET => assets::file("scheme.js").unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found")),
+            _ => refused(StatusCode::NOT_FOUND, "not found"),
+        };
+    }
     let signed = signed_in(&state, tool, port).await;
     forward(&state, port, device, &host, outside.as_deref(), request, signed).await
 }
@@ -232,6 +245,30 @@ async fn signed_in(state: &AppState, tool: &Tool, port: u16) -> Option<(String, 
     Some((secret, site))
 }
 
+/// The page with the scheme script put first in its head, if it has one.
+fn added(page: &[u8]) -> Vec<u8> {
+    let mut page = page.to_vec();
+    if let Some(at) = head_opened(&page) {
+        page.splice(at..at, SCHEME_SCRIPT.iter().copied());
+    }
+    page
+}
+
+/// Where the opening tag of the page's head ends: `<head>` or `<head …>`, not `<header>`.
+fn head_opened(page: &[u8]) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = page[from..].windows(5).position(|window| window.eq_ignore_ascii_case(b"<head")).map(|found| found + from) {
+        if matches!(page.get(at + 5), Some(b'>' | b' ' | b'\t' | b'\n' | b'\r')) {
+            return page[at..].iter().position(|&byte| byte == b'>').map(|end| at + end + 1);
+        }
+        from = at + 5;
+    }
+    None
+}
+
+/// Passes the request to the tool as if it had come to the tool's own port from the
+/// tool's own page, and passes the answer back as it is, but for a page, which gets the
+/// scheme script.
 async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: Option<&str>, mut request: Request, signed: Option<(String, String)>) -> Response {
     let own = format!("http://{host}");
     // A tool with a sign-in serves its pages only under its own host name.
@@ -251,8 +288,16 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
         .filter(|pair| !pair.is_empty() && !pair.starts_with("labdeck_"))
         .map(str::to_string)
         .collect();
+    // A page that gets labdeck's script has to come whole and readable, not from the browser's
+    // own copy and not compressed.
+    let page = request.method() == Method::GET && request.headers().get(ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|accept| accept.contains("text/html"));
     let referer = request.headers().get(REFERER).and_then(|v| v.to_str().ok()).map(|referer| referer.replacen(outside.filter(|outside| referer.starts_with(outside)).unwrap_or(&own), &theirs, 1));
     let headers = request.headers_mut();
+    if page {
+        for name in [ACCEPT_ENCODING, IF_NONE_MATCH, IF_MODIFIED_SINCE] {
+            headers.remove(name);
+        }
+    }
     headers.remove(COOKIE);
     if let Ok(cookies) = HeaderValue::from_str(&cookies.join("; ")) {
         if !cookies.is_empty() {
@@ -318,7 +363,21 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     if !quiet {
         response.headers_mut().insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     }
-    response.map(Body::new)
+    let html = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|kind| kind.starts_with("text/html"));
+    let length = response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|length| length.parse::<usize>().ok());
+    if !(page && html && response.status() == StatusCode::OK) || response.headers().contains_key(CONTENT_ENCODING) || length.is_some_and(|length| length > PAGE_LIMIT) {
+        return response.map(Body::new);
+    }
+    let (mut head, body) = response.into_parts();
+    let Ok(body) = axum::body::to_bytes(Body::new(body), PAGE_LIMIT).await else {
+        return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.");
+    };
+    let body = added(&body);
+    // The page is whole now, whatever way it came.
+    head.headers.remove(TRANSFER_ENCODING);
+    head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
+    head.headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Response::from_parts(head, Body::from(body))
 }
 
 fn own_cookie(cookie: &str) -> bool {
