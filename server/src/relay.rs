@@ -187,6 +187,16 @@ fn from_elsewhere(request: &Request) -> bool {
     }
 }
 
+/// Whether the request opens the tool in a frame of labdeck's own app. Opened as `localhost`,
+/// the app is another site than `*.labdeck.localhost` to the browser, which says so, and a tool
+/// with a sign-in (Sunlight) lets no page of another site hold it in a frame. The app is one of
+/// its pages for the relay, which goes in as the user: it is told the frame is of its own site.
+fn framed_by_app(request: &Request, port: u16) -> bool {
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
+    let app = header("referer").is_some_and(|referer| ["localhost", "127.0.0.1", "labdeck.localhost"].iter().any(|name| referer.starts_with(&format!("http://{name}:{port}/"))));
+    app && request.method() == Method::GET && header("sec-fetch-site") == Some("cross-site") && header("sec-fetch-mode") == Some("navigate") && header("sec-fetch-dest") == Some("iframe")
+}
+
 /// Requests under a relay name are answered here; everything else goes on to the app.
 pub async fn route(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let host = request.headers().get(HOST).and_then(|v| v.to_str().ok()).map(str::to_string);
@@ -354,7 +364,11 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     // own copy and not compressed.
     let page = request.method() == Method::GET && request.headers().get(ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|accept| accept.contains("text/html"));
     let referer = request.headers().get(REFERER).and_then(|v| v.to_str().ok()).map(|referer| referer.replacen(outside.filter(|outside| referer.starts_with(outside)).unwrap_or(&own), &theirs, 1));
+    let app_frames = signed.is_some() && framed_by_app(&request, state.config.port);
     let headers = request.headers_mut();
+    if app_frames {
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-site"));
+    }
     if page {
         for name in [ACCEPT_ENCODING, IF_NONE_MATCH, IF_MODIFIED_SINCE] {
             headers.remove(name);

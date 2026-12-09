@@ -599,6 +599,8 @@ function signingReader(secret: string, got: { bytes: number; codes: number }, an
       response.end(JSON.stringify(body));
     };
     if (request.url?.startsWith("/api/") && request.headers["x-sunlight-session"] !== secret) return json(401, { detail: "session" });
+    // As Sunlight: a page of another site may not hold it in a frame.
+    if (request.headers["sec-fetch-site"] === "cross-site" && request.headers["sec-fetch-dest"] === "iframe") return json(403, { detail: "foreign" });
     if (request.method === "POST" && request.url === "/api/papers") {
       let size = 0;
       request.on("data", (chunk: Buffer) => (size += chunk.length));
