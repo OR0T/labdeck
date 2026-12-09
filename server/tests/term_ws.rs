@@ -127,7 +127,8 @@ async fn input_bytes_reach_the_pane_and_echo_back() {
 #[tokio::test]
 async fn large_input_is_delivered_whole() {
     let tmux = TestTmux::start();
-    tmux.run(&["new-session", "-d", "-s", "c", "-n", "c", "-x", "80", "-y", "24", "cat > /dev/null; echo DONE"]);
+    // The pane stays after DONE: what is checked is the input, not the last output of a pane that is closing.
+    tmux.run(&["new-session", "-d", "-s", "c", "-n", "c", "-x", "80", "-y", "24", "cat > /dev/null; echo DONE; sleep 30"]);
     let app = app_on(&tmux).await;
     let pane = pane_of(&tmux, "c:");
     let mut ws = open(&app, &pane, "native").await;
