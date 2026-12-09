@@ -94,10 +94,13 @@
 .tabs::-webkit-scrollbar {
   display: none;
 }
+/* The rows have width to spare and little height, so a tab is wide enough to hit at a glance. */
 .tab {
   flex: none;
+  min-width: 88px;
+  justify-content: center;
   min-height: var(--tap);
-  padding: 0 12px;
+  padding: 0 20px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
@@ -122,7 +125,7 @@
   color: var(--muted);
 }
 .tab-add {
-  width: var(--tap);
+  width: 64px;
   min-height: var(--tap);
   flex: none;
   border: 0;
