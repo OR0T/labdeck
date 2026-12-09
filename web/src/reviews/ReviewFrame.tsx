@@ -185,7 +185,8 @@ export default function ReviewFrame() {
           )}
         </header>
       )}
-      {reach === "yes" && <iframe ref={frame} name={`labdeck-${scheme()}`} onLoad={tell} title={name} src={shown.frame} allow="clipboard-read; clipboard-write; fullscreen" />}
+      {/* The frame says it is the app's (its origin alone, where the app sends no referrer): the relay tells a tool with a sign-in so. */}
+      {reach === "yes" && <iframe ref={frame} name={`labdeck-${scheme()}`} onLoad={tell} title={name} src={shown.frame} referrerPolicy="origin" allow="clipboard-read; clipboard-write; fullscreen" />}
       {reach === "tab" && (
         <div className="review-hint" role="status">
           <p>{t.ownTab(name)}</p>
