@@ -279,11 +279,16 @@ export function alongLines(win: Win, lines: Divider[]): Set<Handle> {
   return along;
 }
 
+/** The share of the space a side of a line keeps, where that is less than the least a window can
+ *  be used at: a line in a narrow space still has somewhere to go. */
+const SIDE = 1 / 3;
+
 /** The line between the zones dragged to `at`: every window in a zone follows it, and none is
- *  made smaller than can be used. */
+ *  made smaller than can be used, or than a third of the space where that is less. */
 export function divide(desk: Desk, axis: keyof Split, at: number, area: Area): Desk {
-  const [size, least] = axis === "x" ? [area.w, MIN_W] : [area.h, MIN_H];
-  const share = clamp(at / size, Math.min(0.5, least / size), Math.max(0.5, 1 - least / size));
+  const [size, usable] = axis === "x" ? [area.w, MIN_W] : [area.h, MIN_H];
+  const least = Math.min(usable, size * SIDE);
+  const share = clamp(at / size, least / size, 1 - least / size);
   const split = { ...(desk.split ?? HALVES), [axis]: share };
   return { ...desk, split, windows: desk.windows.map((win) => (win.zone ? { ...win, ...zoneRect(win.zone, area, split) } : win)) };
 }

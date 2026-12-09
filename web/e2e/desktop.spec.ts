@@ -27,6 +27,17 @@ async function dragBy(page: Page, what: Locator, dx: number, dy: number) {
   await page.mouse.up();
 }
 
+/** A finger put down at a point, moved and lifted. It is as wide as a finger is: a browser gives the
+ *  press of one to the nearest thing within its width that takes a press, not to the point alone. */
+async function fingerBy(page: Page, x: number, y: number, dx: number, dy: number, radius = 16) {
+  const session = await page.context().newCDPSession(page);
+  const at = (px: number, py: number) => [{ x: px, y: py, radiusX: radius, radiusY: radius, force: 1, id: 1 }];
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(x, y) });
+  for (let step = 1; step <= 6; step++) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(x + (dx * step) / 6, y + (dy * step) / 6) });
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await session.detach();
+}
+
 /** The windows of an application, listed over its icon in the Dock. A right click lists them
  *  as the pointer on it does, and a finger has no hover. */
 async function windowsOf(page: Page, app: string) {
@@ -194,6 +205,12 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   await fill(page);
   await expect(today).toHaveAttribute("data-full", "true");
   await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(area.width));
+  await today.locator(".win-title").dblclick();
+  await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(sized.width));
+  // The edge over the bar lies on the top of it, and is part of it for a double click.
+  const edged = await box(today);
+  await page.mouse.dblclick(edged.x + edged.width / 2, edged.y + 3);
+  await expect(today).toHaveAttribute("data-full", "true");
   await today.locator(".win-title").dblclick();
   await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(sized.width));
 
@@ -951,6 +968,69 @@ test("a phone that unfolds, held upright, is a desktop too: the Dock kept at the
     await expect(desk).toHaveAttribute("data-dock", "left");
     await side.selectOption({ label: "자동" });
     await expect(desk).toHaveAttribute("data-dock", "bottom");
+  } finally {
+    await context.close();
+  }
+});
+
+test("a finger moves a window by its bar and by the edge over it, wherever on them it comes down, and takes one out of a zone that way", async ({ lab, signedIn: _account, browser }) => {
+  const context = await browser.newContext({ viewport: { width: 705, height: 935 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await lab.signIn(page);
+    await page.goto(`${lab.url}/sessions`);
+    // With the sessions as tabs under the bar: the bar has something that takes a press on both sides of it.
+    await win(page, "터미널").getByRole("link", { name: /main/ }).first().click();
+    await expect(page.locator(".win .session-tabs")).toBeVisible();
+    const session = windows(page).first();
+    const whole = await box(session);
+    expect(whole.width).toBe(705);
+    /** The size a window that had all of the space comes out at: two thirds of it. */
+    const own = [Math.round((whole.width * 2) / 3), Math.round((whole.height * 2) / 3)];
+    // Filling the space, it comes out under the finger at the size a window has there, its top edge not pulled down alone.
+    await fingerBy(page, whole.x + whole.width / 2, whole.y + 3, 0, 200);
+    const loose = await box(session);
+    expect([Math.round(loose.y - whole.y), loose.width, loose.height]).toEqual([200, ...own]);
+    for (const [index, down] of [-6, 0, 8, 16, 22].entries()) {
+      const before = await box(session);
+      const way = index % 2 ? -1 : 1;
+      await fingerBy(page, before.x + before.width / 2, before.y + down, 40 * way, 30 * way);
+      const after = await box(session);
+      expect([after.x - before.x, Math.round(after.y - before.y), after.width, after.height], `taken ${down}px from its top`).toEqual([40 * way, 30 * way, ...own]);
+    }
+    await page.keyboard.press("Control+Alt+ArrowLeft");
+    const half = await box(session);
+    expect([half.x, half.width, half.height]).toEqual([0, Math.round(whole.width / 2), whole.height]);
+    await fingerBy(page, half.x + half.width / 2, half.y + 3, 60, 200);
+    const out = await box(session);
+    expect([Math.round(out.y - half.y), out.width, out.height]).toEqual([200, ...own]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("on a screen too narrow for two windows at their least, the line between them goes as far as a third of it, and a finger takes it from a little way off", async ({ lab, signedIn: _account, browser }) => {
+  const context = await browser.newContext({ viewport: { width: 705, height: 935 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await lab.signIn(page);
+    await page.goto(`${lab.url}/sessions`);
+    const terminal = win(page, "터미널");
+    await expect(terminal).toBeVisible();
+    await page.keyboard.press("Control+Alt+ArrowLeft");
+    await dock(page).getByRole("button", { name: "파일", exact: true }).tap();
+    const files = win(page, /파일/);
+    await expect(files).toBeVisible();
+    await page.keyboard.press("Control+Alt+ArrowRight");
+    const line = (await page.getByRole("separator", { name: "창 사이 경계" }).boundingBox())!;
+    const [middle, y] = [line.x + line.width / 2, line.y + line.height / 2];
+    expect([(await box(terminal)).width, (await box(files)).width]).toEqual([353, 352]);
+    // A narrow finger, 10px to the left of the line.
+    await fingerBy(page, middle - 10, y, -200, 0, 8);
+    expect([(await box(terminal)).width, (await box(files)).width]).toEqual([235, 470]);
+    // And 10px to its right, where it now is.
+    await fingerBy(page, 235 + 10, y, 400, 0, 8);
+    expect([(await box(terminal)).width, (await box(files)).width]).toEqual([470, 235]);
   } finally {
     await context.close();
   }

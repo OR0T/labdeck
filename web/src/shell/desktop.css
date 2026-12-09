@@ -851,6 +851,17 @@
   .snap-divider::after {
     opacity: 0.5;
   }
+  /* A finger takes the line from a little way off on either side of it. */
+  .snap-divider::before {
+    content: "";
+    position: absolute;
+  }
+  .snap-divider[data-axis="x"]::before {
+    inset: 0 -6px;
+  }
+  .snap-divider[data-axis="y"]::before {
+    inset: -6px 0;
+  }
 }
 
 /* An application's windows, over its icon in the Dock while the pointer or the keys are on it. */

@@ -347,13 +347,15 @@ windows, and a Dock. "화면 구성" in "설정" goes back to one screen at a ti
 at the side on a wide screen, 900 px or more, and along the bottom under that. The bare
 address shows the wallpaper alone, which "배경화면" in "설정" chooses or takes from a picture put
 up. Every screen of the app opens in a window that fills the space at first. A window is moved by
-its title bar and resized by either side or any corner, each drawn on the window. Its three lights
+its title bar and resized by either side or any corner, each drawn on the window; a finger, as wide
+as the title bar and the edge over it together, moves it by that edge too. Its three lights
 at the left close it, put it away and fill the space; a double click on its title bar fills the
 space too. A window moved by its title bar stays under the pointer, past the edges too, and keeps
 a piece of its title bar in the space to take it by again. Let go with the pointer at the left or
 right edge it takes that half, at a corner a quarter and at the top all of it, or the upper half
 when a window has the lower one; the part it would take is shown while the pointer is there.
-Windows side by side share the line between them, and dragging the line resizes both. Each window
+Windows side by side share the line between them, and dragging the line resizes both, each
+keeping the least a window can be used at, or a third of the space where that is less. Each window
 is at a place of its own, so a terminal, a file and a paper stay open side by side. A link to a session, a file or a paper
 opens its window in front.
 
