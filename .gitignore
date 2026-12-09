@@ -5,3 +5,7 @@
 /web/playwright-report
 /.superpowers
 web/tsconfig.tsbuildinfo
+/mac/node_modules
+/mac/src-tauri/target
+/mac/src-tauri/gen
+/mac/target

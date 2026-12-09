@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Local UI capabilities for setup and settings views only (never granted to remote origins).",
+  "windows": ["main", "settings"],
+  "permissions": [
+    "core:default",
+    "opener:default"
+  ]
+}
