@@ -591,7 +591,7 @@ test("a second finger makes a pinch of what the first began writing, and leaves 
 
 /** A stand-in for Sunlight's Linux release: every API call needs the secret of its session
  *  file, and a browser comes in only through an address made for once. */
-function signingReader(secret: string, got: { bytes: number; codes: number }): Promise<Server> {
+function signingReader(secret: string, got: { bytes: number; codes: number }, ancestors = "'none'"): Promise<Server> {
   const server = createServer((request, response) => {
     const json = (status: number, body: unknown) => {
       response.statusCode = status;
@@ -608,10 +608,11 @@ function signingReader(secret: string, got: { bytes: number; codes: number }): P
       });
     } else if (request.method === "POST" && request.url === "/api/launch-code") {
       got.codes += 1;
-      json(200, { code: `c${got.codes}`, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/open?code=c${got.codes}` });
+      const at = (server.address() as AddressInfo).port;
+      json(200, { code: `c${got.codes}`, url: `http://127.0.0.1:${at}/open?code=c${got.codes}`, home: `http://s1f.localhost:${at}/` });
     } else {
       response.setHeader("content-type", "text/html; charset=utf-8");
-      response.setHeader("content-security-policy", "frame-ancestors 'none'");
+      response.setHeader("content-security-policy", `default-src 'self'; frame-ancestors ${ancestors}`);
       response.end("<!doctype html><title>reader</title><h1>signed in</h1>");
     }
   });
@@ -637,6 +638,25 @@ test("a reader that lets a browser in only by an address made for once opens in 
     const [tab] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Sunlight 열기" }).click()]);
     await expect(tab).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${port}/open\\?code=c\\d+&next=%2F%23%2Fpaper%2Fabc123$`));
     await expect(tab.getByRole("heading")).toHaveText("signed in");
+  } finally {
+    server.close();
+  }
+});
+
+test("a reader whose pages name the app among the pages that may hold them opens in its window, signed in by the relay", async ({ lab, signedIn: page }) => {
+  const got = { bytes: 0, codes: 0 };
+  const server = await signingReader("s3cret", got, `http://elsewhere.example ${new URL(lab.url).origin}`);
+  try {
+    const port = (server.address() as AddressInfo).port;
+    mkdirSync(join(lab.home, ".local/share/sunlight/data"), { recursive: true });
+    writeFileSync(join(lab.home, ".local/share/sunlight/data/session.json"), JSON.stringify({ token: "s3cret", port, pid: 300 }));
+    lab.review(300, "sunlight-server", port);
+    shelve(lab, "paper.pdf");
+    await openPaper(page, lab, "paper.pdf");
+    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "보내고 열기" }).click();
+    await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("signed in");
+    await expect(page.getByText("새 탭에서 열립니다")).toHaveCount(0);
   } finally {
     server.close();
   }
