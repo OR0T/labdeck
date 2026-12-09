@@ -74,7 +74,15 @@ async fn launch(State(state): State<AppState>, Authed(_): Authed, Body(wanted): 
         Some(next) if wanted.path != "/" => format!("{url}{}{next}={}", if url.contains('?') { '&' } else { '?' }, escaped(&wanted.path)),
         _ => url.to_string(),
     };
-    Ok(Json(json!({"url": url, "port": port})))
+    // Where the reader's pages may be held in a frame (Sunlight's `frame_ancestors` in config.ini):
+    // asked under the host name it serves them at, as the relay does.
+    let site = launch.home.as_ref().and_then(|home| answer.as_ref().and_then(|answer| at(answer, home).as_str()));
+    let site = site.and_then(|site| site.strip_prefix("http://")).map(|site| site.trim_end_matches('/'));
+    let frames = match site {
+        Some(site) if site.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b)) => reviews::frame_ancestors(port, site, &secret).await.unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    Ok(Json(json!({"url": url, "port": port, "frames": frames})))
 }
 
 #[derive(Deserialize)]

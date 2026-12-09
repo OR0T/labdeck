@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
 import { THEME_CHANGED } from "../theme";
 import { api, ApiError } from "../api";
-import { RELAY_HOST, reviewUrl, toolAddress, type Opened } from "./address";
+import { RELAY_HOST, relays, reviewUrl, toolAddress, type Opened } from "./address";
 import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
 import { ReviewTabs } from "./ReviewTabs";
@@ -83,11 +83,16 @@ export default function ReviewFrame() {
         },
       );
     const none = () => mine === round.current && setReach("unlisted");
-    // A reader that signs a browser in only through an address made for once does not go
-    // into a frame; it is opened in a tab of its own instead.
+    // A reader that signs a browser in only through an address made for once goes into a frame
+    // only where its pages say this one may hold them (Sunlight's frame_ancestors): the relay
+    // signs it in there. Anywhere else it is opened in a tab of its own.
     const open = () =>
-      api.post<{ url: string }>("/api/papers/reader/launch", { port, path }).then(
-        () => mine === round.current && setReach("tab"),
+      api.post<{ url: string; frames?: string[] }>("/api/papers/reader/launch", { port, path }).then(
+        ({ frames }) => {
+          if (mine !== round.current) return;
+          if (relays(window.location.hostname) && frames?.includes(window.location.origin)) void ask(80);
+          else setReach("tab");
+        },
         (error) => {
           if (mine !== round.current) return;
           // Review servers and readers opened as they are.
@@ -191,6 +196,12 @@ export default function ReviewFrame() {
           <code>
             ssh -L {port}:127.0.0.1:{port} …
           </code>
+          {relays(window.location.hostname) && (
+            <>
+              <p>{t.frameHint}</p>
+              <code>frame_ancestors={window.location.origin}</code>
+            </>
+          )}
         </div>
       )}
       {reach === "starting" && (

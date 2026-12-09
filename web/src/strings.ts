@@ -247,6 +247,7 @@ export const strings = {
     ownTab: (name: string) => `${name}는 다른 화면 안에 들어가지 않아 새 탭에서 열립니다.`,
     openTab: (name: string) => `${name} 열기`,
     tabForward: (port: number) => `새 탭이 열리지 않으면 이 기기에서 포트 ${port}도 전달해야 합니다.`,
+    frameHint: "labdeck 안에서 열려면 서버의 ~/.local/share/sunlight/config.ini에 이 줄을 넣고 sunlight restart 하세요.",
     launchFailed: "열 주소를 받지 못했습니다. 다시 눌러 주세요.",
     unreachable: "페이지 목록을 받지 못했습니다. 연결을 확인해 주세요.",
   },

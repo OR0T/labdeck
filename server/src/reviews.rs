@@ -168,6 +168,36 @@ pub async fn post_empty(port: u16, path: &str, secret: &str) -> Option<Value> {
     exchange(port, head, &[], None, &[], ASK_WAIT).await.filter(|(status, _)| (200..300).contains(status)).map(|(_, answer)| answer)
 }
 
+/// The pages that may hold the tool's page `/` in a frame, from the `frame-ancestors` of its
+/// Content-Security-Policy, asked under the host name it serves its pages at. None when it does
+/// not answer; empty when it names no page.
+pub async fn frame_ancestors(port: u16, site: &str, secret: &str) -> Option<Vec<String>> {
+    let head = format!("GET / HTTP/1.1\r\nHost: {site}\r\n{secret}Connection: close\r\n\r\n");
+    let asked = async {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+        stream.write_all(head.as_bytes()).await.ok()?;
+        let mut answer = Vec::new();
+        stream.take(ANSWER_LIMIT).read_to_end(&mut answer).await.ok()?;
+        Some(answer)
+    };
+    let answer = tokio::time::timeout(ASK_WAIT, asked).await.ok()??;
+    let end = answer.windows(4).position(|window| window == b"\r\n\r\n")?;
+    Some(ancestors(std::str::from_utf8(&answer[..end]).ok()?))
+}
+
+/// The origins the `frame-ancestors` directives of a response's head name.
+fn ancestors(head: &str) -> Vec<String> {
+    head.lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case("content-security-policy"))
+        .flat_map(|(_, policy)| policy.split(';'))
+        .filter_map(|directive| directive.trim().strip_prefix("frame-ancestors "))
+        .flat_map(|sources| sources.split_whitespace())
+        .filter(|source| source.starts_with("http://") || source.starts_with("https://"))
+        .map(str::to_string)
+        .collect()
+}
+
 /// A string, or a number written out; anything else is absent.
 fn text(value: &Value) -> Option<String> {
     match value {

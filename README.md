@@ -324,10 +324,18 @@ package the Sunlight site lists, checks its SHA-256 and runs its installer: the 
 also says by itself when there is a new version.
 
 Sunlight answers only its own account, and only requests that carry the secret it writes at every
-start. labdeck runs as the same account and reads that secret to send papers. A browser gets in
-through an address made for one sign-in, so Sunlight opens in a tab of its own: its window in
-labdeck has a "Sunlight 열기" button that makes the address and opens the paper there. The port
-is the one `sunlight status` shows; forward it too (`ssh -L <port>:127.0.0.1:<port> ...`).
+start. labdeck runs as the same account and reads that secret to send papers. Sunlight's pages
+go into another page only where its `config.ini` names that page, so list labdeck's addresses in
+`~/.local/share/sunlight/config.ini` (Sunlight 1.8.10 or later) and run `sunlight restart`:
+
+```
+frame_ancestors=http://localhost:8770 http://labdeck.localhost:8770 http://127.0.0.1:8770
+```
+
+Sunlight then opens in its window in labdeck, through the relay, which signs it in with the
+secret. Opened at an address not on that line, as from outside, it opens in a tab of its own: its
+window has a "Sunlight 열기" button that makes an address for one sign-in and opens the paper
+there. The port is the one `sunlight status` shows; forward it too (`ssh -L <port>:127.0.0.1:<port> ...`).
 
 From then on it is part of the "논문" screen:
 
