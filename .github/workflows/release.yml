@@ -52,3 +52,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" labdeck-x86_64-linux labdeck-x86_64-linux.sha256 --clobber
+
+  mac:
+    runs-on: macos-15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mac/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mac/src-tauri
+      - name: Test
+        run: cargo test --locked --manifest-path mac/src-tauri/Cargo.toml
+      - name: Mac app
+        working-directory: mac
+        run: |
+          npm ci --no-audit --no-fund
+          ./node_modules/.bin/tauri build --bundles app -- --locked
+      - name: Check and package
+        run: |
+          version="${TAG#v}"
+          plist="mac/src-tauri/target/release/bundle/macos/labdeck.app/Contents/Info.plist"
+          actual="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+          test "$actual" = "$version"
+          mac/scripts/make-dmg.sh "$version" "labdeck-mac-${version}.dmg"
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "labdeck-mac-${TAG#v}.dmg" "labdeck-mac-${TAG#v}.dmg.sha256" --clobber
