@@ -132,6 +132,15 @@ it("gives the lower half at the bottom edge", () => {
   expect([win.x, win.y, win.w, win.h]).toEqual([0, 400, 1200, 400]);
 });
 
+it("lets the line go as far as a third of a space too narrow for two windows at their least", () => {
+  const narrow = { w: 705, h: 822 };
+  let desk = snap(snap(open(open(EMPTY, "/", narrow), "/files", narrow), 1, "left", narrow), 2, "right", narrow);
+  desk = divide(desk, "x", 100, narrow);
+  expect(desk.windows.map((win) => win.w)).toEqual([235, 470]);
+  desk = divide(desk, "x", 700, narrow);
+  expect(desk.windows.map((win) => win.w)).toEqual([470, 235]);
+});
+
 it("moves both windows put side by side when the line between them is dragged", () => {
   let desk = open(open(EMPTY, "/", AREA), "/files", AREA);
   expect(dividers(desk, AREA)).toEqual([]);

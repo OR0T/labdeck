@@ -307,7 +307,17 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
         </>
       )}
       {!win.full &&
-        HANDLES.filter((handle) => !along.has(handle)).map((handle) => <div key={handle} className={`win-size ${handle}`} aria-label={`${t.resize}: ${t.sides[handle]}`} onPointerDown={(event) => resize(event, handle)} />)}
+        HANDLES.filter((handle) => !along.has(handle)).map((handle) => (
+          // A finger is as wide as the bar and the edge over it together, so on that edge it has the bar: it moves the
+          // window. The edge lies over the top of the bar, and a double click there fills the space as on the rest of it.
+          <div
+            key={handle}
+            className={`win-size ${handle}`}
+            aria-label={`${t.resize}: ${t.sides[handle]}`}
+            onPointerDown={(event) => (handle === "top" && event.pointerType === "touch" ? move(event) : resize(event, handle))}
+            onDoubleClick={handle === "top" ? () => change((now) => desk.toggleFull(now, win.id)) : undefined}
+          />
+        ))}
     </section>
   );
 }
