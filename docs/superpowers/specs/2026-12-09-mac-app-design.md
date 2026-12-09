@@ -110,4 +110,4 @@ Linux release is unchanged.
 - Whether WKWebView resolves `*.localhost` to 127.0.0.1 on the macOS in use. If it does not,
   the app answers those names itself (a custom resolver or a small local proxy on the tunnel's
   port).
-- The app's icon, built from labdeck's (`web/public/icon.svg`).
+- The app's icon, from labdeck's: the Figma file https://www.figma.com/design/C5ZF3rzmLUpo7knmacnoRo (frame "labdeck icon", 1024 px, full bleed), exported as `web/public/icon-512.png`.
