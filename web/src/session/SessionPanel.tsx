@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError, idPath, type Pane, type Snapshot, type TmuxWindow } from "../api";
 import { useEvents } from "../events-context";
 import { readPref, removePref, writePref } from "../prefs";
+import { PinTabs, usePinnedTabs } from "./PinTabs";
 import { PaneRows } from "./PaneRows";
 import { askNumbers } from "./useTmuxKeys";
 import { pick, showsWhole, type Wanted } from "./select";
@@ -63,6 +64,8 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
   const navigate = useNavigate();
   const [asking, setAsking] = useState<Asking | null>(null);
   const [error, setError] = useState("");
+  // Pinned, the tabs stay down above the terminal instead of waiting as an edge.
+  const [pinned, togglePinned] = usePinnedTabs("terminal");
 
   const prefKey = `last.${name}`;
   const choice = chosen(snapshot, target);
@@ -159,9 +162,10 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
     });
 
   return (
-    <div className={tabs ? "session tabs-by-edge" : "session"} data-testid="column" data-pane={pane?.id}>
+    <div className={tabs && !pinned ? "session tabs-by-edge" : "session"} data-testid="column" data-pane={pane?.id}>
       {tabs ? (
         <SessionTabs current={name}>
+          <PinTabs pinned={pinned} toggle={togglePinned} />
           {pane.agent && (
             <div className="seg" role="group" aria-label={t.view}>
               <button aria-pressed={view === "chat" && !whole} onClick={() => show({ view: undefined })}>

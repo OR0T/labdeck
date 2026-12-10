@@ -58,6 +58,20 @@ test("with a mouse, the tabs over a terminal are a thin edge that opens under th
     const title = (await page.locator(".win-title").first().boundingBox())!;
     await page.mouse.move(title.x + title.width / 2, title.y + title.height / 2);
     await expect.poll(shown).toBe(true);
+    // The pin keeps them down, above the terminal, until it is taken out again.
+    const pin = page.locator(".session-tabs").getByRole("button", { name: "탭 막대 고정 (자동 숨기기 끄기)" });
+    await page.mouse.move(edge.x + 200, edge.y + 2);
+    await pin.click();
+    await expect(pin).toHaveAttribute("aria-pressed", "true");
+    await page.mouse.move(edge.x + 200, edge.y + 400);
+    await page.waitForTimeout(600);
+    expect(await shown()).toBe(true);
+    const bar = (await page.locator(".session-tabs").boundingBox())!;
+    expect((await page.getByTestId("terminal").boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+    await pin.click();
+    await expect(pin).toHaveAttribute("aria-pressed", "false");
+    await page.mouse.move(edge.x + 200, edge.y + 400);
+    await expect.poll(shown).toBe(false);
     // The tab to make a session opens its dialog whole, outside the row.
     await page.mouse.move(edge.x + 200, edge.y + 2);
     await page.locator(".session-tabs").getByRole("button", { name: "새 세션" }).click();
