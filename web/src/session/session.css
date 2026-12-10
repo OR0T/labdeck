@@ -286,3 +286,16 @@
     transition-delay: 0.1s;
   }
 }
+
+/* The pin is for the edge, which only a mouse has: a finger's tabs always stay. */
+.session-tabs .head-btn.tabs-pin {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .session-tabs .head-btn.tabs-pin {
+    display: grid;
+  }
+}
+.session-tabs .head-btn.tabs-pin[aria-pressed="true"] {
+  color: var(--accent);
+}

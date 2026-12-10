@@ -148,16 +148,3 @@
   font-size: 13px;
   font-weight: 400;
 }
-
-/* The pin is for the edge, which only a mouse has (session.css): a finger's tabs always stay. */
-.review-tabs .head-btn.tabs-pin {
-  display: none;
-}
-@media (hover: hover) and (pointer: fine) {
-  .review-tabs .head-btn.tabs-pin {
-    display: grid;
-  }
-}
-.review-tabs .head-btn.tabs-pin[aria-pressed="true"] {
-  color: var(--accent);
-}

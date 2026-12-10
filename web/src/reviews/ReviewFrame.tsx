@@ -6,7 +6,8 @@ import { api, ApiError } from "../api";
 import { RELAY_HOST, relays, reviewUrl, toolAddress, type Opened } from "./address";
 import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
-import { PinTabs, ReviewTabs, usePinnedTabs } from "./ReviewTabs";
+import { ReviewTabs } from "./ReviewTabs";
+import { PinTabs, usePinnedTabs } from "../session/PinTabs";
 import "./reviews.css";
 
 const t = strings.reviews;
@@ -161,7 +162,7 @@ export default function ReviewFrame() {
   // A wide screen and a window have the documents of the same tool as tabs. The reader, opened from the papers, has none.
   const tabbed = wide && params.get("from") !== "papers";
   // Pinned, the tabs stay down above the document instead of waiting as an edge.
-  const [pinned, togglePinned] = usePinnedTabs();
+  const [pinned, togglePinned] = usePinnedTabs("review");
   return (
     <div className={tabbed && !pinned ? "review-frame tabs-by-edge" : "review-frame"}>
       {tabbed ? (
