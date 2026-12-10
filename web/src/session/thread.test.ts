@@ -52,5 +52,14 @@ describe("thread", () => {
   it("returns the same thread when nothing came", () => {
     const thread = addNewer(emptyThread(), [user("a")]);
     expect(addNewer(thread, [])).toBe(thread);
+    expect(addNewer(thread, [user("a")])).toBe(thread);
+  });
+
+  it("caps unmatched patches so waiting does not grow unbounded", () => {
+    let thread = emptyThread();
+    const patches = Array.from({ length: 300 }, (_, i) => patch(`missing-${i}`));
+    thread = addNewer(thread, patches);
+    expect(thread.waiting.size).toBeLessThanOrEqual(256);
+    expect(thread.waiting.has("missing-299")).toBe(true);
   });
 });

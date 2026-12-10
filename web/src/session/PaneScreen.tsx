@@ -108,7 +108,7 @@ export function PaneScreen(props: Props) {
     const term = new Xterm({
       fontFamily: style.getPropertyValue("--font-term").trim(),
       fontSize,
-      scrollback: 5000,
+      scrollback: 2000,
       cursorBlink: false,
       allowProposedApi: true,
       // Also the width of the scrollbar, which the fit calculation leaves free.

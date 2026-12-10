@@ -283,13 +283,14 @@ fn attach(item: &mut Value, result: Value) {
     }
 }
 
-/// Walks a file backwards one line at a time.
+/// Walks a file backwards one line at a time, yielding zero-copy slices into a reusable buffer.
 struct Backwards {
     file: File,
-    /// Start of the part of the file not yet read.
+    /// Start of the part of the file currently held in `buffer[..valid]`.
     pos: u64,
-    /// Bytes from `pos` up to the line returned last.
+    /// Reusable backing storage; bytes from `pos` up to `pos + valid` are active.
     buffer: Vec<u8>,
+    valid: usize,
     chunk: usize,
     scanned: u64,
 }
@@ -297,12 +298,12 @@ struct Backwards {
 impl Backwards {
     /// `end` must sit just after a newline, or be zero.
     fn new(file: File, end: u64) -> Backwards {
-        Backwards { file, pos: end, buffer: Vec::new(), chunk: 64 * 1024, scanned: 0 }
+        Backwards { file, pos: end, buffer: Vec::new(), valid: 0, chunk: 64 * 1024, scanned: 0 }
     }
 
     /// The next line going backwards, with its position, or `None` at the start of the
     /// file or once the scan limit is spent. A line longer than `MAX_LINE` is passed over.
-    fn next(&mut self) -> io::Result<Option<(u64, Vec<u8>)>> {
+    fn next(&mut self) -> io::Result<Option<(u64, &[u8])>> {
         loop {
             // Every page starts with a fresh budget larger than MAX_LINE, so a page always
             // gets past at least one line before this stops it.
@@ -310,33 +311,38 @@ impl Backwards {
                 return Ok(None);
             }
             // The newline that ends the line before the one we want.
-            let body = self.buffer.strip_suffix(b"\n").unwrap_or(&self.buffer);
-            if let Some(newline) = body.iter().rposition(|b| *b == b'\n') {
-                let line = body[newline + 1..].to_vec();
+            let body_end = if self.valid > 0 && self.buffer[self.valid - 1] == b'\n' {
+                self.valid - 1
+            } else {
+                self.valid
+            };
+            if let Some(newline) = memchr::memrchr(b'\n', &self.buffer[..body_end]) {
                 let offset = self.pos + newline as u64 + 1;
-                self.buffer.truncate(newline + 1);
-                return Ok(Some((offset, line)));
+                self.valid = newline + 1;
+                return Ok(Some((offset, &self.buffer[newline + 1..body_end])));
             }
             if self.pos == 0 {
-                if self.buffer.is_empty() {
+                if self.valid == 0 {
                     return Ok(None);
                 }
-                let line = body.to_vec();
-                self.buffer.clear();
-                return Ok(Some((0, line)));
+                self.valid = 0;
+                return Ok(Some((0, &self.buffer[..body_end])));
             }
-            if body.len() > MAX_LINE {
+            if body_end > MAX_LINE {
                 self.skip_line()?;
                 continue;
             }
             let take = (self.chunk as u64).min(self.pos);
             self.pos -= take;
             self.scanned += take;
-            let mut joined = vec![0u8; take as usize];
+            let take_usize = take as usize;
+            let kept = self.valid;
+            // Shift the unread prefix right in place so we reuse the same allocation.
+            self.buffer.resize(kept + take_usize, 0);
+            self.buffer.copy_within(0..kept, take_usize);
             self.file.seek(SeekFrom::Start(self.pos))?;
-            self.file.read_exact(&mut joined)?;
-            joined.extend_from_slice(&self.buffer);
-            self.buffer = joined;
+            self.file.read_exact(&mut self.buffer[..take_usize])?;
+            self.valid = kept + take_usize;
             // A long line would otherwise be re-copied once per small chunk.
             self.chunk = (self.chunk * 2).min(1024 * 1024);
         }
@@ -346,14 +352,16 @@ impl Backwards {
     fn skip_line(&mut self) -> io::Result<()> {
         let mut block = vec![0u8; 1024 * 1024];
         self.buffer.clear();
+        self.valid = 0;
         while self.pos > 0 {
             let take = (block.len() as u64).min(self.pos);
             self.pos -= take;
             self.scanned += take;
             self.file.seek(SeekFrom::Start(self.pos))?;
             self.file.read_exact(&mut block[..take as usize])?;
-            if let Some(newline) = block[..take as usize].iter().rposition(|b| *b == b'\n') {
+            if let Some(newline) = memchr::memrchr(b'\n', &block[..take as usize]) {
                 self.buffer.extend_from_slice(&block[..=newline]);
+                self.valid = newline + 1;
                 break;
             }
         }
@@ -362,7 +370,7 @@ impl Backwards {
 
     /// Where the unreturned part of the file ends: the cursor for the next page.
     fn cursor(&self) -> u64 {
-        self.pos + self.buffer.len() as u64
+        self.pos + self.valid as u64
     }
 }
 
@@ -374,7 +382,7 @@ fn complete_end(file: &mut File, len: u64) -> io::Result<u64> {
         let take = (block.len() as u64).min(end);
         file.seek(SeekFrom::Start(end - take))?;
         file.read_exact(&mut block[..take as usize])?;
-        if let Some(index) = block[..take as usize].iter().rposition(|b| *b == b'\n') {
+        if let Some(index) = memchr::memrchr(b'\n', &block[..take as usize]) {
             return Ok(end - take + index as u64 + 1);
         }
         end -= take;
@@ -416,7 +424,7 @@ pub fn read_tail(path: &Path, before: Option<u64>, limit: usize) -> io::Result<P
         if visible >= limit {
             extra += 1; // only still reading to find the tool a result belongs to
         }
-        let parts = parse_line(&line, offset);
+        let parts = parse_line(line, offset);
         for part in &parts {
             match part {
                 Part::Item(item) => {
@@ -475,7 +483,7 @@ pub fn read_new(path: &Path, offset: u64) -> io::Result<(Vec<Value>, u64)> {
     let mut data = vec![0u8; take as usize];
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(&mut data)?;
-    let Some(last_newline) = data.iter().rposition(|b| *b == b'\n') else {
+    let Some(last_newline) = memchr::memrchr(b'\n', &data) else {
         if take < NEW_LIMIT {
             return Ok((Vec::new(), offset));
         }

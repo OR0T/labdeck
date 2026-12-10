@@ -333,6 +333,9 @@ impl Session {
         let mut line = Vec::with_capacity(8 * 1024);
         loop {
             line.clear();
+            if line.capacity() > 64 * 1024 {
+                line.shrink_to(8 * 1024);
+            }
             match stdout.read_until(b'\n', &mut line).await {
                 Ok(0) | Err(_) => return,
                 Ok(_) => {}

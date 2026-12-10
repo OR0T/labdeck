@@ -16,26 +16,45 @@ function patched(item: Item, patch: ItemPatch): Item {
   return item;
 }
 
+const MAX_WAITING = 256;
+
 function merge(thread: Thread, incoming: (Item | ItemPatch)[], where: "older" | "newer"): Thread {
+  if (incoming.length === 0) return thread;
   const known = new Set(thread.items.map((item) => item.id));
-  const waiting = new Map(thread.waiting);
+  let waiting = thread.waiting;
+  let waitingCopied = false;
   const fresh: Item[] = [];
   for (const entry of incoming) {
-    if (isPatch(entry)) waiting.set(entry.id, entry);
-    else if (!known.has(entry.id)) {
+    if (isPatch(entry)) {
+      if (!waitingCopied) {
+        waiting = new Map(waiting);
+        waitingCopied = true;
+      }
+      waiting.set(entry.id, entry);
+    } else if (!known.has(entry.id)) {
       known.add(entry.id);
       fresh.push(entry);
     }
   }
-  if (fresh.length === 0 && waiting.size === thread.waiting.size && incoming.length === 0) return thread;
-  let items = where === "older" ? [...fresh, ...thread.items] : [...thread.items, ...fresh];
-  if (waiting.size > 0) {
+  if (fresh.length === 0 && !waitingCopied) return thread;
+  let items = fresh.length === 0 ? thread.items : where === "older" ? [...fresh, ...thread.items] : [...thread.items, ...fresh];
+  if (waiting.size > 0 && items.some((item) => waiting.has(item.id))) {
+    if (!waitingCopied) {
+      waiting = new Map(waiting);
+      waitingCopied = true;
+    }
     items = items.map((item) => {
       const patch = waiting.get(item.id);
       if (!patch) return item;
       waiting.delete(item.id);
       return patched(item, patch);
     });
+  }
+  if (waitingCopied && waiting.size > MAX_WAITING) {
+    for (const key of waiting.keys()) {
+      waiting.delete(key);
+      if (waiting.size <= MAX_WAITING) break;
+    }
   }
   return { items, waiting };
 }

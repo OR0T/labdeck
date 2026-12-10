@@ -49,6 +49,8 @@ const TOOLS_EVERY_MS = 10_000;
 const HANDLES: desk.Handle[] = ["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"];
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
+/** Hidden windows (minimized or on another desktop) sleep after this long to free WebView memory. */
+const SLEEP_MS = 30_000;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
 const KEYS = { new: "KeyN", close: "KeyW", minimise: "KeyM", full: "KeyF", left: "ArrowLeft", right: "ArrowRight", all: "ArrowUp", search: "KeyK" } as const;
 type Act = keyof typeof KEYS;
@@ -120,6 +122,17 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
   const app = appOf(win.path);
   const title = titleOf(win.path);
   const shown = !win.min;
+  const visible = (shown && here) || Boolean(spot);
+  const [mounted, setMounted] = useState(visible);
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      return;
+    }
+    const timer = setTimeout(() => setMounted(false), SLEEP_MS);
+    return () => clearTimeout(timer);
+  }, [visible]);
 
   // Out of its icon when it opens and when it comes back from the Dock.
   useLayoutEffect(() => {
@@ -287,7 +300,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
         <div className="win-title ellipsis">{title}</div>
       </header>
       <div className="win-body shell-main">
-        {children}
+        {(visible || mounted) && children}
       </div>
       {spot && (
         // Its name under it and a cross over its corner, at their own size whatever its scale.
@@ -541,9 +554,23 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
 
   // What the review tools have open: each is in the Dock beside the applications.
   const [reviews, setReviews] = useState<Review[]>([]);
+  const lastReviews = useRef("");
   useEffect(() => {
     let over = false;
-    const ask = () => document.visibilityState === "visible" && void api.get<Review[]>("/api/reviews").then((found) => !over && (warm(listed(found).map(({ review }) => review.port)), setReviews(found)), () => undefined);
+    const ask = () =>
+      document.visibilityState === "visible" &&
+      void api.get<Review[]>("/api/reviews").then(
+        (found) => {
+          if (over) return;
+          warm(listed(found).map(({ review }) => review.port));
+          const serialized = JSON.stringify(found);
+          if (serialized !== lastReviews.current) {
+            lastReviews.current = serialized;
+            setReviews(found);
+          }
+        },
+        () => undefined,
+      );
     ask();
     const timer = setInterval(ask, TOOLS_EVERY_MS);
     return () => {
