@@ -6,7 +6,7 @@ import { api, ApiError } from "../api";
 import { RELAY_HOST, relays, reviewUrl, toolAddress, type Opened } from "./address";
 import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
-import { ReviewTabs } from "./ReviewTabs";
+import { PinTabs, ReviewTabs, usePinnedTabs } from "./ReviewTabs";
 import "./reviews.css";
 
 const t = strings.reviews;
@@ -160,10 +160,13 @@ export default function ReviewFrame() {
   };
   // A wide screen and a window have the documents of the same tool as tabs. The reader, opened from the papers, has none.
   const tabbed = wide && params.get("from") !== "papers";
+  // Pinned, the tabs stay down above the document instead of waiting as an edge.
+  const [pinned, togglePinned] = usePinnedTabs();
   return (
-    <div className={tabbed ? "review-frame tabs-by-edge" : "review-frame"}>
+    <div className={tabbed && !pinned ? "review-frame tabs-by-edge" : "review-frame"}>
       {tabbed ? (
         <ReviewTabs port={port} path={path} mark={mark}>
+          <PinTabs pinned={pinned} toggle={togglePinned} />
           {valid && (
             <a className="head-btn" href={shown.url} target="_blank" rel="noreferrer" aria-label={t.newTab} title={t.newTab}>
               ↗

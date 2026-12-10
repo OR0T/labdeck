@@ -181,6 +181,27 @@ test("with a mouse, the tabs over a document are a thin edge that opens while th
     expect(await shown()).toBe(true);
     await page.mouse.move(edge.x + edge.width / 2, edge.y + 400);
     await expect.poll(shown).toBe(false);
+
+    // The pin keeps them down, above the document, and stays chosen when the page comes again.
+    const pin = tabs.getByRole("button", { name: "탭 막대 고정 (자동 숨기기 끄기)" });
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 3);
+    await expect.poll(shown).toBe(true);
+    await pin.click();
+    await expect(pin).toHaveAttribute("aria-pressed", "true");
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 400);
+    await page.waitForTimeout(600);
+    expect(await shown()).toBe(true);
+    const under = page.locator('iframe[title="beta"]');
+    expect((await under.boundingBox())!.y).toBeGreaterThanOrEqual((await tabs.boundingBox())!.y + (await tabs.boundingBox())!.height - 1);
+    await page.reload();
+    await expect(page.frameLocator('iframe[title="beta"]').getByRole("heading", { name: "/work/beta" })).toBeVisible();
+    await expect(pin).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(shown).toBe(true);
+    // Taken out, they wait as an edge again.
+    await pin.click();
+    await expect(pin).toHaveAttribute("aria-pressed", "false");
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 400);
+    await expect.poll(shown).toBe(false);
   } finally {
     await context.close();
     for (const server of [one, two]) server.close();
