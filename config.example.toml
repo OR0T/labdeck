@@ -22,6 +22,10 @@
 # new program in place of this one and starts again. false keeps the installed one.
 # update = true
 
+# When the Papers screen opens and no Sunlight runs, labdeck installs it (or updates it) from its
+# site, lets labdeck's addresses frame it and starts it. false leaves Sunlight to you.
+# sunlight = true
+
 # Shared cloud pods, where a monitor leaves `pod*.json` scans (see README). Off unless set.
 # [pods]
 # dir = "/var/cache/xu"

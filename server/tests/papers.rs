@@ -357,3 +357,126 @@ async fn nothing_is_started_when_the_command_is_not_there() {
     assert_eq!(listed["can_start"], false);
     assert_eq!(client.post(app.url("/api/papers/reader/start")).send().await.unwrap().status(), 404);
 }
+
+/// A site laid out as Sunlight's, whose package puts in a `sunlight` that writes what it was asked
+/// into `mark`. `listed` is the SHA-256 the list gives, None for the package's own.
+fn sunlight_site(dir: &Path, mark: &Path, listed: Option<&str>) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let package = dir.join("sunlight-9.9.9-linux-x64");
+    put(&package.join("VERSION"), b"9.9.9");
+    let install = format!(
+        "#!/bin/sh\nmkdir -p \"$HOME/.local/bin\"\nprintf '#!/bin/sh\\necho \"$1\" > {}\\n' > \"$HOME/.local/bin/sunlight\"\nchmod 755 \"$HOME/.local/bin/sunlight\"\n",
+        mark.display()
+    );
+    put(&package.join("install.sh"), install.as_bytes());
+    std::fs::set_permissions(package.join("install.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let file = "sunlight-9.9.9-linux-x64.tar.gz";
+    assert!(Command::new("tar").current_dir(dir).args(["-czf", file, "sunlight-9.9.9-linux-x64"]).status().unwrap().success());
+    let summed = Command::new("sha256sum").arg(dir.join(file)).output().unwrap();
+    let own = String::from_utf8_lossy(&summed.stdout).split_whitespace().next().unwrap().to_string();
+    put(&dir.join("linux.json"), format!("{{\"version\": \"9.9.9\", \"file\": \"{file}\", \"sha256\": \"{}\"}}\n", listed.unwrap_or(&own)).as_bytes());
+    format!("file://{}", dir.display())
+}
+
+async fn listed(client: &reqwest::Client, app: &TestApp) -> Value {
+    client.get(app.url("/api/papers")).send().await.unwrap().json().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_missing_sunlight_is_installed_set_up_for_frames_and_started() {
+    let (home, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mark = home.path().join("asked");
+    let site = sunlight_site(place.path(), &mark, None);
+    let account = home.path().to_path_buf();
+    let app = common::spawn_app_with(|config| {
+        config.account = account;
+        config.sunlight_site = Some(site);
+    })
+    .await;
+    let client = app.login().await;
+    assert_eq!(listed(&client, &app).await["can_start"], true);
+    assert_eq!(client.post(app.url("/api/papers/reader/start")).send().await.unwrap().status(), 200);
+    for _ in 0..200 {
+        if std::fs::read_to_string(&mark).is_ok_and(|written| !written.trim().is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&mark).unwrap().trim(), "start");
+    let config = std::fs::read_to_string(home.path().join(".local/share/sunlight/config.ini")).unwrap();
+    assert_eq!(config, format!("frame_ancestors=http://localhost:{0} http://labdeck.localhost:{0} http://127.0.0.1:{0}\n", app.port));
+    let after = listed(&client, &app).await;
+    assert_eq!(after["preparing"], Value::Null);
+    assert_eq!(after["setup_error"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_sunlight_that_cannot_be_installed_says_why() {
+    let (home, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mark = home.path().join("asked");
+    let site = sunlight_site(place.path(), &mark, Some(&"0".repeat(64)));
+    let account = home.path().to_path_buf();
+    let app = common::spawn_app_with(|config| {
+        config.account = account;
+        config.sunlight_site = Some(site);
+    })
+    .await;
+    let client = app.login().await;
+    assert_eq!(client.post(app.url("/api/papers/reader/start")).send().await.unwrap().status(), 200);
+    let mut after = listed(&client, &app).await;
+    for _ in 0..200 {
+        if !after["setup_error"].is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        after = listed(&client, &app).await;
+    }
+    assert!(after["setup_error"].as_str().unwrap().contains("SHA-256"), "{after}");
+    assert_eq!(after["can_start"], true);
+    assert!(!mark.exists());
+}
+
+/// A running Sunlight that signs a browser in and lets only another page frame it.
+async fn framing_reader(home: &Path) -> u16 {
+    put(&home.join(".local/share/sunlight/data/session.json"), br#"{"token": "secret"}"#);
+    serve(
+        Router::new()
+            .route("/api/launch-code", post(|| async { Json(json!({"url": "http://s1.localhost:9/?code=x", "home": "http://s1.localhost:9/"})) }))
+            .route("/", axum::routing::get(|| async { ([("content-security-policy", "frame-ancestors http://elsewhere.example")], "page") })),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_running_sunlight_that_does_not_let_labdeck_frame_it_gets_the_line_for_its_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let reader = framing_reader(home.path()).await;
+    let account = home.path().to_path_buf();
+    let app = common::spawn_app_with(|config| {
+        config.account = account;
+        config.sunlight_site = Some("file:///nowhere".into());
+    })
+    .await;
+    let client = app.login().await;
+    running(&app, "sunlight-server", reader);
+    let opened: Value = client.post(app.url("/api/papers/reader/launch")).json(&json!({"port": reader, "path": "/"})).send().await.unwrap().json().await.unwrap();
+    let ours = [format!("http://localhost:{}", app.port), format!("http://labdeck.localhost:{}", app.port), format!("http://127.0.0.1:{}", app.port)];
+    assert_eq!(opened["frames"], json!(["http://elsewhere.example"]));
+    assert_eq!(opened["after_restart"], json!(ours));
+    let config = std::fs::read_to_string(home.path().join(".local/share/sunlight/config.ini")).unwrap();
+    assert_eq!(config, format!("frame_ancestors={}\n", ours.join(" ")));
+}
+
+#[tokio::test]
+async fn sunlight_left_to_the_user_is_not_set_up_for_frames() {
+    let home = tempfile::tempdir().unwrap();
+    let reader = framing_reader(home.path()).await;
+    let account = home.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = account).await;
+    let client = app.login().await;
+    running(&app, "sunlight-server", reader);
+    let opened: Value = client.post(app.url("/api/papers/reader/launch")).json(&json!({"port": reader, "path": "/"})).send().await.unwrap().json().await.unwrap();
+    assert_eq!(opened["after_restart"], json!([]));
+    assert!(!home.path().join(".local/share/sunlight/config.ini").exists());
+}

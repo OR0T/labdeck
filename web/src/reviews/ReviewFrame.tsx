@@ -8,6 +8,7 @@ import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
 import { ReviewTabs } from "./ReviewTabs";
 import { PinTabs, usePinnedTabs } from "../session/PinTabs";
+import type { Library } from "../papers/Papers";
 import "./reviews.css";
 
 const t = strings.reviews;
@@ -34,6 +35,8 @@ export default function ReviewFrame() {
   const reader = params.get("from") === "papers";
   const [reach, setReach] = useState<"checking" | "starting" | "opening" | "yes" | "no" | "failed" | "unlisted" | "tab">("checking");
   const [why, setWhy] = useState("");
+  /** labdeck has let this address frame the reader, which takes it when it starts again. */
+  const [restart, setRestart] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   /** Counts the checks, so an answer for an earlier one is dropped. */
   const round = useRef(0);
@@ -88,11 +91,14 @@ export default function ReviewFrame() {
     // only where its pages say this one may hold them (Sunlight's frame_ancestors): the relay
     // signs it in there. Anywhere else it is opened in a tab of its own.
     const open = () =>
-      api.post<{ url: string; frames?: string[] }>("/api/papers/reader/launch", { port, path }).then(
-        ({ frames }) => {
+      api.post<{ url: string; frames?: string[]; after_restart?: string[] }>("/api/papers/reader/launch", { port, path }).then(
+        ({ frames, after_restart }) => {
           if (mine !== round.current) return;
           if (relays(window.location.hostname) && frames?.includes(window.location.origin)) void ask(80);
-          else setReach("tab");
+          else {
+            setRestart(!!after_restart?.includes(window.location.origin));
+            setReach("tab");
+          }
         },
         (error) => {
           if (mine !== round.current) return;
@@ -111,9 +117,18 @@ export default function ReviewFrame() {
         if (mine !== round.current) return;
         listed().then((there) => {
           if (mine !== round.current) return;
-          if (there) void open();
-          else if (left > 1) look(left - 1);
-          else none();
+          if (there) return void open();
+          // labdeck may install or update Sunlight before it starts it: that is waited for as
+          // long as it goes on, and a failed install says why.
+          api.get<Library>("/api/papers").then((library) => {
+            if (mine !== round.current) return;
+            if (library.setup_error) {
+              setWhy(strings.papers.installFailed(library.setup_error));
+              setReach("failed");
+            } else if (library.preparing) look(left);
+            else if (left > 1) look(left - 1);
+            else none();
+          }, none);
         }, none);
       }, 1000);
     listed().then((there) => {
@@ -201,12 +216,18 @@ export default function ReviewFrame() {
           <code>
             ssh -L {port}:127.0.0.1:{port} …
           </code>
-          {relays(window.location.hostname) && (
-            <>
-              <p>{t.frameHint}</p>
-              <code>frame_ancestors={window.location.origin}</code>
-            </>
-          )}
+          {relays(window.location.hostname) &&
+            (restart ? (
+              <>
+                <p>{t.frameRestart}</p>
+                <code>sunlight restart</code>
+              </>
+            ) : (
+              <>
+                <p>{t.frameHint}</p>
+                <code>frame_ancestors={window.location.origin}</code>
+              </>
+            ))}
         </div>
       )}
       {reach === "starting" && (

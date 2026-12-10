@@ -29,6 +29,8 @@ export class Lab {
   readonly dir = mkdtempSync(join(tmpdir(), "labdeck-e2e-"));
   readonly socket = `labdeck-e2e-${process.pid}-${counter++}`;
   port = 0;
+  /** More of the server's environment, for a test that needs it. */
+  env: Record<string, string> = {};
   private server?: ChildProcess;
 
   get url() {
@@ -67,7 +69,7 @@ export class Lab {
         "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir, "--pods-dir", join(this.dir, "pods"),
       ],
       // Its own home, so the file browser never starts in the real one.
-      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi(), LABDECK_AGY: "", LABDECK_CLOUDFLARED: this.fakeTunnel() } },
+      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi(), LABDECK_AGY: "", LABDECK_CLOUDFLARED: this.fakeTunnel(), ...this.env } },
     );
     for (let attempt = 0; attempt < 100; attempt++) {
       try {

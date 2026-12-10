@@ -124,7 +124,7 @@ scripts/install.sh --cron     # the same, and start again after every reboot
 
 | Option | Effect |
 |---|---|
-| `--sunlight` | also install [Sunlight](#sunlight) |
+| `--sunlight` | also install [Sunlight](#sunlight) now, instead of when the Papers screen first opens |
 | `--port N` | use another port (default: the settings file's, else 8770) |
 | `--prefix DIR` | install somewhere else |
 | `--no-start` | build and copy only |
@@ -384,25 +384,29 @@ A PDF opened from the Files (파일) screen is shown the same way, without handw
 ### Sunlight
 
 [Sunlight](https://suffier1.github.io/sunlight/#linux) adds translation, summaries and questions
-about a paper, using the Claude Code, Codex or Gemini signed in on the server. Install its Linux
-release once:
+about a paper, using the Claude Code, Codex or Gemini signed in on the server. You need not install
+it: when the Papers screen opens and no Sunlight runs, labdeck sets it up and starts it.
 
-```
-scripts/sunlight.sh
-```
-
-(`scripts/install.sh --sunlight` does the same.) The script downloads the package the Sunlight
-site lists, checks its SHA-256 and runs its installer: the program goes to
-`~/.local/opt/sunlight`, its command to `~/.local/bin/sunlight` and its library to
-`~/.local/share/sunlight`. If Sunlight is already there, it runs `sunlight update`. Sunlight also
-tells you itself when a new version is out.
-
-To open Sunlight inside labdeck's window, allow labdeck's addresses in
-`~/.local/share/sunlight/config.ini` (Sunlight 1.8.10 or later) and run `sunlight restart`:
+- No Sunlight on the account: labdeck downloads the package the Sunlight site lists, checks its
+  SHA-256 and runs its installer (`scripts/sunlight.sh`, built into labdeck). The program goes to
+  `~/.local/opt/sunlight`, its command to `~/.local/bin/sunlight` and its library to
+  `~/.local/share/sunlight`. This takes a minute or two the first time; if it fails, the screen
+  says why and the next opening tries again.
+- Sunlight installed but not running: labdeck runs `sunlight update` first. A running Sunlight is
+  never updated or restarted by labdeck; Sunlight tells you itself when a new version is out.
+- Either way, labdeck adds its own addresses to `frame_ancestors` in
+  `~/.local/share/sunlight/config.ini`, so Sunlight opens inside labdeck's window. A Sunlight that
+  was already running takes them when it starts again (`sunlight restart`), and its window says so.
 
 ```
 frame_ancestors=http://localhost:8770 http://labdeck.localhost:8770 http://127.0.0.1:8770
 ```
+
+Sunlight installed for every user (`/usr/local/bin/sunlight`) is started as it is. To install
+Sunlight before the first opening, run `scripts/sunlight.sh` (or `scripts/install.sh --sunlight`).
+`sunlight = false` in the settings file leaves Sunlight entirely to you. What labdeck cannot do for
+you is sign in the AI tools Sunlight uses: do that once in a terminal on the server
+(`claude auth login`, `codex login --device-auth`, or Gemini).
 
 Sunlight only answers its own account and requests carrying the secret it writes at each start.
 labdeck runs as the same account, reads that secret, and signs Sunlight in through its relay. At an
@@ -525,8 +529,8 @@ labdeck brings other people's tools onto one screen.
   slide review servers labdeck lists and opens. They run as their own programs; labdeck talks to
   them over HTTP.
 - [Sunlight](https://github.com/suffier1/sunlight) by Won: the paper reader labdeck sends PDFs to.
-  It is its author's program and not part of this repository; `scripts/sunlight.sh` installs the
-  release its author publishes.
+  It is its author's program and not part of this repository or of labdeck's releases; labdeck
+  installs the release its author publishes, from its author's site.
 
 Report problems with one of these tools to its own project.
 

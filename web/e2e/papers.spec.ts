@@ -449,6 +449,20 @@ test("the papers screen starts Sunlight when none runs", async ({ lab, signedIn:
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
+test("a Sunlight labdeck cannot install says why on the papers screen", async ({ lab, signedIn: page }) => {
+  // A site that lists a package it does not have.
+  const site = join(lab.home, "site");
+  mkdirSync(site, { recursive: true });
+  writeFileSync(join(site, "linux.json"), `{"version": "9.9.9", "file": "sunlight-9.9.9-linux-x64.tar.gz", "sha256": "${"0".repeat(64)}"}\n`);
+  lab.env = { SUNLIGHT_SITE: `file://${site}` };
+  lab.stopServer();
+  await lab.start();
+  shelve(lab, "paper.pdf");
+  await page.goto(`${lab.url}/papers`);
+  await expect(page.getByRole("status")).toHaveText(/^Sunlight를 설치하지 못했습니다: .+이 화면을 다시 열면 다시 설치합니다\.$/);
+  expect(existsSync(join(lab.home, ".local/bin/sunlight"))).toBe(false);
+});
+
 test("a Sunlight window that finds none running starts it, and opens once it listens", async ({ lab, signedIn: page }) => {
   const mark = join(lab.home, "started");
   const script = join(lab.home, "fake-sunlight");

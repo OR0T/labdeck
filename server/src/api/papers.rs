@@ -14,7 +14,7 @@ use crate::app::AppState;
 use crate::auth::Authed;
 use crate::error::{ApiError, Body};
 use crate::tools::{at, fill};
-use crate::{papers, reviews};
+use crate::{papers, reviews, sunlight};
 
 const NOTES_LIMIT: usize = 16 * 1024 * 1024;
 /// What Sunlight itself accepts.
@@ -82,7 +82,16 @@ async fn launch(State(state): State<AppState>, Authed(_): Authed, Body(wanted): 
         Some(site) if site.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b)) => reviews::frame_ancestors(port, site, &secret).await.unwrap_or_default(),
         _ => Vec::new(),
     };
-    Ok(Json(json!({"url": url, "port": port, "frames": frames})))
+    // A running Sunlight that does not let labdeck frame it: the line is written for its next
+    // start, and the screen says to restart it.
+    let mut after_restart = Vec::new();
+    if tool.name == "sunlight" && state.config.sunlight_site.is_some() {
+        let missing: Vec<String> = sunlight::origins(state.config.port).into_iter().filter(|origin| !frames.contains(origin)).collect();
+        if !missing.is_empty() && sunlight::allow_frames(&state.config.account, state.config.port).is_ok() {
+            after_restart = missing;
+        }
+    }
+    Ok(Json(json!({"url": url, "port": port, "frames": frames, "after_restart": after_restart})))
 }
 
 #[derive(Deserialize)]
@@ -113,8 +122,15 @@ async fn list(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<V
             paper.reader_id = paper.path.to_str().and_then(|path| sent.get(path)).cloned();
         }
     }
-    let can_start = reader.is_none() && startable(&state).is_some();
-    Ok(Json(json!({"folder": folder, "papers": found, "reader": reader.map(|(_, port)| port), "can_start": can_start})))
+    let can_start = reader.is_none() && (startable(&state).is_some() || sets_up_sunlight(&state).is_some());
+    // What labdeck is doing to Sunlight before it starts it, or why it could not install it.
+    let (preparing, setup_error) = match sunlight::phase(&state.config.account) {
+        Some(sunlight::Phase::Installing) => (Some("install"), None),
+        Some(sunlight::Phase::Updating) => (Some("update"), None),
+        Some(sunlight::Phase::Failed(why)) => (None, Some(why)),
+        None => (None, None),
+    };
+    Ok(Json(json!({"folder": folder, "papers": found, "reader": reader.map(|(_, port)| port), "can_start": can_start, "preparing": preparing, "setup_error": setup_error})))
 }
 
 async fn notes(State(state): State<AppState>, Authed(_): Authed, Query(target): Query<Target>) -> Result<Json<Value>, ApiError> {
@@ -158,37 +174,47 @@ async fn save(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
     save_notes(papers::notes_file(&pdf), sent).await
 }
 
-/// The reader tool that labdeck could start now: none runs, and its program is there.
+/// The reader tool that labdeck could start now: none runs, and its program is there. Where
+/// labdeck sets Sunlight up, one installed for every user is started where the administrator put it.
 fn startable(state: &AppState) -> Option<(crate::tools::Start, PathBuf)> {
     state.tools.iter().filter(|tool| tool.send.is_some()).find_map(|tool| {
         let start = tool.start.clone()?;
         let command = match start.command.strip_prefix("~/") {
-            Some(rest) => crate::config::home().join(rest),
+            Some(rest) => state.config.account.join(rest),
             None => PathBuf::from(&start.command),
         };
-        command.is_file().then_some((start, command))
+        let shared = (tool.name == "sunlight" && state.config.sunlight_site.is_some()).then(|| PathBuf::from(sunlight::SYSTEM));
+        let command = std::iter::once(command).chain(shared).find(|command| command.is_file())?;
+        Some((start, command))
     })
 }
 
-/// When the reader was last started, so a second press while it comes up starts no second one.
-static STARTED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// Where labdeck takes Sunlight from when it is to set it up here: the setting allows it, and
+/// Sunlight is a tool labdeck starts.
+fn sets_up_sunlight(state: &AppState) -> Option<String> {
+    let site = state.config.sunlight_site.clone()?;
+    state.tools.iter().any(|tool| tool.name == "sunlight" && tool.send.is_some() && tool.start.is_some()).then_some(site)
+}
+
+/// When each reader program was last started, so a second press while it comes up starts no
+/// second one.
+static STARTED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::time::Instant>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 const START_WAIT: Duration = Duration::from_secs(20);
 
-/// Starts the reader tool, on its own: it goes on when labdeck restarts.
-async fn start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
-    if !reviews::readers(state.config.clone(), state.tools.clone()).await.is_empty() {
-        return Ok(Json(json!({"started": false})));
-    }
-    let Some((start, command)) = startable(&state) else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no_reader", "시작할 수 있는 리더가 없습니다."));
-    };
-    let mut last = STARTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if last.is_some_and(|at| at.elapsed() < START_WAIT) {
-        return Ok(Json(json!({"started": false})));
-    }
+fn started_lately(command: &std::path::Path) -> bool {
+    let last = STARTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    last.get(command).is_some_and(|at| at.elapsed() < START_WAIT)
+}
+
+/// Starts the reader program on its own, so it goes on when labdeck restarts.
+fn run_start(start: &crate::tools::Start, command: &std::path::Path) -> bool {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
-    let mut program = std::process::Command::new(&command);
+    let mut last = STARTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if last.get(command).is_some_and(|at| at.elapsed() < START_WAIT) {
+        return true;
+    }
+    let mut program = std::process::Command::new(command);
     program.args(&start.args).envs(&start.env).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Some(folder) = command.parent() {
         program.current_dir(folder);
@@ -200,12 +226,47 @@ async fn start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<
             Ok(())
         });
     }
-    let mut child = program.spawn().map_err(|_| ApiError::internal("리더를 시작하지 못했습니다."))?;
-    *last = Some(std::time::Instant::now());
+    let Ok(mut child) = program.spawn() else { return false };
+    last.insert(command.to_path_buf(), std::time::Instant::now());
     // Waited for, so it leaves no dead process behind when it ends.
     std::thread::spawn(move || {
         let _ = child.wait();
     });
+    true
+}
+
+/// Starts the reader tool, on its own: it goes on when labdeck restarts.
+async fn start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
+    if !reviews::readers(state.config.clone(), state.tools.clone()).await.is_empty() {
+        return Ok(Json(json!({"started": false})));
+    }
+    let installed = startable(&state);
+    if installed.as_ref().is_some_and(|(_, command)| started_lately(command)) {
+        return Ok(Json(json!({"started": false})));
+    }
+    // Sunlight is installed first when it is not, or brought up to date, which takes a while:
+    // the screen looks until it listens, or until the list says why it could not be installed.
+    if let Some(site) = sets_up_sunlight(&state) {
+        let home = state.config.account.clone();
+        if !sunlight::begin(&home) {
+            return Ok(Json(json!({"started": false})));
+        }
+        let port = state.config.port;
+        std::thread::spawn(move || {
+            if sunlight::prepare(&home, port, &site) {
+                if let Some((start, command)) = startable(&state) {
+                    run_start(&start, &command);
+                }
+            }
+        });
+        return Ok(Json(json!({"started": true})));
+    }
+    let Some((start, command)) = installed else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no_reader", "시작할 수 있는 리더가 없습니다."));
+    };
+    if !run_start(&start, &command) {
+        return Err(ApiError::internal("리더를 시작하지 못했습니다."));
+    }
     Ok(Json(json!({"started": true})))
 }
 

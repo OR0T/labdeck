@@ -40,6 +40,9 @@ pub struct Config {
     pub cloudflared: Option<PathBuf>,
     /// Whether the supervisor takes new releases by itself.
     pub update: bool,
+    /// Where Sunlight's Linux release is taken from when the papers screen finds none, and whether
+    /// labdeck sets Sunlight up at all; None leaves it to the user.
+    pub sunlight_site: Option<String>,
     /// How often an open WebSocket is pinged.
     pub ping: std::time::Duration,
     /// The longest a tool's tunnel is waited for until its name can be found.
@@ -112,6 +115,8 @@ pub struct Settings {
     pub cloudflared: Option<String>,
     /// Whether new releases are taken by themselves; true unless set false.
     pub update: Option<bool>,
+    /// Whether labdeck installs Sunlight and sets it up for its frames; true unless set false.
+    pub sunlight: Option<bool>,
     pub pods: Option<PodSettings>,
 }
 
@@ -153,6 +158,22 @@ pub struct Given {
 
 pub const PORT: u16 = 8770;
 
+pub const SUNLIGHT_SITE: &str = "https://suffier1.github.io/sunlight";
+
+/// Sunlight's site, or `SUNLIGHT_SITE` when that is set. None when the file says `sunlight =
+/// false`, and, unless `SUNLIGHT_SITE` names one, where releases are not taken: off x86-64 Linux
+/// and in a build of a checkout, whose tests download nothing.
+fn sunlight_site(set: Option<bool>) -> Option<String> {
+    if set == Some(false) {
+        return None;
+    }
+    if let Some(site) = std::env::var("SUNLIGHT_SITE").ok().filter(|site| !site.is_empty()) {
+        return Some(site);
+    }
+    let program = std::env::current_exe().ok()?;
+    crate::update::ruled_out(&program).is_none().then(|| SUNLIGHT_SITE.to_string())
+}
+
 /// A path as written in the file: `~` is the account's home.
 fn path(written: &str, home: &std::path::Path) -> PathBuf {
     match written.strip_prefix('~') {
@@ -184,6 +205,7 @@ pub fn build(given: Given, set: &Settings, home: &std::path::Path) -> Config {
         agy: find_agy(set.agy.as_deref()),
         cloudflared: find_cloudflared(set.cloudflared.as_deref()),
         update: set.update.unwrap_or(true),
+        sunlight_site: sunlight_site(set.sunlight),
         public_host: public_host.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_ascii_lowercase),
         gpu_wait: GPU_WAIT,
         // The system disk and the account's own; one on the file system of an earlier one is

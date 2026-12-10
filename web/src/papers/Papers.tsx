@@ -29,6 +29,10 @@ export interface Library {
   reader: number | null;
   /** None runs, and labdeck can start one. */
   can_start: boolean;
+  /** What labdeck does to Sunlight before it starts it: installs it, or brings it up to date. */
+  preparing?: "install" | "update" | null;
+  /** Why labdeck could not install Sunlight. */
+  setup_error?: string | null;
 }
 
 export const readerPath = (path: string) => `/papers/view?path=${encodeURIComponent(path)}`;
@@ -78,8 +82,9 @@ export default function Papers() {
           (found) => {
             if (over) return;
             setLibrary(found);
-            if (found.reader || tries <= 1) setStarting(false);
-            else wait(tries - 1);
+            if (found.reader || found.setup_error || tries <= 1) setStarting(false);
+            // An install takes longer than a start, and is waited for as long as it goes on.
+            else wait(found.preparing ? tries : tries - 1);
           },
           () => !over && setStarting(false),
         );
@@ -129,7 +134,12 @@ export default function Papers() {
       </header>
       {starting && !library?.reader && (
         <p className="starting" role="status">
-          {t.starting}
+          {library?.preparing === "install" ? t.installing : t.starting}
+        </p>
+      )}
+      {!starting && !library?.reader && library?.setup_error && (
+        <p className="starting" role="status">
+          {t.installFailed(library.setup_error)}
         </p>
       )}
       <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => onSearch(e.target.value)} />
