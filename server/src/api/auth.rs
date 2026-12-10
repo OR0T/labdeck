@@ -69,16 +69,18 @@ fn sign_in(state: &AppState, headers: &HeaderMap, remember: bool) -> Result<Resp
     Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, session_cookie(&token, remember, crate::guard::outside(state, headers)))]).into_response())
 }
 
+/// Argon2 takes about 19 MB per operation, so hashes and checks run one at a time.
+static ARGON2_TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
 async fn hash(password: String) -> Result<String, ApiError> {
+    let _turn = ARGON2_TURN.acquire().await;
     tokio::task::spawn_blocking(move || auth::hash_password(&password))
         .await
         .map_err(|_| ApiError::internal("비밀번호를 처리하지 못했습니다."))
 }
 
 async fn verify(password: String, stored: String) -> bool {
-    // Argon2 takes about 19 MB per check, so checks run one at a time.
-    static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _turn = ONE_AT_A_TIME.acquire().await;
+    let _turn = ARGON2_TURN.acquire().await;
     tokio::task::spawn_blocking(move || auth::verify_password(&password, &stored)).await.unwrap_or(false)
 }
 
