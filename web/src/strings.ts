@@ -239,6 +239,7 @@ export const strings = {
     compiling: "컴파일 중",
     none: "띄워 둔 페이지가 없습니다. Claude Code에서 tex-mcp나 html-mcp를 시작하면 여기에 나옵니다.",
     newTab: "새 탭에서 열기",
+    pinTabs: "탭 막대 고정 (자동 숨기기 끄기)",
     forward: (port: number) => `이 기기에서 포트 ${port}에 닿지 않습니다. 이 포트도 전달해야 열 수 있습니다.`,
     orOnePort: "아래 주소로 접속하면 이 포트를 전달하지 않아도 됩니다.",
     again: "다시 확인",

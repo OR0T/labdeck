@@ -97,7 +97,7 @@
 /* The rows have width to spare and little height, so a tab is wide enough to hit at a glance. */
 .tab {
   flex: none;
-  min-width: 88px;
+  min-width: 120px;
   justify-content: center;
   min-height: var(--tap);
   padding: 0 20px;
