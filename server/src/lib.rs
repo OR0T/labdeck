@@ -15,6 +15,7 @@ pub mod papers;
 pub mod relay;
 pub mod reviews;
 pub mod store;
+pub mod sunlight;
 pub mod supervise;
 pub mod term;
 pub mod tools;
