@@ -7,13 +7,18 @@
 //! `:<remote_port>` back to `:<local_port>` on response `Location` headers, while streaming
 //! HTTP bodies and upgraded WebSockets concurrently without buffering whole payloads.
 
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinHandle;
 
+const MAX_CONNS: usize = 256;
+const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub struct PortProxy {
-    shutdown: Option<oneshot::Sender<()>>,
+    shutdown: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
 
@@ -28,35 +33,37 @@ impl PortProxy {
             .map_err(|e| format!("failed to bind 127.0.0.1:{local_port}: {e}"))?;
         let listener_v6 = TcpListener::bind(("::1", local_port)).await.ok();
 
-        let (tx, mut rx) = oneshot::channel::<()>();
+        let (tx, mut rx) = watch::channel(false);
+        let permits = Arc::new(Semaphore::new(MAX_CONNS));
         let task = tokio::spawn(async move {
             loop {
                 tokio::select! {
-                    _ = &mut rx => break,
+                    _ = rx.changed() => break,
                     res = listener_v4.accept() => {
                         if let Ok((stream, _)) = res {
-                            tokio::spawn(handle_conn(stream, local_port, upstream_port, remote_port));
+                            if let Ok(permit) = Arc::clone(&permits).try_acquire_owned() {
+                                let conn_rx = rx.clone();
+                                tokio::spawn(handle_conn(stream, local_port, upstream_port, remote_port, conn_rx, permit));
+                            }
                         }
                     }
                     res = accept_optional(&listener_v6) => {
                         if let Some(Ok((stream, _))) = res {
-                            tokio::spawn(handle_conn(stream, local_port, upstream_port, remote_port));
+                            if let Ok(permit) = Arc::clone(&permits).try_acquire_owned() {
+                                let conn_rx = rx.clone();
+                                tokio::spawn(handle_conn(stream, local_port, upstream_port, remote_port, conn_rx, permit));
+                            }
                         }
                     }
                 }
             }
         });
 
-        Ok(Self {
-            shutdown: Some(tx),
-            task,
-        })
+        Ok(Self { shutdown: tx, task })
     }
 
-    pub fn stop(mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
-        }
+    pub fn stop(self) {
+        let _ = self.shutdown.send(true);
         self.task.abort();
     }
 }
@@ -75,8 +82,15 @@ async fn handle_conn(
     local_port: u16,
     upstream_port: u16,
     remote_port: u16,
+    mut shutdown: watch::Receiver<bool>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
 ) {
-    let Ok(upstream) = TcpStream::connect(("127.0.0.1", upstream_port)).await else {
+    let Ok(Ok(upstream)) = tokio::time::timeout(
+        Duration::from_secs(5),
+        TcpStream::connect(("127.0.0.1", upstream_port)),
+    )
+    .await
+    else {
         let _ = client
             .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;
@@ -87,32 +101,45 @@ async fn handle_conn(
     let (mut upstream_read, mut upstream_write) = upstream.into_split();
 
     let c2u = async {
-        let mut req_buf = Vec::with_capacity(4096);
-        let mut chunk = [0u8; 4096];
-        let header_end = loop {
-            match client_read.read(&mut chunk).await {
-                Ok(0) => return,
-                Ok(n) => {
-                    req_buf.extend_from_slice(&chunk[..n]);
-                    if let Some(pos) = find_header_end(&req_buf) {
-                        break pos;
-                    }
-                    if req_buf.len() > 64 * 1024 {
-                        break req_buf.len();
+        // Scope header buffers so they are freed before entering long-lived streaming/WebSocket copy.
+        let ok = {
+            let mut req_buf = Vec::with_capacity(4096);
+            let mut chunk = [0u8; 4096];
+            let head_read = tokio::time::timeout(HEAD_TIMEOUT, async {
+                loop {
+                    match client_read.read(&mut chunk).await {
+                        Ok(0) => return None,
+                        Ok(n) => {
+                            req_buf.extend_from_slice(&chunk[..n]);
+                            if let Some(pos) = find_header_end(&req_buf) {
+                                return Some(pos);
+                            }
+                            if req_buf.len() > 64 * 1024 {
+                                return Some(req_buf.len());
+                            }
+                        }
+                        Err(_) => return None,
                     }
                 }
-                Err(_) => return,
+            })
+            .await;
+            let Ok(Some(header_end)) = head_read else {
+                return;
+            };
+
+            let (rewritten_req, _is_upgrade) =
+                rewrite_request_head(&req_buf[..header_end], local_port, remote_port);
+            if upstream_write.write_all(&rewritten_req).await.is_err() {
+                false
+            } else if header_end < req_buf.len()
+                && upstream_write.write_all(&req_buf[header_end..]).await.is_err()
+            {
+                false
+            } else {
+                true
             }
         };
-
-        let (rewritten_req, _is_upgrade) =
-            rewrite_request_head(&req_buf[..header_end], local_port, remote_port);
-        if upstream_write.write_all(&rewritten_req).await.is_err() {
-            return;
-        }
-        if header_end < req_buf.len()
-            && upstream_write.write_all(&req_buf[header_end..]).await.is_err()
-        {
+        if !ok {
             return;
         }
 
@@ -121,37 +148,50 @@ async fn handle_conn(
     };
 
     let u2c = async {
-        let mut resp_buf = Vec::with_capacity(4096);
-        let mut chunk = [0u8; 4096];
-        let resp_end = loop {
-            match upstream_read.read(&mut chunk).await {
-                Ok(0) => {
-                    if !resp_buf.is_empty() {
-                        let _ = client_write.write_all(&resp_buf).await;
+        let ok = {
+            let mut resp_buf = Vec::with_capacity(4096);
+            let mut chunk = [0u8; 4096];
+            let head_read = tokio::time::timeout(HEAD_TIMEOUT, async {
+                loop {
+                    match upstream_read.read(&mut chunk).await {
+                        Ok(0) => {
+                            if !resp_buf.is_empty() {
+                                let _ = client_write.write_all(&resp_buf).await;
+                            }
+                            let _ = client_write.shutdown().await;
+                            return None;
+                        }
+                        Ok(n) => {
+                            resp_buf.extend_from_slice(&chunk[..n]);
+                            if let Some(pos) = find_header_end(&resp_buf) {
+                                return Some(pos);
+                            }
+                            if resp_buf.len() > 64 * 1024 {
+                                return Some(resp_buf.len());
+                            }
+                        }
+                        Err(_) => return None,
                     }
-                    let _ = client_write.shutdown().await;
-                    return;
                 }
-                Ok(n) => {
-                    resp_buf.extend_from_slice(&chunk[..n]);
-                    if let Some(pos) = find_header_end(&resp_buf) {
-                        break pos;
-                    }
-                    if resp_buf.len() > 64 * 1024 {
-                        break resp_buf.len();
-                    }
-                }
-                Err(_) => return,
+            })
+            .await;
+            let Ok(Some(resp_end)) = head_read else {
+                return;
+            };
+
+            let rewritten_resp =
+                rewrite_response_head(&resp_buf[..resp_end], local_port, remote_port);
+            if client_write.write_all(&rewritten_resp).await.is_err() {
+                false
+            } else if resp_end < resp_buf.len()
+                && client_write.write_all(&resp_buf[resp_end..]).await.is_err()
+            {
+                false
+            } else {
+                true
             }
         };
-
-        let rewritten_resp = rewrite_response_head(&resp_buf[..resp_end], local_port, remote_port);
-        if client_write.write_all(&rewritten_resp).await.is_err() {
-            return;
-        }
-        if resp_end < resp_buf.len()
-            && client_write.write_all(&resp_buf[resp_end..]).await.is_err()
-        {
+        if !ok {
             return;
         }
 
@@ -159,7 +199,10 @@ async fn handle_conn(
         let _ = client_write.shutdown().await;
     };
 
-    let _ = tokio::join!(c2u, u2c);
+    tokio::select! {
+        _ = async { tokio::join!(c2u, u2c) } => {}
+        _ = shutdown.changed() => {}
+    }
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
@@ -370,5 +413,37 @@ mod tests {
 
         server.await.unwrap();
         proxy.stop();
+    }
+
+    #[tokio::test]
+    async fn stop_cancels_inflight_connection() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+
+        let local_probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let local_port = local_probe.local_addr().unwrap().port();
+        drop(local_probe);
+
+        let proxy = PortProxy::start(local_port, upstream_port, 8770).await.unwrap();
+
+        let accept_task = tokio::spawn(async move {
+            let (_sock, _) = upstream.accept().await.unwrap();
+            // Hold upstream open indefinitely without responding.
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+
+        let mut client = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        client
+            .write_all(format!("GET / HTTP/1.1\r\nHost: localhost:{local_port}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+
+        proxy.stop();
+
+        // Client read should see EOF promptly once proxy stops.
+        let mut buf = [0u8; 64];
+        let res = tokio::time::timeout(Duration::from_secs(2), client.read(&mut buf)).await;
+        assert!(matches!(res, Ok(Ok(0)) | Ok(Err(_))));
+        accept_task.abort();
     }
 }

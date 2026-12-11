@@ -88,6 +88,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   useEffect(() => {
     if (!connected) return;
     let stale = false;
+    folds.clear();
     setThread(emptyThread());
     setStatus("loading");
     before.current = null;

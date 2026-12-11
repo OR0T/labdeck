@@ -1,6 +1,7 @@
 use crate::proxy::PortProxy;
 use crate::ssh_config::{read_default_ssh_hosts, SshHost};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::net::TcpListener;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -386,7 +387,7 @@ async fn run_supervisor(
                 },
             );
 
-            let mut check_interval = tokio::time::interval(Duration::from_secs(3));
+            let mut check_interval = tokio::time::interval(Duration::from_secs(5));
             check_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             // Consume immediate first tick
             check_interval.tick().await;
@@ -624,7 +625,7 @@ async fn run_supervisor(
             }
         };
 
-        let stderr_lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let stderr_lines = Arc::new(Mutex::new(VecDeque::<String>::with_capacity(12)));
         if let Some(stderr) = child.stderr.take() {
             let buf = Arc::clone(&stderr_lines);
             tokio::spawn(async move {
@@ -634,9 +635,9 @@ async fn run_supervisor(
                     if !trimmed.is_empty() {
                         let mut guard = buf.lock().unwrap();
                         if guard.len() >= 12 {
-                            guard.remove(0);
+                            guard.pop_front();
                         }
-                        guard.push(trimmed.to_string());
+                        guard.push_back(trimmed.to_string());
                     }
                 }
             });
@@ -659,7 +660,7 @@ async fn run_supervisor(
                         if lines.is_empty() {
                             None
                         } else {
-                            Some(lines.join("\n"))
+                            Some(lines.iter().cloned().collect::<Vec<_>>().join("\n"))
                         }
                     };
                     let exit_desc = match status {

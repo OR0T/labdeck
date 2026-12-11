@@ -8,7 +8,7 @@ use config::{load_config, save_config, AppConfig, DEFAULT_REMOTE_PORT};
 use serde::Serialize;
 use ssh_config::{read_default_ssh_hosts, SshHost};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -366,12 +366,12 @@ pub fn run() {
                 .unwrap_or_else(|_| PathBuf::from("."));
             let initial_cfg = load_config(&config_dir);
 
-            let state_holder: Arc<Mutex<Option<Arc<AppState>>>> = Arc::new(Mutex::new(None));
+            let state_holder: Arc<Mutex<Weak<AppState>>> = Arc::new(Mutex::new(Weak::new()));
             let holder_for_cb = Arc::clone(&state_holder);
             let app_for_cb = handle.clone();
 
             let tunnel = TunnelManager::new(Arc::new(move |snap| {
-                let maybe_state = holder_for_cb.lock().unwrap().clone();
+                let maybe_state = holder_for_cb.lock().unwrap().upgrade();
                 if let Some(state) = maybe_state {
                     handle_tunnel_change(&app_for_cb, &state, snap);
                 }
@@ -385,7 +385,7 @@ pub fn run() {
                 loaded_url: Mutex::new(None),
                 status_menu_item: Mutex::new(None),
             });
-            *state_holder.lock().unwrap() = Some(Arc::clone(&state));
+            *state_holder.lock().unwrap() = Arc::downgrade(&state);
             app.manage(Arc::clone(&state));
 
             let menu = build_app_menu(&handle, &state)?;

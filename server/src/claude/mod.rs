@@ -27,16 +27,25 @@ pub struct Info {
     pub since: i64,
 }
 
+const MAX_TAILS: usize = 128;
+
 struct Cached {
     len: u64,
     modified: i64,
     last: Last,
+    accessed: u64,
+}
+
+#[derive(Default)]
+struct TailCache {
+    clock: u64,
+    entries: HashMap<PathBuf, Cached>,
 }
 
 #[derive(Default)]
 pub struct Claude {
-    /// The last item of each transcript, kept until the file changes.
-    tails: Mutex<HashMap<PathBuf, Cached>>,
+    /// The last item of each transcript, kept until the file changes, bounded by LRU.
+    tails: Mutex<TailCache>,
     /// What the latest look at each pane found.
     panes: Mutex<HashMap<PaneId, Info>>,
 }
@@ -59,18 +68,31 @@ impl Claude {
             return (Last { kind: LastKind::Nothing, summary: String::new() }, 0);
         };
         let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-        let mut tails = self.tails.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(cached) = tails.get(path) {
-            if cached.len == meta.len() && cached.modified == modified {
-                return (cached.last.clone(), modified);
+        let len = meta.len();
+        {
+            let mut tails = self.tails.lock().unwrap_or_else(|p| p.into_inner());
+            let tick = tails.clock.wrapping_add(1);
+            if let Some(cached) = tails.entries.get_mut(path) {
+                if cached.len == len && cached.modified == modified {
+                    cached.accessed = tick;
+                    let last = cached.last.clone();
+                    tails.clock = tick;
+                    return (last, modified);
+                }
             }
         }
+        // Read outside the cache lock so concurrent panes do not stall on one transcript.
         let items = transcript::read_tail(path, None, 1).map(|page| page.items).unwrap_or_default();
         let last = status::last_of(&items);
-        tails.insert(path.clone(), Cached { len: meta.len(), modified, last: last.clone() });
-        if tails.len() > 256 {
-            tails.retain(|known, _| known.exists());
+        let mut tails = self.tails.lock().unwrap_or_else(|p| p.into_inner());
+        tails.clock = tails.clock.wrapping_add(1);
+        let tick = tails.clock;
+        if !tails.entries.contains_key(path) && tails.entries.len() >= MAX_TAILS {
+            if let Some(oldest) = tails.entries.iter().min_by_key(|(_, c)| c.accessed).map(|(k, _)| k.clone()) {
+                tails.entries.remove(&oldest);
+            }
         }
+        tails.entries.insert(path.clone(), Cached { len, modified, last: last.clone(), accessed: tick });
         (last, modified)
     }
 }

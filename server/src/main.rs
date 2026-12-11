@@ -249,7 +249,11 @@ fn serve(config: Config) -> Result<(), String> {
     let instance = config::prepare_state_dir(&config.state_dir)
         .map_err(|e| format!("cannot prepare {}: {e}", config.state_dir.display()))?;
     tracing_subscriber::fmt().with_writer(std::io::stderr).with_ansi(false).init();
+    // A single-user console does not benefit from spawning 64–128 worker threads on big servers;
+    // capping workers keeps thread stacks and allocator arenas small without hurting latency.
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
