@@ -110,7 +110,8 @@ struct Follow {
 }
 
 /// New conversation items of one watched pane, as a frame, if there are any.
-fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
+/// Runs file I/O on the blocking pool so async worker threads stay free.
+async fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
     let info = state.claude.info(&watched.pane)?;
     let path = info.located.transcript;
     let offset = match &watched.at {
@@ -120,12 +121,16 @@ fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
             // The pane went on with another session (after /clear or a resume): what the
             // app shows is the old one, so it is told to read again.
             let changed = watched.at.is_some();
-            let end = transcript::read_tail(&path, None, 0).map(|page| page.end).unwrap_or(0);
+            let reading = path.clone();
+            let end = tokio::task::spawn_blocking(move || transcript::read_tail(&reading, None, 0).map(|page| page.end).unwrap_or(0))
+                .await
+                .unwrap_or(0);
             watched.at = Some((path, end));
             return changed.then(|| json!({"type": "conversation", "pane": watched.pane, "reset": true, "items": []}).to_string());
         }
     };
-    let (items, next) = transcript::read_new(&path, offset).ok()?;
+    let reading = path.clone();
+    let (items, next) = tokio::task::spawn_blocking(move || transcript::read_new(&reading, offset)).await.ok()?.ok()?;
     watched.at = Some((path, next));
     if items.is_empty() {
         return None;
@@ -182,7 +187,7 @@ async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
                                     // Find its session now, so following starts from this moment.
                                     crate::claude::inspect(&state, &pane).await;
                                     let mut watched = Follow { pane, at: None };
-                                    follow(&state, &mut watched);
+                                    follow(&state, &mut watched).await;
                                     watching.push(watched);
                                 }
                             }
@@ -193,7 +198,7 @@ async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
             }
             _ = tick.tick(), if !watching.is_empty() => {
                 for watched in &mut watching {
-                    if let Some(frame) = follow(&state, watched) {
+                    if let Some(frame) = follow(&state, watched).await {
                         if socket.send(Message::Text(frame.into())).await.is_err() {
                             return;
                         }

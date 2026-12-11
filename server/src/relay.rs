@@ -260,7 +260,11 @@ async fn signed_in(state: &AppState, tool: &Tool, port: u16) -> Option<(String, 
             if !site.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b)) {
                 return None;
             }
-            state.relay.sites.lock().unwrap().insert(port, (site.clone(), now));
+            let mut sites = state.relay.sites.lock().unwrap();
+            if sites.len() >= 32 {
+                sites.retain(|_, (_, at)| now - *at < SITE_KEPT);
+            }
+            sites.insert(port, (site.clone(), now));
             site
         }
     };
