@@ -25,6 +25,8 @@ export interface Review {
   port: number;
   folder: string | null;
   items: Item[];
+  /** The account whose page it is, when another's shared it with the user. */
+  owner?: string;
 }
 
 /** The tables of the list, in the order they are shown; the title also goes with each document's name,
@@ -161,6 +163,7 @@ export default function Reviews() {
                     <td className="review-state">
                       <span className={item?.busy ? "review-busy" : "review-on"}>{item?.busy ? t.compiling : t.on}</span>
                       {item && item.open > 0 && <span className="review-tag">{t.open(item.open)}</span>}
+                      {review.owner && <span className="review-tag review-shared">{t.shared(review.owner)}</span>}
                     </td>
                   </tr>
                 );

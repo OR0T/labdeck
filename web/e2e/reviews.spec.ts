@@ -310,3 +310,20 @@ test("what a tool's page keeps in its browser storage is there again after a rel
     server.close();
   }
 });
+
+test("a page shared with you names its owner and opens like your own", async ({ lab, signedIn: page }) => {
+  const server = await fakePaper();
+  try {
+    const port = (server.address() as AddressInfo).port;
+    // Another account's page: labdeck cannot read its sockets, only that it listens.
+    lab.review(100, "tex-mcp", port, process.getuid!() + 1);
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/reviews`);
+    const row = page.getByRole("region", { name: "TeX (tex-mcp)" }).getByTestId("review");
+    await expect(row).toContainText("의 페이지, 공유받음");
+    await row.getByRole("link").click();
+    await expect(page.frameLocator('iframe[title="fusion cell"]').getByRole("heading", { name: "가짜 논문 검토 화면" })).toBeVisible();
+  } finally {
+    server.close();
+  }
+});

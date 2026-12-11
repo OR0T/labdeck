@@ -409,3 +409,27 @@ async fn a_tools_local_storage_is_kept_by_labdeck_for_that_tool_whatever_its_por
     assert_eq!(elsewhere.status(), 403);
     assert!(script(again).await.contains(r#""split":"0.6""#));
 }
+
+#[tokio::test]
+async fn the_relay_reaches_a_shared_page() {
+    // Another account's page, which answers the review list as tex-mcp's does.
+    let router = Router::new()
+        .route("/paper", get(|| async { Json(json!({"main_file": "main.tex", "watch_dir": "/home/kim/paper", "compiling": false, "comments": {"open": 0}, "sections": []})) }))
+        .route("/hello", get(|| async { "from kim's page" }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    let other = unsafe { libc::getuid() } + 1;
+    let proc_dir = app.proc_dir.path();
+    put(&proc_dir.join("100/stat"), "100 (tex-mcp) S 1 100 100 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n");
+    put(&proc_dir.join("100/status"), &format!("Name:\ttex-mcp\nUid:\t{other}\t{other}\t{other}\t{other}\n"));
+    let line = format!("   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {other}        0 11 1 0000000000000000 100 0 0 10 0\n");
+    put(&proc_dir.join("net/tcp"), &format!("head\n{line}"));
+    // The Reviews screen lists it first, as it does before a page is opened.
+    assert_eq!(signed.get(app.url("/api/reviews")).send().await.unwrap().status(), 200);
+    let host = open(&app, &signed, port).await;
+    let got = bare().get(app.url("/hello")).header("host", &host).send().await.unwrap();
+    assert_eq!((got.status().as_u16(), got.text().await.unwrap().as_str()), (200, "from kim's page"));
+}
