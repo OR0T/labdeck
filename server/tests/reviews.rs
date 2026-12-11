@@ -338,3 +338,57 @@ async fn a_server_whose_config_file_is_gone_is_left_out() {
     let names: Vec<_> = found.as_array().unwrap().iter().map(|review| review["items"][0]["name"].as_str().unwrap().to_string()).collect();
     assert_eq!(names, ["live.tex"]);
 }
+
+/// A tex-mcp page of another account's, answering /paper with this status.
+async fn page_of_another(status: u16) -> u16 {
+    serve(Router::new().route(
+        "/paper",
+        get(move || async move {
+            let body = Json(json!({"main_file": "main.tex", "watch_dir": "/home/kim/paper", "compiling": false,
+                                   "comments": {"open": 2, "resolved": 0, "archived": 0, "stale": 0}, "sections": []}));
+            (axum::http::StatusCode::from_u16(status).unwrap(), body)
+        }),
+    ))
+    .await
+}
+
+#[tokio::test]
+async fn another_accounts_shared_page_is_listed_with_its_owner() {
+    let shared = page_of_another(200).await;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    // Another account's fd folder cannot be read, so only its listening socket and its
+    // program's name say a page may be there.
+    program(proc_dir, 100, "tex-mcp", me() + 1, &[]);
+    sockets(proc_dir, &[socket(LOOPBACK, shared, "0A", me() + 1, 11)]);
+    let found = reviews(&app, &client).await;
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found[0]["port"], shared);
+    assert_eq!(found[0]["owner"], labdeck::machine::processes::user_name(me() + 1));
+    assert_eq!(found[0]["items"][0]["open"], 2);
+}
+
+#[tokio::test]
+async fn another_accounts_page_that_answers_403_is_left_out() {
+    let closed = page_of_another(403).await;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "tex-mcp", me() + 1, &[]);
+    sockets(proc_dir, &[socket(LOOPBACK, closed, "0A", me() + 1, 11)]);
+    assert_eq!(reviews(&app, &client).await, json!([]));
+}
+
+#[tokio::test]
+async fn a_port_of_another_account_that_is_no_tool_is_left_out() {
+    let other = serve(Router::new().route("/", get(|| async { "hello" }))).await;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "tex-mcp", me() + 1, &[]);
+    // And an account that runs no review tool is not asked at all.
+    program(proc_dir, 200, "python", me() + 2, &[]);
+    sockets(proc_dir, &[socket(LOOPBACK, other, "0A", me() + 1, 11), socket(LOOPBACK, other, "0A", me() + 2, 12)]);
+    assert_eq!(reviews(&app, &client).await, json!([]));
+}

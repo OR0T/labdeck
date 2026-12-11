@@ -236,6 +236,7 @@ export const strings = {
     on: "켜짐",
     port: (port: number) => `포트 ${port}`,
     open: (count: number) => `댓글 ${count}`,
+    shared: (owner: string) => `${owner}의 페이지, 공유받음`,
     compiling: "컴파일 중",
     none: "띄워 둔 페이지가 없습니다. Claude Code에서 tex-mcp나 html-mcp를 시작하면 여기에 나옵니다.",
     newTab: "새 탭에서 열기",

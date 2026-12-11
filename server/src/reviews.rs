@@ -3,6 +3,12 @@
 //! Each is a program of the user's listening on its own loopback port. They are found
 //! through `/proc` and asked for a short summary the way their description says; labdeck
 //! does not start, stop or relay them.
+//!
+//! A review page of another account's is listed too when it is shared with the user: its
+//! server then answers the user's connections and refuses others with 403. Another
+//! account's `/proc/<pid>/fd` cannot be read, so its pages are found by the uid of the
+//! listening sockets of an account that runs a review tool, and each such port is asked as
+//! that tool; one that does not answer as the tool is left out.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -43,7 +49,17 @@ struct Kept {
 /// The items of the tools whose description says to remember them, by port. Listing can
 /// make a tool work (html-mcp-web checks layouts), so it is not asked on every request.
 #[derive(Default)]
-pub struct Projects(tokio::sync::Mutex<HashMap<u16, Kept>>);
+pub struct Projects(tokio::sync::Mutex<HashMap<u16, Kept>>, std::sync::Mutex<HashMap<u16, (usize, i64)>>);
+
+/// How long a page of another account's, once listed, may be relayed without listing again.
+const SHARED_KEPT: i64 = 600;
+
+impl Projects {
+    /// The tool of the page of another account's that was last listed on `port`, if lately.
+    pub fn shared_at(&self, port: u16, now: i64) -> Option<usize> {
+        self.1.lock().unwrap().get(&port).filter(|(_, at)| now - at < SHARED_KEPT).map(|(tool, _)| *tool)
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Review {
@@ -53,6 +69,9 @@ pub struct Review {
     pub port: u16,
     pub folder: Option<String>,
     pub items: Vec<Item>,
+    /// The account whose page it is, when it is another's that is shared with the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -68,19 +87,46 @@ pub struct Item {
     pub path: String,
 }
 
-/// The user's listening loopback sockets: inode to port.
-fn listening(proc_dir: &Path, me: u32) -> HashMap<u64, u16> {
+/// Every listening loopback socket: its inode, port and the uid that holds it.
+fn listening_all(proc_dir: &Path) -> Vec<(u64, u16, u32)> {
     let text = std::fs::read_to_string(proc_dir.join("net/tcp")).unwrap_or_default();
     text.lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
             let (address, port) = f.get(1)?.split_once(':')?;
-            if address != LOOPBACK || *f.get(3)? != LISTENING || f.get(7)?.parse::<u32>().ok()? != me {
+            if address != LOOPBACK || *f.get(3)? != LISTENING {
                 return None;
             }
-            Some((f.get(9)?.parse().ok()?, u16::from_str_radix(port, 16).ok()?))
+            Some((f.get(9)?.parse().ok()?, u16::from_str_radix(port, 16).ok()?, f.get(7)?.parse().ok()?))
         })
         .collect()
+}
+
+/// The user's listening loopback sockets: inode to port.
+fn listening(proc_dir: &Path, me: u32) -> HashMap<u64, u16> {
+    listening_all(proc_dir).into_iter().filter(|(_, _, uid)| *uid == me).map(|(inode, port, _)| (inode, port)).collect()
+}
+
+/// The ports where a review page of another account's may be: for each account but the
+/// user's that runs a tool with a list, each of its listening loopback ports, with the tool
+/// and the account. Whether a page is there, and shared, is learned only by asking.
+fn others(config: &Config, tools: &[Tool]) -> Vec<(usize, u16, u32)> {
+    // SAFETY: getuid has no preconditions.
+    let me = unsafe { libc::getuid() };
+    let mut running: Vec<(u32, usize)> = processes::read(&config.proc_dir)
+        .into_iter()
+        .filter(|process| process.uid != me)
+        .filter_map(|process| Some((process.uid, tools.iter().position(|tool| tool.list.is_some() && tool.commands.contains(&process.comm))?)))
+        .collect();
+    running.sort_unstable();
+    running.dedup();
+    let mut found: Vec<(usize, u16, u32)> = listening_all(&config.proc_dir)
+        .into_iter()
+        .flat_map(|(_, port, uid)| running.iter().filter(move |(runs, _)| *runs == uid).map(move |(_, tool)| (*tool, port, uid)))
+        .collect();
+    found.sort_by_key(|(tool, port, _)| (*port, *tool));
+    found.dedup();
+    found
 }
 
 /// The inodes of the sockets a process holds.
@@ -241,8 +287,10 @@ async fn entries(list: &List, port: u16, secret: &str) -> Option<(Option<String>
     Some((folder, entries, left_over))
 }
 
-async fn describe(tool: Tool, secret: String, port: u16, projects: Arc<Projects>, now: i64) -> Option<Review> {
-    let mut review = Review { tool: tool.name.clone(), title: tool.title.clone(), kind: tool.kind.clone(), port, folder: None, items: Vec::new() };
+/// The review on `port`. For a page of another account's (`owner`), one that does not answer
+/// its list as the tool does, or refuses the user, is none.
+async fn describe(tool: Tool, secret: String, port: u16, projects: Arc<Projects>, now: i64, owner: Option<String>) -> Option<Review> {
+    let mut review = Review { tool: tool.name.clone(), title: tool.title.clone(), kind: tool.kind.clone(), port, folder: None, items: Vec::new(), owner };
     let Some(list) = &tool.list else { return Some(review) };
     let kept = {
         let kept = projects.0.lock().await;
@@ -253,7 +301,9 @@ async fn describe(tool: Tool, secret: String, port: u16, projects: Arc<Projects>
     let (folder, entries) = match kept {
         Some(kept) => kept,
         None => {
-            let Some((folder, entries, left_over)) = entries(list, port, &secret).await else { return Some(review) };
+            let Some((folder, entries, left_over)) = entries(list, port, &secret).await else {
+                return review.owner.is_none().then_some(review);
+            };
             if left_over {
                 return None;
             }
@@ -291,14 +341,30 @@ pub async fn readers(config: Arc<Config>, tools: Arc<Vec<Tool>>) -> Vec<(Tool, u
 pub async fn list(config: Arc<Config>, tools: Arc<Vec<Tool>>, projects: Arc<Projects>, now: i64) -> Vec<Review> {
     let listed = tools.clone();
     let home = config.account.clone();
-    let found = tokio::task::spawn_blocking(move || find(&config, &listed)).await.unwrap_or_default();
-    projects.0.lock().await.retain(|port, _| found.iter().any(|(_, found)| found == port));
-    let asked: Vec<_> = found.into_iter().map(|(tool, port)| tokio::spawn(describe(tools[tool].clone(), tools[tool].secret(&home), port, projects.clone(), now))).collect();
-    let mut reviews = Vec::new();
-    for task in asked {
+    let (found, shared) = tokio::task::spawn_blocking(move || (find(&config, &listed), others(&config, &listed))).await.unwrap_or_default();
+    projects.0.lock().await.retain(|port, _| found.iter().any(|(_, found)| found == port) || shared.iter().any(|(_, found, _)| found == port));
+    let mut asked: Vec<_> = found
+        .iter()
+        .map(|&(tool, port)| (tool, tokio::spawn(describe(tools[tool].clone(), tools[tool].secret(&home), port, projects.clone(), now, None))))
+        .collect();
+    // Another account's page gets none of the user's secrets.
+    asked.extend(shared.iter().filter(|(_, port, _)| !found.iter().any(|(_, mine)| mine == port)).map(|&(tool, port, uid)| {
+        (tool, tokio::spawn(describe(tools[tool].clone(), String::new(), port, projects.clone(), now, Some(processes::user_name(uid)))))
+    }));
+    let mut reviews: Vec<Review> = Vec::new();
+    let mut relayed = HashMap::new();
+    for (tool, task) in asked {
         if let Ok(Some(review)) = task.await {
+            if reviews.iter().any(|listed| listed.port == review.port) {
+                continue;
+            }
+            if review.owner.is_some() {
+                relayed.insert(review.port, (tool, now));
+            }
             reviews.push(review);
         }
     }
+    *projects.1.lock().unwrap() = relayed;
+    reviews.sort_by_key(|review| review.port);
     reviews
 }

@@ -174,8 +174,8 @@ export class Lab {
   }
 
   /** A review server (tex-mcp or html-mcp) of mine, listening on a loopback port. */
-  review(pid: number, comm: "tex-mcp" | "html-mcp" | "sunlight" | "sunlight-server", port: number) {
-    this.process({ pid, comm });
+  review(pid: number, comm: "tex-mcp" | "html-mcp" | "sunlight" | "sunlight-server", port: number, uid = process.getuid!()) {
+    this.process({ pid, comm, uid });
     const inode = 5000 + pid;
     mkdirSync(join(this.procDir, String(pid), "fd"), { recursive: true });
     symlinkSync(`socket:[${inode}]`, join(this.procDir, String(pid), "fd", "3"));
@@ -183,7 +183,7 @@ export class Lab {
     const hex = port.toString(16).toUpperCase().padStart(4, "0");
     appendFileSync(
       join(this.procDir, "net", "tcp"),
-      `   0: 0100007F:${hex} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  ${process.getuid!()}        0 ${inode} 1 0000000000000000 100 0 0 10 0\n`,
+      `   0: 0100007F:${hex} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  ${uid}        0 ${inode} 1 0000000000000000 100 0 0 10 0\n`,
     );
   }
 

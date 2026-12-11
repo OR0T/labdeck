@@ -97,13 +97,14 @@ async fn tool_at(state: &AppState, port: u16) -> Option<usize> {
     {
         let kept = state.relay.ports.lock().unwrap();
         if let Some((_, ports)) = kept.as_ref().filter(|(at, _)| now - at < PORTS_KEPT) {
-            return at(ports);
+            return at(ports).or_else(|| state.reviews.shared_at(port, now));
         }
     }
     let ports = running(state).await;
     let found = at(&ports);
     *state.relay.ports.lock().unwrap() = Some((now, ports));
-    found
+    // A page of another account's that the Reviews screen listed as shared with the user.
+    found.or_else(|| state.reviews.shared_at(port, now))
 }
 
 #[derive(Deserialize)]
@@ -121,7 +122,8 @@ fn pass(state: &AppState, device: i64, port: u16) -> Option<String> {
 
 /// The name under which this device reaches one tool through the relay.
 async fn open(State(state): State<AppState>, Authed(device): Authed, headers: axum::http::HeaderMap, JsonBody(wanted): JsonBody<Wanted>) -> Result<Json<Value>, ApiError> {
-    if !running(&state).await.iter().any(|(_, port)| *port == wanted.port) {
+    let mine = running(&state).await.iter().any(|(_, port)| *port == wanted.port);
+    if !mine && state.reviews.shared_at(wanted.port, state.clock.now()).is_none() {
         return Err(ApiError::not_found("이 포트에는 돌고 있는 도구가 없습니다."));
     }
     // A tool that accepts nothing would only show an error inside the frame.
