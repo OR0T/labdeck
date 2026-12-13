@@ -247,6 +247,11 @@ export const say = {
   tool: (id: string, name: string, input: unknown) => record("assistant", [{ type: "tool_use", id, name, input }]),
   result: (id: string, text: string, error = false) =>
     record("user", [{ type: "tool_result", tool_use_id: id, content: text, is_error: error }]),
+  /** The answer to a question, with the answers Claude Code keeps beside it. */
+  answer: (id: string, answers: Record<string, string>) => {
+    const answered = JSON.parse(record("user", [{ type: "tool_result", tool_use_id: id, content: "Your questions have been answered." }]));
+    return JSON.stringify({ ...answered, toolUseResult: { questions: [], answers } });
+  },
   question: (id: string, text: string, options: string[]) =>
     record("assistant", [
       {

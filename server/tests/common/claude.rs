@@ -46,6 +46,13 @@ pub fn question(uuid: &str, id: &str, text: &str) -> String {
     tool_use(uuid, id, "AskUserQuestion", input)
 }
 
+/// The answer to an AskUserQuestion, with the answers Claude Code keeps beside it.
+pub fn answer(uuid: &str, id: &str, answers: Value) -> String {
+    let mut record: Value = serde_json::from_str(&tool_result(uuid, id, "Your questions have been answered.", false)).unwrap();
+    record["toolUseResult"] = json!({"questions": [], "answers": answers});
+    record.to_string()
+}
+
 pub fn append(path: &Path, text: &str) {
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
     file.write_all(text.as_bytes()).unwrap();
