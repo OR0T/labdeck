@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/panes/{pane}/conversation/image", get(image))
         .route("/api/panes/{pane}/message", post(message))
         .route("/api/panes/{pane}/keys", post(keys))
+        .route("/api/panes/{pane}/menu", get(menu).post(answer))
         .route("/api/panes/{pane}/mode", get(mode))
         .route("/api/panes/{pane}/commands", get(commands))
 }
@@ -144,6 +145,61 @@ async fn keys(
     }
     ops::send_key(&state.tmux, &pane, key).await.map_err(tmux_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn screen_menu(state: &AppState, pane: &PaneId) -> Result<Option<claude::menu::Menu>, ApiError> {
+    let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
+    Ok(claude::menu::parse(&screen))
+}
+
+/// The menu Claude Code waits on in this pane, read off its screen; null when there is none.
+async fn menu(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>) -> Result<Json<Value>, ApiError> {
+    if claude::inspect(&state, &pane).await.is_none() {
+        return Ok(Json(json!({"menu": null})));
+    }
+    Ok(Json(json!({"menu": screen_menu(&state, &pane).await?})))
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    number: Option<u32>,
+    label: Option<String>,
+    #[serde(default)]
+    next: bool,
+}
+
+/// Takes a choice of the menu on screen: its number, sent only while that number still
+/// carries the label the app showed, so a tap made on an older screen never lands on another
+/// choice; or, with `next`, the → that leaves a check-box question. Gives the menu after it.
+async fn answer(
+    State(state): State<AppState>,
+    Authed(_): Authed,
+    Path(pane): Path<PaneId>,
+    Body(body): Body<Answer>,
+) -> Result<Json<Value>, ApiError> {
+    agent(&state, &pane).await?;
+    let moved = || ApiError::conflict("needs_terminal", "화면의 선택지가 바뀌었습니다. 터미널에서 확인해 주세요.");
+    let _one = state.answering.lock().await;
+    let shown = screen_menu(&state, &pane).await?.ok_or_else(moved)?;
+    let key = if body.next {
+        if !shown.next {
+            return Err(moved());
+        }
+        "Right".to_string()
+    } else {
+        let (Some(number), Some(label)) = (body.number, body.label.as_deref()) else {
+            return Err(ApiError::bad_request("bad_choice", "고를 번호와 이름이 없습니다."));
+        };
+        let choice = shown.choices.iter().find(|c| c.number == number && c.label == label).ok_or_else(moved)?;
+        if choice.typed || number > 9 {
+            return Err(ApiError::conflict("needs_terminal", "이 선택지는 터미널에서 답해 주세요."));
+        }
+        number.to_string()
+    };
+    ops::send_key(&state.tmux, &pane, &key).await.map_err(tmux_error)?;
+    // Claude Code redraws a moment after the key.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    Ok(Json(json!({"menu": screen_menu(&state, &pane).await?})))
 }
 
 /// The mode Claude Code shows under its input box; none where no Claude Code runs.

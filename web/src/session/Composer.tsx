@@ -6,6 +6,7 @@ import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { fitsAttachment } from "./attach";
 import { currentHeights, enterSends } from "./enter";
+import { MenuSheet } from "./MenuSheet";
 import { complete, rank, slashToken, type SlashCommand, type SlashToken } from "./slash";
 
 const t = strings.chat;
@@ -147,17 +148,8 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
     void send();
   }
 
-  // Text pasted into a menu would be taken as an answer, so a waiting menu is answered in the terminal.
-  if (state === "question" || state === "permission") {
-    return (
-      <div className="composer waiting">
-        <span>{t.waitingNote}</span>
-        <button className="btn primary" onClick={onOpenTerminal}>
-          {t.answerInTerminal}
-        </button>
-      </div>
-    );
-  }
+  // Text pasted into a menu would be taken as an answer, so a waiting menu is answered by its choices.
+  if (state === "question" || state === "permission") return <MenuSheet pane={pane} onOpenTerminal={onOpenTerminal} />;
 
   return (
     <div className="composer">
