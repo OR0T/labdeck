@@ -103,6 +103,37 @@
   min-width: 64px;
   text-align: right;
 }
+/* A session row: one line, or two when Claude Code is in it, the second its last line. */
+.dense-row .row-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.dense-row.with-agent {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 2px;
+  height: auto;
+  min-height: 52px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+.dense-row .row-line {
+  font-size: 13px;
+  color: var(--muted);
+}
+.dense-row .row-top .dot + .meta,
+.dense-row .row-top .name + .meta {
+  margin-left: auto;
+}
+.dense-row .state.question,
+.dense-row .state.permission {
+  color: var(--waiting);
+  font-weight: 600;
+}
 .search {
   width: 100%;
   min-height: 44px;
