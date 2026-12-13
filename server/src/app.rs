@@ -38,6 +38,8 @@ pub struct AppState {
     pub doors: Arc<crate::doors::Doors>,
     /// Held while a paper is on its way to the reader tool: one at a time.
     pub sending: Arc<tokio::sync::Mutex<()>>,
+    /// Held while a choice is checked against the screen and sent: one tap at a time.
+    pub answering: Arc<tokio::sync::Mutex<()>>,
     /// Bumped whenever a device is signed out, so its open sockets find out at once.
     pub sign_outs: tokio::sync::watch::Sender<u64>,
 }
@@ -62,6 +64,7 @@ impl AppState {
             outside: Arc::default(),
             doors: Arc::default(),
             sending: Arc::default(),
+            answering: Arc::default(),
             tools: Arc::new(crate::tools::load(&config.tools_dir)),
             sign_outs: tokio::sync::watch::Sender::new(0),
             terminals: Arc::new(Registry::new(tmux.clone())),

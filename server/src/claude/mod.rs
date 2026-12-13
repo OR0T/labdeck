@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod locate;
+pub mod menu;
 pub mod status;
 pub mod transcript;
 
