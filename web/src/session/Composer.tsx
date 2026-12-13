@@ -169,7 +169,7 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
           ))}
         </div>
       )}
-      <div className="composer-row">
+      <div className="composer-field" data-testid="composer-field">
         <textarea
           ref={box}
           rows={1}
@@ -183,28 +183,41 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
           onKeyDown={onKey}
           onBlur={() => setTimeout(() => setOffer(null), 150)}
         />
-        <button className="btn primary send" disabled={busy || !!attaching || !text.trim()} onClick={send}>
-          {t.send}
-        </button>
-      </div>
-      <div className="composer-keys">
-        <button onClick={() => key_("escape")}>{t.stop}</button>
-        {mode && t.modes[mode] ? (
-          <button className="composer-mode" data-mode={mode} aria-label={t.modeNow(t.modes[mode])} onClick={() => key_("shift-tab")}>
-            {t.modeShort} · {t.modes[mode]}
+        <div className="composer-bar">
+          <button className="composer-icon" aria-label={t.attach} disabled={!!attaching} onClick={() => picker.current?.click()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
           </button>
-        ) : (
-          <button onClick={() => key_("shift-tab")}>{t.mode}</button>
-        )}
-        <button disabled={!!attaching} onClick={() => picker.current?.click()}>
-          {t.attach}
-        </button>
-        <input ref={picker} className="visually-hidden" type="file" multiple aria-label={t.attachLabel} onChange={attach} />
-        {attaching && (
-          <span className="composer-note" role="status">
-            {t.attaching(attaching)}
-          </span>
-        )}
+          {mode && t.modes[mode] ? (
+            <button className="composer-mode" data-mode={mode} aria-label={t.modeNow(t.modes[mode])} onClick={() => key_("shift-tab")}>
+              {t.modeShort} · {t.modes[mode]}
+            </button>
+          ) : (
+            <button className="composer-mode" onClick={() => key_("shift-tab")}>
+              {t.mode}
+            </button>
+          )}
+          {attaching && (
+            <span className="composer-note ellipsis" role="status">
+              {t.attaching(attaching)}
+            </span>
+          )}
+          <input ref={picker} className="visually-hidden" type="file" multiple aria-label={t.attachLabel} onChange={attach} />
+          {/* Esc, while Claude works: as in the terminal, it stops the turn. */}
+          {state === "working" && (
+            <button className="composer-icon stop" aria-label={t.stop} onClick={() => key_("escape")}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="7" y="7" width="10" height="10" rx="2" />
+              </svg>
+            </button>
+          )}
+          <button className="send" aria-label={t.send} disabled={busy || !!attaching || !text.trim()} onClick={send}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 19V5M6 11l6-6 6 6" />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   );
