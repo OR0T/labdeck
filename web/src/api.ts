@@ -86,13 +86,15 @@ export type Item =
       kind: "question";
       prompts: { question: string; options: { label: string; description: string }[] }[];
       answered: boolean;
+      /** What was picked, by question, once answered. */
+      answers?: Record<string, string>;
     });
 
 /** A later addition to an item already shown: a tool's result, or a question being answered. */
 export interface ItemPatch {
   id: string;
   patch: true;
-  result: ToolResult;
+  result: ToolResult & { answers?: Record<string, string> };
   answered: true;
 }
 

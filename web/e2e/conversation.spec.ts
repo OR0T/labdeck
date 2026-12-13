@@ -173,6 +173,54 @@ test("a waiting question replaces the box with a way to the terminal", async ({ 
   await expect(page).toHaveURL(/view=term/);
 });
 
+test("an answered question shows what was picked, live and after a reload", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, say.user("진행"), say.question("q1", "어느 쪽으로 할까요?", ["A안", "B안"]));
+  await open(lab, page);
+  const card = page.getByTestId("item").filter({ hasText: "어느 쪽으로 할까요?" });
+  await expect(card).toBeVisible();
+  append(transcript, say.answer("q1", { "어느 쪽으로 할까요?": "B안" }));
+  await expect(card.getByText("답함 · B안")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("item").filter({ hasText: "어느 쪽으로 할까요?" }).getByText("답함 · B안")).toBeVisible();
+});
+
+test("finished tools in a row fold into one line that opens to each of them", async ({ lab, signedIn: page }) => {
+  append(
+    lab.claude("main:0.0"),
+    say.user("살펴봐"),
+    say.tool("t1", "Bash", { command: "ls" }),
+    say.result("t1", "a\nb"),
+    say.tool("t2", "Read", { file_path: "/work/proj/a.txt" }),
+    say.result("t2", "내용"),
+    say.tool("t3", "Grep", { pattern: "todo" }),
+    say.result("t3", "없음"),
+    say.tool("t4", "Bash", { command: "make" }),
+  );
+  await open(lab, page);
+  const group = page.getByRole("button", { name: /도구 3개/ });
+  await expect(group).toContainText("Bash, Read, Grep");
+  await expect(page.getByRole("button", { name: /Read/ }).filter({ hasNotText: "도구" })).toHaveCount(0);
+  // The one still running stays on its own row, with its spinner.
+  await expect(page.getByRole("button", { name: /make/ }).getByRole("img", { name: "실행 중" })).toBeVisible();
+  await group.click();
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: /a\.txt/ }).click();
+  await expect(page.getByText("내용")).toBeVisible();
+});
+
+test("a code block and a whole answer are copied with a tap", async ({ lab, signedIn: page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  append(lab.claude("main:0.0"), say.user("코드"), say.assistant("이렇게 합니다.\n\n```sh\nmake test\n```\n\n끝."));
+  await open(lab, page);
+  const answer = page.getByTestId("item").filter({ hasText: "이렇게 합니다." });
+  await answer.getByRole("button", { name: "코드 복사" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("make test\n");
+  await answer.getByRole("button", { name: "답변 복사" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("이렇게 합니다.\n\n```sh\nmake test\n```\n\n끝.");
+  await expect(answer.getByRole("status")).toHaveText("복사했습니다");
+});
+
 test("the stop and mode buttons send their keys", async ({ lab, signedIn: page }) => {
   append(lab.claude("main:0.0"), say.assistant("작업 중입니다."));
   lab.tmux("send-keys", "-t", "main:0.0", "cat -v", "Enter");

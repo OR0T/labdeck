@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, idPath, type AgentState, type Conversation as Page, type Item } from "../api";
+import { api, idPath, type AgentState, type Conversation as Page } from "../api";
 import { useEvents, useEventsClient } from "../events-context";
 import { strings } from "../strings";
 import { Composer } from "./Composer";
@@ -9,7 +9,9 @@ import { FoldContext } from "./items/Fold";
 import { PaneContext, PictureItem } from "./items/Picture";
 import { QuestionItem } from "./items/QuestionItem";
 import { ThinkingItem } from "./items/ThinkingItem";
+import { ToolGroupItem } from "./items/ToolGroupItem";
 import { ToolItem } from "./items/ToolItem";
+import { groupTools, rowHolds, type Row as RowItem } from "./toolGroups";
 import { UserItem } from "./items/UserItem";
 import { addNewer, addOlder, emptyThread, type Thread } from "./thread";
 import "./conversation.css";
@@ -44,7 +46,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   /** Set just before older items go in front: the row to keep where it is. */
   const anchor = useRef<{ id: string; gap: number } | null>(null);
   const folds = useMemo(() => new Map<string, boolean>(), []);
-  const items = thread.items;
+  const items = useMemo(() => groupTools(thread.items), [thread.items]);
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -119,7 +121,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     const el = list.current;
     if (!kept || !el) return;
     anchor.current = null;
-    const index = items.findIndex((item) => item.id === kept.id);
+    const index = items.findIndex((row) => rowHolds(row, kept.id));
     const offset = index < 0 ? undefined : virtualizer.getOffsetForIndex(index, "start");
     if (offset) el.scrollTop = offset[0] - kept.gap;
   }, [items, virtualizer]);
@@ -186,8 +188,10 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   );
 }
 
-function Row({ item }: { item: Item }) {
+function Row({ item }: { item: RowItem }) {
   switch (item.kind) {
+    case "tools":
+      return <ToolGroupItem group={item} />;
     case "user":
       return <UserItem text={item.text} />;
     case "assistant":
@@ -199,6 +203,6 @@ function Row({ item }: { item: Item }) {
     case "tool":
       return <ToolItem item={item} />;
     case "question":
-      return <QuestionItem prompts={item.prompts} answered={item.answered} />;
+      return <QuestionItem prompts={item.prompts} answered={item.answered} answers={item.answers} />;
   }
 }

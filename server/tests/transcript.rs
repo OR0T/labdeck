@@ -224,6 +224,18 @@ fn ask_user_question_becomes_question_item() {
 }
 
 #[test]
+fn an_answered_question_carries_the_answers() {
+    let (_dir, path) = file();
+    append_line(&path, &question("a1", "toolu_q", "같은 시드로 다시 돌릴까요?"));
+    let end = read_tail(&path, None, 10).unwrap().end;
+    append_line(&path, &answer("u1", "toolu_q", json!({"같은 시드로 다시 돌릴까요?": "아니오"})));
+    let answered = read_tail(&path, None, 10).unwrap();
+    assert_eq!(answered.items[0]["answers"], json!({"같은 시드로 다시 돌릴까요?": "아니오"}));
+    let (patches, _) = read_new(&path, end).unwrap();
+    assert_eq!(patches[0]["result"]["answers"], json!({"같은 시드로 다시 돌릴까요?": "아니오"}));
+}
+
+#[test]
 fn long_tool_results_and_inputs_are_truncated() {
     let (_dir, path) = file();
     append_line(&path, &tool_use("a1", "t1", "Write", json!({"file_path": "/big", "content": "가".repeat(50_000)})));

@@ -4,8 +4,8 @@ import { strings } from "../../strings";
 
 type Question = Extract<Item, { kind: "question" }>;
 
-/** What Claude asked, with its choices. Answering happens in the terminal. */
-export const QuestionItem = memo(function QuestionItem({ prompts, answered }: Pick<Question, "prompts" | "answered">) {
+/** What Claude asked, with its choices and, once answered, what was picked. */
+export const QuestionItem = memo(function QuestionItem({ prompts, answered, answers }: Pick<Question, "prompts" | "answered" | "answers">) {
   return (
     <div className={answered ? "item-question answered" : "item-question"}>
       {prompts.map((prompt, index) => (
@@ -19,9 +19,10 @@ export const QuestionItem = memo(function QuestionItem({ prompts, answered }: Pi
               </li>
             ))}
           </ul>
+          {answers?.[prompt.question] && <div className="q-done">{strings.chat.answeredWith(answers[prompt.question])}</div>}
         </div>
       ))}
-      {answered && <div className="q-done">{strings.chat.answered}</div>}
+      {answered && !prompts.some((prompt) => answers?.[prompt.question]) && <div className="q-done">{strings.chat.answered}</div>}
     </div>
   );
 });

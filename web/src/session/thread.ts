@@ -12,7 +12,7 @@ const isPatch = (entry: Item | ItemPatch): entry is ItemPatch => "patch" in entr
 
 function patched(item: Item, patch: ItemPatch): Item {
   if (item.kind === "tool") return { ...item, result: patch.result };
-  if (item.kind === "question") return { ...item, answered: true };
+  if (item.kind === "question") return { ...item, answered: true, answers: patch.result?.answers };
   return item;
 }
 

@@ -245,7 +245,12 @@ fn parse_line(line: &[u8], at: u64) -> Vec<Part> {
                         parts.push(Part::Item(json!({"id": format!("{uuid}:{index}"), "ts": ts, "kind": "image", "image": {"at": at, "block": index}})));
                     }
                     ("user", "tool_result") => {
-                        parts.push(Part::Result { tool: field("tool_use_id").to_string(), result: result_value(block, at, index) });
+                        let mut result = result_value(block, at, index);
+                        // What was picked on a question, by question: Claude Code keeps it beside the result.
+                        if let Some(answers) = record.get("toolUseResult").and_then(|r| r.get("answers")).filter(|a| a.is_object()) {
+                            result["answers"] = answers.clone();
+                        }
+                        parts.push(Part::Result { tool: field("tool_use_id").to_string(), result });
                     }
                     ("assistant", "text") if !field("text").trim().is_empty() => {
                         parts.push(text_item(index, "assistant", field("text").to_string()));
@@ -278,6 +283,9 @@ fn parse_line(line: &[u8], at: u64) -> Vec<Part> {
 fn attach(item: &mut Value, result: Value) {
     if item["kind"] == "question" {
         item["answered"] = json!(true);
+        if let Some(answers) = result.get("answers") {
+            item["answers"] = answers.clone();
+        }
     } else {
         item["result"] = result;
     }
