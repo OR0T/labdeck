@@ -221,6 +221,26 @@ test("a code block and a whole answer are copied with a tap", async ({ lab, sign
   await expect(answer.getByRole("status")).toHaveText("복사했습니다");
 });
 
+test("the composer is one field with its buttons inside it, and stop shows only while Claude works", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0", { status: "idle" });
+  append(transcript, say.user("안녕"), say.assistant("네."));
+  age(transcript, 60);
+  await open(lab, page);
+  const field = page.getByTestId("composer-field");
+  const inside = async (name: string) => {
+    const outer = (await field.boundingBox())!;
+    const inner = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
+    return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+  };
+  expect(await inside("보내기")).toBe(true);
+  expect(await inside("첨부")).toBe(true);
+  expect((await page.locator(".composer").boundingBox())!.height).toBeLessThanOrEqual(100);
+  await expect(page.getByRole("button", { name: "중단" })).toHaveCount(0);
+  lab.claude("main:0.0", { status: "busy" });
+  append(transcript, say.user("다음"));
+  await expect(page.getByRole("button", { name: "중단" })).toBeVisible();
+});
+
 test("the stop and mode buttons send their keys", async ({ lab, signedIn: page }) => {
   append(lab.claude("main:0.0"), say.assistant("작업 중입니다."));
   lab.tmux("send-keys", "-t", "main:0.0", "cat -v", "Enter");
