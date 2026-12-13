@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, ApiError, type Session } from "../api";
+import { api, ApiError, type Agent, type Session } from "../api";
 import { useEvents } from "../events-context";
 import { WaitingDot } from "../session/Dot";
 import { isWaiting, sessionPath } from "../session/select";
@@ -17,13 +17,32 @@ export function waitingAgent(session: Session) {
   return null;
 }
 
+/** The Claude Code a session's row speaks of: one waiting first, else the one in the pane last looked at, else the latest. */
+export function sessionAgent(session: Session): Agent | null {
+  const waiting = waitingAgent(session);
+  if (waiting) return waiting;
+  const active = session.windows.find((w) => w.active)?.panes.find((p) => p.active)?.agent;
+  if (active) return active;
+  let latest: Agent | null = null;
+  for (const window of session.windows) for (const pane of window.panes) if (pane.agent && (!latest || pane.agent.since > latest.since)) latest = pane.agent;
+  return latest;
+}
+
 export function SessionRow({ session }: { session: Session }) {
+  const agent = sessionAgent(session);
   return (
-    <Link className="dense-row" data-testid="session-row" to={sessionPath(session.name)}>
-      <span className="name ellipsis">{session.name}</span>
-      <WaitingDot agent={waitingAgent(session)} />
-      <span className="num meta">{t.windows(session.windows.length)}</span>
-      <span className="num meta when">{ago(session.activity)}</span>
+    <Link className={agent ? "dense-row with-agent" : "dense-row"} data-testid="session-row" to={sessionPath(session.name)}>
+      <span className="row-top">
+        <span className="name ellipsis">{session.name}</span>
+        <WaitingDot agent={agent} />
+        {agent ? (
+          <span className={`meta state ${agent.state}`}>{strings.state[agent.state]}</span>
+        ) : (
+          <span className="num meta">{t.windows(session.windows.length)}</span>
+        )}
+        <span className="num meta when">{ago(session.activity)}</span>
+      </span>
+      {agent?.summary && <span className="row-line ellipsis">{agent.summary}</span>}
     </Link>
   );
 }

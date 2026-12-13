@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { append, expect, say, test } from "./fixtures";
+import { age, append, expect, say, test } from "./fixtures";
 
 async function longPress(page: Page, target: Locator) {
   const box = (await target.boundingBox())!;
@@ -26,6 +26,21 @@ test("the session list is dense and searchable", async ({ lab, signedIn: page })
   await expect(rows.first()).toContainText("paper-draft");
   await rows.first().click();
   await expect(page).toHaveURL(/\/s\/paper-draft/);
+});
+
+test("a session with Claude in it says its state and its last line", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-session", "-d", "-s", "asking", "-n", "w", "/bin/sh");
+  const done = lab.claude("main:0.0", { status: "idle" });
+  append(done, say.user("정리해 줘"), say.assistant("표를 정리했습니다. 세 줄로 줄였습니다."));
+  age(done, 60);
+  append(lab.claude("asking:0.0", { pid: 4343 }), say.question("q1", "어느 표부터 할까요?", ["첫째", "둘째"]));
+  await page.goto(`${lab.url}/sessions`);
+  const main = page.getByTestId("session-row").filter({ hasText: "main" });
+  await expect(main).toContainText("끝남");
+  await expect(main).toContainText("표를 정리했습니다. 세 줄로 줄였습니다.");
+  const asking = page.getByTestId("session-row").filter({ hasText: "asking" });
+  await expect(asking).toContainText("답을 기다림");
+  await expect(asking).toContainText("어느 표부터 할까요?");
 });
 
 test("window and pane rows hide when there is only one", async ({ lab, signedIn: page }) => {
