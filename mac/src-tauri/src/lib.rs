@@ -1,9 +1,11 @@
+mod close;
 mod config;
 mod proxy;
 mod ssh_config;
 mod tunnel;
 mod url_policy;
 
+use close::{Closing, OnClose};
 use config::{load_config, save_config, AppConfig, DEFAULT_REMOTE_PORT};
 use serde::Serialize;
 use ssh_config::{read_default_ssh_hosts, SshHost};
@@ -331,11 +333,27 @@ fn create_main_window(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<(
 
     // On macOS, clicking the red close button hides the main window instead of quitting.
     let win_for_close = win.clone();
-    win.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    let closing = Closing::default();
+    win.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = win_for_close.hide();
+            let full_screen = win_for_close.is_fullscreen().unwrap_or(false);
+            match closing.close_requested(full_screen) {
+                OnClose::Hide => {
+                    let _ = win_for_close.hide();
+                }
+                OnClose::LeaveFullScreen => {
+                    let _ = win_for_close.set_fullscreen(false);
+                }
+            }
         }
+        WindowEvent::Resized(_) => {
+            let full_screen = win_for_close.is_fullscreen().unwrap_or(false);
+            if closing.resized(full_screen) {
+                let _ = win_for_close.hide();
+            }
+        }
+        _ => {}
     });
 
     Ok(())
