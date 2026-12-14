@@ -74,9 +74,16 @@ jobs:
         run: cargo test --locked --manifest-path mac/src-tauri/Cargo.toml
       - name: Mac app
         working-directory: mac
+        env:
+          # Signs the update the app takes by itself (mac/src-tauri/src/update.rs); the public
+          # half is in tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
+          test "$(uname -m)" = arm64
           npm ci --no-audit --no-fund
-          ./node_modules/.bin/tauri build --bundles app -- --locked
+          ./node_modules/.bin/tauri build --bundles app --config '{"bundle":{"createUpdaterArtifacts":true}}' -- --locked
+          test -s src-tauri/target/release/bundle/macos/labdeck.app.tar.gz.sig
       - name: Check and package
         run: |
           version="${TAG#v}"
@@ -84,7 +91,26 @@ jobs:
           actual="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
           test "$actual" = "$version"
           mac/scripts/make-dmg.sh "$version" "labdeck-mac-${version}.dmg"
+          bundle=mac/src-tauri/target/release/bundle/macos
+          cp "$bundle/labdeck.app.tar.gz" labdeck-mac-aarch64.app.tar.gz
+          gh release view "$TAG" --json body -q .body > notes.txt
+          python3 - "$version" "$bundle/labdeck.app.tar.gz.sig" <<'PY'
+          import datetime, json, os, sys
+          version, sig = sys.argv[1], open(sys.argv[2]).read().strip()
+          url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['TAG']}/labdeck-mac-aarch64.app.tar.gz"
+          json.dump({
+              "version": version,
+              "notes": open("notes.txt").read().strip(),
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {"darwin-aarch64": {"signature": sig, "url": url}},
+          }, open("latest.json", "w"), ensure_ascii=False, indent=2)
+          PY
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Attach
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "labdeck-mac-${TAG#v}.dmg" "labdeck-mac-${TAG#v}.dmg.sha256" --clobber
+        # latest.json last, so it never names a file not there yet.
+        run: |
+          gh release upload "$TAG" "labdeck-mac-${TAG#v}.dmg" "labdeck-mac-${TAG#v}.dmg.sha256" labdeck-mac-aarch64.app.tar.gz --clobber
+          gh release upload "$TAG" latest.json --clobber
