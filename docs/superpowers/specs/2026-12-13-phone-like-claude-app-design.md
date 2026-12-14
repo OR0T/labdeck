@@ -26,7 +26,7 @@ Answering (1) is driven by the screen. The permission prompt's choices exist onl
 screen, and the question flow (several questions, check boxes, a Submit step) is a state
 machine of Claude Code's. The server reads the numbered menu from a fresh `capture-pane`
 (Claude Code 2.1.346, the shapes in `claude/menu.rs` tests), the page shows it as buttons,
-and a tap sends `{number, label}`. Under `sending`, the server reads the screen again and
+and a tap sends `{number, label}`. Under its own `answering` lock, the server reads the screen again and
 sends the digit only if that number still carries that label; otherwise it answers
 `needs_terminal`, as today. After each key the page reads the menu again, so a second
 question or a Submit step shows up as the next menu. "Next" of a check-box question is the
@@ -45,6 +45,9 @@ worker only shows notifications and opens the session on a tap; it caches nothin
 Notifications are turned on from a tap in Settings, which says when they cannot work: not a
 secure context, or on iPhone not opened from the home screen. With the quick tunnel, the
 address changes each time it starts, so a phone subscribes again at the new address.
+
+Push was built and then held back from 1.3.9 at the owner's word; its two commits are
+kept on the `mobile-push` branch.
 
 3 to 5 are web only. Tools are grouped only when finished and consecutive. Copy uses
 `navigator.clipboard` where the page is a secure context and says it cannot otherwise. The
