@@ -148,6 +148,13 @@ To stop updates, put `update = false` in the settings file. A binary built in a 
 `target/`) and a server started with `labdeck serve` are never replaced. Installations older than
 1.1.0 have no updater: pull and run `scripts/install.sh` once.
 
+The Mac app updates itself too, from the same releases. A minute after it starts and every 6
+hours, it fetches `latest.json` from the latest release, downloads the new app, checks its
+signature and puts it in place of the running one. The new version runs from the next start, or
+at once with **labdeck → labdeck … 설치됨 — 다시 시작** (Restart). **labdeck → 업데이트 확인…**
+(Check for updates) checks now. Mac apps older than 1.3.12 have no updater: install the `.dmg`
+once.
+
 ## Settings
 
 Everything that differs between accounts or machines is in `~/.config/labdeck/config.toml`. The

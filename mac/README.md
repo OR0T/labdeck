@@ -17,6 +17,12 @@ A lightweight macOS wrapper (Tauri 2 + system WebKit) for labdeck.
   provides standard Mac menus (Settings `Cmd+,`, Reconnect `Cmd+Shift+R`, Reload `Cmd+R`, Zoom
   `Cmd+=`/`-`/`0`, Full Screen, Copy/Paste).
 
+- **Updates itself:** Tauri's updater checks the latest GitHub release's `latest.json` a minute
+  after launch and every 6 hours (or now, from **labdeck → 업데이트 확인…**), downloads the
+  signed `labdeck-mac-aarch64.app.tar.gz`, verifies it against the public key in
+  `tauri.conf.json`, and replaces the app. The release workflow signs it with the
+  `TAURI_SIGNING_PRIVATE_KEY` repository secret; local builds make no update files and need no key.
+
 ## Build locally (macOS, Apple Silicon)
 
 Prerequisites: Rust toolchain (`rustc`/`cargo`) and Node.js (`npm`). No Xcode.app required

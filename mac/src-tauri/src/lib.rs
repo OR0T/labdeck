@@ -3,6 +3,7 @@ mod config;
 mod proxy;
 mod ssh_config;
 mod tunnel;
+mod update;
 mod url_policy;
 
 use close::{Closing, OnClose};
@@ -16,9 +17,11 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 use tunnel::{TunnelManager, TunnelSnapshot, TunnelStatus};
+use update::Updates;
 use url_policy::{decide_navigation, decide_new_window, NavigationDecision, NewWindowDecision};
 
 const MENU_SETTINGS: &str = "settings";
+const MENU_UPDATE: &str = "update";
 const MENU_CONN_STATUS: &str = "conn_status";
 const MENU_CONN_RECONNECT: &str = "conn_reconnect";
 const MENU_CONN_CHOOSE: &str = "conn_choose";
@@ -36,6 +39,7 @@ struct AppState {
     zoom: Mutex<f64>,
     loaded_url: Mutex<Option<String>>,
     status_menu_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    updates: Arc<Updates>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -194,8 +198,12 @@ fn build_app_menu(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<tauri
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
 
+    let update_item = MenuItemBuilder::with_id(MENU_UPDATE, state.updates.phase().label()).build(app)?;
+    state.updates.attach(update_item.clone());
+
     let app_submenu = SubmenuBuilder::new(app, "labdeck")
         .item(&PredefinedMenuItem::about(app, Some("labdeck에 관하여"), None)?)
+        .item(&update_item)
         .separator()
         .item(&settings_item)
         .separator()
@@ -376,6 +384,7 @@ fn apply_zoom(app: &AppHandle, state: &Arc<AppState>, delta: Option<f64>) {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
             let config_dir = handle
@@ -402,6 +411,7 @@ pub fn run() {
                 zoom: Mutex::new(1.0),
                 loaded_url: Mutex::new(None),
                 status_menu_item: Mutex::new(None),
+                updates: Updates::new(),
             });
             *state_holder.lock().unwrap() = Arc::downgrade(&state);
             app.manage(Arc::clone(&state));
@@ -410,6 +420,7 @@ pub fn run() {
             app.set_menu(menu)?;
 
             create_main_window(&handle, &state)?;
+            state.updates.watch(&handle);
 
             if let Some(host) = initial_cfg.host {
                 state.tunnel.connect(host, initial_cfg.remote_port);
@@ -422,6 +433,12 @@ pub fn run() {
             match event.id().as_ref() {
                 MENU_SETTINGS | MENU_CONN_CHOOSE => {
                     let _ = show_or_create_settings(app);
+                }
+                MENU_UPDATE => {
+                    if state.updates.clicked(app) {
+                        state.tunnel.shutdown();
+                        app.restart();
+                    }
                 }
                 MENU_CONN_RECONNECT => {
                     state.tunnel.reconnect();
