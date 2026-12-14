@@ -191,7 +191,7 @@ fn startable(state: &AppState) -> Option<(crate::tools::Start, PathBuf)> {
 
 /// Where labdeck takes Sunlight from when it is to set it up here: the setting allows it, and
 /// Sunlight is a tool labdeck starts.
-fn sets_up_sunlight(state: &AppState) -> Option<String> {
+pub(crate) fn sets_up_sunlight(state: &AppState) -> Option<String> {
     let site = state.config.sunlight_site.clone()?;
     state.tools.iter().any(|tool| tool.name == "sunlight" && tool.send.is_some() && tool.start.is_some()).then_some(site)
 }

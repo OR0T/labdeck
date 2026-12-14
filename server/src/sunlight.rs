@@ -1,6 +1,6 @@
 //! Sunlight set up for the account before labdeck starts it, so the papers screen needs nothing
-//! done by hand: its Linux release is installed when it is missing and brought up to date while
-//! it is not running, and labdeck's own addresses may hold its pages in a frame.
+//! done by hand: its Linux release is installed when it is missing and brought up to date, and
+//! labdeck's own addresses may hold its pages in a frame.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -82,6 +82,96 @@ pub fn prepare(home: &Path, port: u16, site: &str) -> bool {
     let _ = allow_frames(home, port);
     set(home, None);
     true
+}
+
+/// What came of looking for a newer Sunlight.
+#[derive(Debug, PartialEq)]
+pub enum Kept {
+    /// The account has no Sunlight of its own: none yet, or one its administrator keeps.
+    NotHere,
+    Current,
+    /// Sunlight has work in progress, or labdeck is already setting it up: later.
+    Busy,
+    Updated(String),
+    Failed(String),
+}
+
+/// The version `site` lists for Linux.
+fn listed(site: &str) -> Result<String, String> {
+    let url = format!("{site}/linux.json");
+    let out = Command::new("curl").args(["-q", "-fsS", "--proto", "=https,file", "--max-time", "30"]).arg(&url).stdin(Stdio::null()).output().map_err(|e| format!("curl: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("cannot read {url}"));
+    }
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| format!("{url} is not a list"))?;
+    list["version"].as_str().map(str::to_string).ok_or_else(|| format!("{url} names no version"))
+}
+
+fn installed(home: &Path) -> String {
+    std::fs::read_to_string(home.join(".local/opt/sunlight/current/VERSION")).unwrap_or_default().trim().to_string()
+}
+
+/// Brings the account's own Sunlight up to the version its site lists. `sunlight update`
+/// restarts a running Sunlight, and a page open in it loads again, so it is done only while
+/// Sunlight says it has no work in progress.
+pub fn keep_current(home: &Path, port: u16, site: &str) -> Kept {
+    let own = home.join(".local/bin/sunlight");
+    if !own.is_file() {
+        return Kept::NotHere;
+    }
+    let offered = match listed(site) {
+        Ok(version) => version,
+        Err(why) => return Kept::Failed(why),
+    };
+    if !crate::update::newer(&offered, &installed(home)) {
+        return Kept::Current;
+    }
+    if !begin(home) {
+        return Kept::Busy;
+    }
+    let ask = |what: &str| Command::new(&own).arg(what).env("HOME", home).env("SUNLIGHT_SITE", site).stdin(Stdio::null()).output();
+    // `sunlight status` lists each piece of work under "진행 중:".
+    let at_work = ask("status").is_ok_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim_start().starts_with("진행 중:")));
+    if at_work {
+        set(home, None);
+        return Kept::Busy;
+    }
+    let out = ask("update");
+    let _ = allow_frames(home, port);
+    set(home, None);
+    let now = installed(home);
+    if now == offered {
+        return Kept::Updated(now);
+    }
+    Kept::Failed(match out {
+        Ok(out) => last_line(&out.stderr).or_else(|| last_line(&out.stdout)).unwrap_or_else(|| format!("still {now}")),
+        Err(error) => format!("sunlight: {error}"),
+    })
+}
+
+/// Looks for a newer Sunlight a while after labdeck starts and then every six hours, as labdeck
+/// does for itself; one at work is looked at again half an hour later.
+pub async fn keep_up(home: PathBuf, port: u16, site: String) {
+    const FIRST: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+    const LATER: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+    tokio::time::sleep(FIRST).await;
+    loop {
+        let (looking, at) = (home.clone(), site.clone());
+        let kept = tokio::task::spawn_blocking(move || keep_current(&looking, port, &at)).await;
+        let wait = match kept {
+            Ok(Kept::Busy) => LATER,
+            Ok(Kept::Updated(version)) => {
+                tracing::info!(%version, "Sunlight updated");
+                crate::update::EVERY
+            }
+            Ok(Kept::Failed(why)) => {
+                tracing::warn!(%why, "cannot update Sunlight");
+                crate::update::EVERY
+            }
+            _ => crate::update::EVERY,
+        };
+        tokio::time::sleep(wait).await;
+    }
 }
 
 /// The addresses labdeck's pages have on this machine, from which they hold Sunlight in a frame.
