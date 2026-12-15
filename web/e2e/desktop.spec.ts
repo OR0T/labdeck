@@ -27,7 +27,7 @@ async function dragBy(page: Page, what: Locator, dx: number, dy: number) {
   await page.mouse.up();
 }
 
-/** Calls the Dock out by the name in the menu bar, as a finger does, unless it is out already. */
+/** Keeps the Dock out by the name in the menu bar, unless it is out already. */
 async function dockOut(page: Page) {
   const desk = page.locator(".desk");
   if ((await desk.getAttribute("data-dock-out")) !== "true") await bar(page).getByRole("button", { name: "labdeck" }).click();
@@ -838,18 +838,20 @@ test("the Dock at the bottom has no row of its own: it waits below the windows, 
   const area = (await page.locator(".desk-area").boundingBox())!;
   expect([Math.round(area.x), Math.round(area.width), Math.round(area.y + area.height)]).toEqual([0, screen.width, screen.height]);
   await expect.poll(async () => (await dock(page).boundingBox())!.y).toBeGreaterThanOrEqual(screen.height);
-  // The name calls it out over the windows, in the middle of the bottom, and the windows keep their room.
+  // The name keeps it out over the windows, in the middle of the bottom, and the windows keep their room.
   const name = bar(page).getByRole("button", { name: "labdeck" });
-  await expect(name).toHaveAttribute("aria-expanded", "false");
+  await expect(name).toHaveAttribute("aria-pressed", "false");
   await name.tap();
-  await expect(name).toHaveAttribute("aria-expanded", "true");
+  await expect(name).toHaveAttribute("aria-pressed", "true");
   await expect.poll(async () => ((strip) => strip.y + strip.height)((await dock(page).boundingBox())!)).toBeLessThanOrEqual(screen.height);
   const strip = (await dock(page).boundingBox())!;
   expect(Math.abs(strip.x + strip.width / 2 - screen.width / 2)).toBeLessThan(2);
   expect(Math.round((await page.locator(".desk-area").boundingBox())!.height)).toBe(Math.round(area.height));
-  // A press anywhere else sends it away again.
+  // A press anywhere else leaves it out; the name again lets it go.
   await page.locator(".desk-area").tap({ position: { x: 20, y: 20 } });
-  await expect(name).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".desk")).toHaveAttribute("data-dock-out", "true");
+  await name.tap();
+  await expect(name).toHaveAttribute("aria-pressed", "false");
   await expect.poll(async () => (await dock(page).boundingBox())!.y).toBeGreaterThanOrEqual(screen.height);
 
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false });
@@ -906,13 +908,13 @@ test("the Dock at the bottom has no row of its own: it waits below the windows, 
   }
 });
 
-test("a touch screen starts with the Dock at the left past the edge, the windows having the whole width; the name in the menu bar calls it out over them, and opening a window from it sends it away", async ({ lab, signedIn: page }) => {
+test("a touch screen starts with the Dock at the left past the edge, the windows having the whole width; the name in the menu bar keeps it out over them, opening a window from it too, until the name is pressed again", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
   const screen = page.viewportSize()!;
   const desk = page.locator(".desk");
   await expect(desk).toHaveAttribute("data-dock", "left");
   const name = bar(page).getByRole("button", { name: "labdeck" });
-  await expect(name).toHaveAttribute("aria-expanded", "false");
+  await expect(name).toHaveAttribute("aria-pressed", "false");
   const area = async () => (await page.locator(".desk-area").boundingBox())!;
   const right = async () => ((put) => put.x + put.width)((await dock(page).boundingBox())!);
   await expect.poll(right).toBeLessThanOrEqual(0);
@@ -920,42 +922,49 @@ test("a touch screen starts with the Dock at the left past the edge, the windows
   const terminal = win(page, "터미널");
   await expect.poll(async () => ((placed) => [Math.round(placed.x), Math.round(placed.width)])(await box(terminal))).toEqual([0, screen.width]);
 
-  // Called out, it is over the windows, which keep the whole width.
+  // Kept out, it is over the windows, which keep the whole width.
   await name.tap();
-  await expect(name).toHaveAttribute("aria-expanded", "true");
+  await expect(name).toHaveAttribute("aria-pressed", "true");
   await expect.poll(async () => (await dock(page).boundingBox())!.x).toBeGreaterThanOrEqual(0);
   expect(Math.round((await area()).width)).toBe(screen.width);
   expect(Math.round((await box(terminal)).width)).toBe(screen.width);
-  // A window opened from it sends it away.
+  // A window opened from it leaves it out.
   await dock(page).getByRole("button", { name: "서버", exact: true }).tap();
   await expect(win(page, "서버")).toBeVisible();
-  await expect(name).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".desk")).toHaveAttribute("data-dock-out", "true");
+  // The name lets it go again.
+  await name.tap();
+  await expect(name).toHaveAttribute("aria-pressed", "false");
   await expect.poll(right).toBeLessThanOrEqual(0);
-  // The name sends it away too.
-  await name.tap();
-  await expect(name).toHaveAttribute("aria-expanded", "true");
-  await name.tap();
-  await expect(name).toHaveAttribute("aria-expanded", "false");
 });
 
-test("called out by the name with a pointer, as an iPad's trackpad or a mouse does, the Dock stays while the pointer goes over the windows, and goes at a press elsewhere or a window opened from it", async ({ lab, signedIn: page, browser }) => {
+test("the name in the menu bar keeps the Dock out wherever a pointer goes and whatever is pressed, until it is pressed again, and each device remembers which", async ({ lab, signedIn: page, browser }) => {
   const check = async (page: Page) => {
     const desk = page.locator(".desk");
     const name = bar(page).getByRole("button", { name: "labdeck" });
     const area = (await page.locator(".desk-area").boundingBox())!;
     const [x, y] = [area.x + area.width / 2, area.y + area.height / 2];
+    await expect(name).toHaveAttribute("aria-pressed", "false");
     await name.click();
+    await expect(name).toHaveAttribute("aria-pressed", "true");
     await expect(desk).toHaveAttribute("data-dock-out", "true");
+    // Kept, it stays with the pointer over the windows, after a press there and a window opened from it.
     await page.mouse.move(x, y, { steps: 4 });
-    await page.waitForTimeout(400);
-    await expect(desk).toHaveAttribute("data-dock-out", "true");
     await page.mouse.click(x, y);
-    await expect(desk).toHaveAttribute("data-dock-out", "false");
-    await name.click();
-    await page.mouse.move(x, y, { steps: 4 });
     const open = await windows(page).count();
     await dock(page).getByRole("button", { name: "서버", exact: true }).click();
     await expect(windows(page)).toHaveCount(open + 1);
+    await page.mouse.move(x, y, { steps: 4 });
+    await page.waitForTimeout(400);
+    await expect(desk).toHaveAttribute("data-dock-out", "true");
+    // And when the page is opened again.
+    await page.reload();
+    await expect(name).toHaveAttribute("aria-pressed", "true");
+    await expect(desk).toHaveAttribute("data-dock-out", "true");
+    // Pressed again, the name lets it go as the pointer goes.
+    await name.click();
+    await expect(name).toHaveAttribute("aria-pressed", "false");
+    await page.mouse.move(x, y, { steps: 4 });
     await expect(desk).toHaveAttribute("data-dock-out", "false");
   };
   // The trackpad of a touch screen, which has no line at the Dock's edge: there the pointer
