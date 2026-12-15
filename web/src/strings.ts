@@ -62,6 +62,8 @@ export const strings = {
     title: "설정",
     devices: "로그인한 기기",
     thisDevice: "이 기기",
+    renameDevice: "이름 바꾸기",
+    deviceName: "기기 이름",
     lastSeen: "마지막 사용",
     signOutDevice: "로그아웃시키기",
     signOutOthers: "다른 기기 모두 로그아웃",

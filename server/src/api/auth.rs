@@ -2,7 +2,7 @@ use axum::extract::{Path, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/auth/totp/confirm", post(totp_confirm))
         .route("/api/auth/totp/off", post(totp_off))
         .route("/api/auth/devices", get(devices))
+        .route("/api/auth/devices/current", put(rename))
         .route("/api/auth/devices/{id}", delete(revoke))
 }
 
@@ -300,6 +301,25 @@ async fn devices(State(state): State<AppState>, Authed(device): Authed) -> Resul
         .map(|d| json!({"id": d.id, "label": d.label, "created": d.created, "seen": d.seen, "current": d.id == device.id}))
         .collect();
     Ok(Json(Value::Array(list)))
+}
+
+/// The longest name a device can be given, in characters.
+const DEVICE_NAME_CHARS: usize = 40;
+
+#[derive(Deserialize)]
+struct Rename {
+    label: String,
+}
+
+/// Names the device that asks. An empty name brings back the one guessed from its browser.
+async fn rename(State(state): State<AppState>, Authed(device): Authed, headers: HeaderMap, Body(body): Body<Rename>) -> Result<StatusCode, ApiError> {
+    let name = body.label.trim();
+    if name.chars().count() > DEVICE_NAME_CHARS || name.chars().any(char::is_control) {
+        return Err(ApiError::bad_request("bad_name", format!("기기 이름은 한 줄, {DEVICE_NAME_CHARS}자까지입니다.")));
+    }
+    let label = if name.is_empty() { auth::device_label(&headers) } else { name.to_string() };
+    state.store.rename_device(device.id, &label).map_err(db)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn revoke(State(state): State<AppState>, Authed(_): Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {

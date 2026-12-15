@@ -117,6 +117,10 @@ impl Store {
         rows.collect()
     }
 
+    pub fn rename_device(&self, id: i64, label: &str) -> Result<bool> {
+        Ok(self.conn().execute("UPDATE devices SET label = ?2 WHERE id = ?1", params![id, label])? > 0)
+    }
+
     pub fn delete_device(&self, id: i64) -> Result<bool> {
         Ok(self.conn().execute("DELETE FROM devices WHERE id = ?1", [id])? > 0)
     }

@@ -234,3 +234,40 @@ async fn setup_code_command_prints_a_code_the_server_accepts() {
     let response = post(&app, &client(), "/api/auth/setup", json!({"code": code, "password": PASSWORD, "remember": true})).await;
     assert_eq!(response.status(), 204);
 }
+
+async fn rename(app: &TestApp, c: &reqwest::Client, label: &str) -> reqwest::Response {
+    c.put(app.url("/api/auth/devices/current")).json(&json!({"label": label})).send().await.unwrap()
+}
+
+async fn labels(app: &TestApp, c: &reqwest::Client) -> Vec<(String, bool)> {
+    let list: Value = c.get(app.url("/api/auth/devices")).send().await.unwrap().json().await.unwrap();
+    list.as_array().unwrap().iter().map(|d| (d["label"].as_str().unwrap().to_string(), d["current"].as_bool().unwrap())).collect()
+}
+
+#[tokio::test]
+async fn a_device_names_itself_and_an_empty_name_brings_back_the_guessed_one() {
+    let app = spawn_app().await;
+    let other = app.login().await;
+    let c = app.login_again().await;
+    let guessed = labels(&app, &c).await.into_iter().find(|(_, current)| *current).unwrap().0;
+
+    assert_eq!(rename(&app, &c, "  연구실 iPad  ").await.status(), 204);
+    let after = labels(&app, &c).await;
+    assert!(after.contains(&("연구실 iPad".to_string(), true)));
+    // Only the device that asked is renamed.
+    assert!(after.contains(&(guessed.clone(), false)));
+    assert!(labels(&app, &other).await.contains(&("연구실 iPad".to_string(), false)));
+
+    assert_eq!(rename(&app, &c, "   ").await.status(), 204);
+    assert!(labels(&app, &c).await.contains(&(guessed, true)));
+}
+
+#[tokio::test]
+async fn a_device_name_is_at_most_forty_characters_and_needs_sign_in() {
+    let app = spawn_app().await;
+    let c = app.login().await;
+    assert_eq!(rename(&app, &c, &"가".repeat(40)).await.status(), 204);
+    assert_eq!(rename(&app, &c, &"가".repeat(41)).await.status(), 400);
+    assert_eq!(rename(&app, &c, "줄\n바꿈").await.status(), 400);
+    assert_eq!(rename(&app, &app.client, "누구").await.status(), 401);
+}
