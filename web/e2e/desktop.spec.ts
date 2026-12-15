@@ -938,7 +938,49 @@ test("a touch screen starts with the Dock at the left past the edge, the windows
   await expect(name).toHaveAttribute("aria-expanded", "false");
 });
 
-test("a phone that unfolds, held upright, is a desktop too: the Dock at the bottom, at the left once the screen lies wider than tall, and a menu bar that fits", async ({ lab, signedIn: _account, browser }) => {
+test("called out by the name with a pointer, as an iPad's trackpad or a mouse does, the Dock stays while the pointer goes over the windows, and goes at a press elsewhere or a window opened from it", async ({ lab, signedIn: page, browser }) => {
+  const check = async (page: Page) => {
+    const desk = page.locator(".desk");
+    const name = bar(page).getByRole("button", { name: "labdeck" });
+    const area = (await page.locator(".desk-area").boundingBox())!;
+    const [x, y] = [area.x + area.width / 2, area.y + area.height / 2];
+    await name.click();
+    await expect(desk).toHaveAttribute("data-dock-out", "true");
+    await page.mouse.move(x, y, { steps: 4 });
+    await page.waitForTimeout(400);
+    await expect(desk).toHaveAttribute("data-dock-out", "true");
+    await page.mouse.click(x, y);
+    await expect(desk).toHaveAttribute("data-dock-out", "false");
+    await name.click();
+    await page.mouse.move(x, y, { steps: 4 });
+    const open = await windows(page).count();
+    await dock(page).getByRole("button", { name: "서버", exact: true }).click();
+    await expect(windows(page)).toHaveCount(open + 1);
+    await expect(desk).toHaveAttribute("data-dock-out", "false");
+  };
+  // The trackpad of a touch screen, which has no line at the Dock's edge: there the pointer
+  // going out of the page across that edge does not call it out either.
+  await desktop(lab, page);
+  await check(page);
+  const middle = (await page.locator(".desk-area").boundingBox())!;
+  await page.mouse.move(4, middle.y + middle.height / 2, { steps: 3 });
+  await page.mouse.move(-30, middle.y + middle.height / 2, { steps: 3 });
+  await page.waitForTimeout(400);
+  await expect(page.locator(".desk")).toHaveAttribute("data-dock-out", "false");
+  // A mouse.
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, hasTouch: false });
+  try {
+    const mouse = await context.newPage();
+    await lab.signInOneSite(mouse);
+    await mouse.goto(`${lab.oneSite}/files`);
+    await expect(win(mouse, "파일")).toBeVisible();
+    await check(mouse);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a phone that unfolds, held upright, is a desktop too:the Dock at the bottom, at the left once the screen lies wider than tall, and a menu bar that fits", async ({ lab, signedIn: _account, browser }) => {
   const context = await browser.newContext({ viewport: { width: 705, height: 935 }, hasTouch: true });
   try {
     const page = await context.newPage();
