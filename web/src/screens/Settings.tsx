@@ -14,6 +14,8 @@ const t = strings.settings;
 
 export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [devices, setDevices] = useState<Device[]>([]);
+  const [naming, setNaming] = useState<string | null>(null);
+  const [nameError, setNameError] = useState("");
   const [fontSize, setFontSize] = useState(terminalFontSize);
   const [termTools, setTermTools] = useState(() => readPref<string>("term.tools", "auto"));
   const [licenses, setLicenses] = useState(() => readPref("machine.licenses", true));
@@ -55,6 +57,22 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
     }
   }
 
+  function startNaming(label: string) {
+    setNameError("");
+    setNaming(label);
+  }
+
+  async function saveName(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await api.put("/api/auth/devices/current", { label: naming ?? "" });
+      setNaming(null);
+      load();
+    } catch (e) {
+      setNameError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+
   async function signOut(id: number) {
     await api.del(`/api/auth/devices/${id}`).catch(() => {});
     load();
@@ -83,15 +101,46 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
         <ul className="device-list" aria-labelledby="devices-label">
           {devices.map((device) => (
             <li className="row" key={device.id}>
-              <div className="grow">
-                <div style={{ fontWeight: 700 }}>
-                  {device.label}
-                  {device.current && <span className="badge">{t.thisDevice}</span>}
+              {device.current && naming !== null ? (
+                <form className="grow device-naming" onSubmit={saveName}>
+                  <label className="field">
+                    <input
+                      aria-label={t.deviceName}
+                      value={naming}
+                      maxLength={40}
+                      autoFocus
+                      onChange={(e) => setNaming(e.target.value)}
+                      onKeyDown={(e) => e.key === "Escape" && setNaming(null)}
+                    />
+                  </label>
+                  {nameError && (
+                    <div className="notice bad" role="alert">
+                      {nameError}
+                    </div>
+                  )}
+                  <div className="device-naming-actions">
+                    <button type="button" className="btn" onClick={() => setNaming(null)}>
+                      {strings.common.cancel}
+                    </button>
+                    <button className="btn primary">{strings.common.save}</button>
+                  </div>
+                </form>
+              ) : (
+                <div className="grow">
+                  <div style={{ fontWeight: 700 }}>
+                    <span className="device-name">{device.label}</span>
+                    {device.current && <span className="badge">{t.thisDevice}</span>}
+                  </div>
+                  <div className="muted">
+                    {t.lastSeen} {ago(device.seen)}
+                  </div>
                 </div>
-                <div className="muted">
-                  {t.lastSeen} {ago(device.seen)}
-                </div>
-              </div>
+              )}
+              {device.current && naming === null && (
+                <button className="btn" onClick={() => startNaming(device.label)}>
+                  {t.renameDevice}
+                </button>
+              )}
               {!device.current && (
                 <button className="btn danger" onClick={() => signOut(device.id)}>
                   {t.signOutDevice}

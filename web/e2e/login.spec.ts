@@ -98,6 +98,31 @@ test("settings list devices and can sign out the others", async ({ lab, signedIn
   await other.close();
 });
 
+test("this device can be given a name of its own in settings, and an empty name brings back the guessed one", async ({ signedIn: page }) => {
+  await page.getByRole("link", { name: "설정" }).click();
+  const list = page.getByRole("list", { name: "로그인한 기기" });
+  const mine = list.getByRole("listitem").filter({ hasText: "이 기기" });
+  const guessed = (await mine.locator(".device-name").textContent()) ?? "";
+  await mine.getByRole("button", { name: "이름 바꾸기" }).click();
+  const name = list.getByRole("textbox", { name: "기기 이름" });
+  await expect(name).toBeFocused();
+  await name.fill("연구실 iPad");
+  await name.press("Enter");
+  await expect(mine.locator(".device-name")).toHaveText("연구실 iPad");
+  await page.reload();
+  await expect(mine.locator(".device-name")).toHaveText("연구실 iPad");
+
+  await mine.getByRole("button", { name: "이름 바꾸기" }).click();
+  await list.getByRole("textbox", { name: "기기 이름" }).fill("버릴 이름");
+  await list.getByRole("button", { name: "취소" }).click();
+  await expect(mine.locator(".device-name")).toHaveText("연구실 iPad");
+
+  await mine.getByRole("button", { name: "이름 바꾸기" }).click();
+  await list.getByRole("textbox", { name: "기기 이름" }).fill("");
+  await list.getByRole("button", { name: "저장" }).click();
+  await expect(mine.locator(".device-name")).toHaveText(guessed);
+});
+
 test("password can be changed in settings", async ({ lab, signedIn: page }) => {
   await page.getByRole("link", { name: "설정" }).click();
   await page.getByLabel("지금 비밀번호").fill(PASSWORD);

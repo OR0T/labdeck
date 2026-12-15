@@ -194,6 +194,10 @@ labdeck never names a user, home folder or host in its code. Its state is in
 Forgot the password? Click Forgot password (비밀번호를 잊었습니다) on the sign-in page and use a
 new setup code.
 
+Settings (설정) lists the signed-in devices under names guessed from their browsers, such as
+"iPad · Safari". Rename (이름 바꾸기) on this device's row gives it a name of your own, up to 40
+characters; saving an empty name brings back the guessed one.
+
 The address must be `localhost:<port>`, `127.0.0.1:<port>` or `labdeck.localhost:<port>`. Any
 other host name is refused, except the outside name you set (below).
 
