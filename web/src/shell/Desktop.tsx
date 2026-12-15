@@ -491,20 +491,25 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   // With a mouse the pointer at that edge calls it out, and so does the pointer going out of the
   // page across it, as in a browser's window the pointer does not stop at the page's edge. It stays
   // while the pointer is on it or outside the page, and goes when the pointer comes back over the
-  // windows. A finger calls it out with the name in the menu bar, and it goes again once a window
-  // is opened from it or the finger presses anywhere else.
+  // windows. The name in the menu bar calls it out too, for a finger and for a pointer alike (an
+  // iPad's trackpad is a pointer with no edge to rest at), and then it stays wherever the pointer
+  // goes, until a window is opened from it or a press lands anywhere else.
   const mouse = useSyncExternalStore(onDock, withMouse);
   const wide = useWide();
-  const [called, setCalled] = useState(false);
+  /** How the Dock was called out, if it is out: by the pointer at its edge or by the name. */
+  const [called, setCalled] = useState<"edge" | "name" | null>(null);
+  const dockOut = called !== null;
   useEffect(() => {
     const ours = (target: EventTarget | null) => target instanceof Element && target.closest(".dock, .dock-edge") !== null;
-    const over = (event: PointerEvent) => event.pointerType === "mouse" && setCalled(ours(event.target));
+    const byEdge = (at: boolean) => (now: typeof called) => (now === "name" ? now : at ? "edge" : null);
+    const over = (event: PointerEvent) => event.pointerType === "mouse" && setCalled(byEdge(mouse && ours(event.target)));
     const out = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" || event.relatedTarget !== null) return;
+      if (!mouse || event.pointerType !== "mouse" || event.relatedTarget !== null) return;
       const { clientX: x, clientY: y } = event;
-      setCalled(dockSide === "bottom" ? y >= window.innerHeight - LEAVE_NEAR : dockSide === "left" ? x <= LEAVE_NEAR : x >= window.innerWidth - LEAVE_NEAR);
+      setCalled(byEdge(dockSide === "bottom" ? y >= window.innerHeight - LEAVE_NEAR : dockSide === "left" ? x <= LEAVE_NEAR : x >= window.innerWidth - LEAVE_NEAR));
     };
-    const pressed = (event: PointerEvent) => event.pointerType !== "mouse" && !(event.target instanceof Element && event.target.closest(".dock, .menubar-brand")) && setCalled(false);
+    const pressed = (event: PointerEvent) =>
+      !(event.target instanceof Element && event.target.closest(".dock, .menubar-brand")) && setCalled((now) => (event.pointerType !== "mouse" || now === "name" ? null : now));
     document.addEventListener("pointerover", over);
     document.addEventListener("pointerout", out);
     document.addEventListener("pointerdown", pressed, true);
@@ -513,7 +518,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       document.removeEventListener("pointerout", out);
       document.removeEventListener("pointerdown", pressed, true);
     };
-  }, [dockSide]);
+  }, [dockSide, mouse]);
   const lines = area ? desk.dividers(state, area) : [];
   /** The highest of the windows in zones, which the lines between them go just over. */
   const zoneTop = Math.max(0, ...state.windows.map((win, index) => (win.zone && desk.onScreen(state, win) ? index + 1 : 0)));
@@ -688,7 +693,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const bar = (
   <header className="menubar" role="banner" aria-label={t.menuBar} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
     {/* The name calls the Dock out, or sends it away. */}
-    <button className="menu-name menubar-brand" aria-expanded={called} title={called ? t.dockHide : t.dockShow} onClick={() => setCalled(!called)}>
+    <button className="menu-name menubar-brand" aria-expanded={dockOut} title={dockOut ? t.dockHide : t.dockShow} onClick={() => setCalled(dockOut ? null : "name")}>
       {strings.appName}
     </button>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
@@ -746,7 +751,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   );
 
   return (
-    <div className="desk" data-dock={dockSide} data-dock-out={called}>
+    <div className="desk" data-dock={dockSide} data-dock-out={dockOut}>
       {bar}
       {/* The wallpaper, behind the windows and the Dock's strip. */}
       <div className="desk-wall" aria-hidden="true" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined} />
@@ -864,7 +869,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
                   if (!area) return;
                   if (finger && mine.length > 0 && listing !== app) return setListing(app);
                   setListing(null);
-                  if (finger) setCalled(false);
+                  if (finger || called === "name") setCalled(null);
                   change((now) => desk.open(now, HOME[app], area));
                 }}
                 onContextMenu={(event) => {
@@ -880,7 +885,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
                 <div className="dock-list" role="menu" aria-label={t.windowsOf(t.apps[app])}>
                   {mine.map((win) => (
                     <div key={win.id} className="dock-window" data-front={win === top}>
-                      <button role="menuitem" className="dock-window-name" onClick={() => (setListing(null), !mouse && setCalled(false), change((now) => desk.front(now, win.id)))}>
+                      <button role="menuitem" className="dock-window-name" onClick={() => (setListing(null), (!mouse || called === "name") && setCalled(null), change((now) => desk.front(now, win.id)))}>
                         <span className="ellipsis">{titleOf(win.path)}</span>
                         {(spaces.length > 1 || win.min) && <span className="dock-window-where">{[spaces.length > 1 ? spaceName(desk.spaceOf(win)) : "", win.min ? t.putAway : ""].filter(Boolean).join(" · ")}</span>}
                       </button>
