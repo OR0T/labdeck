@@ -1,6 +1,7 @@
 // The Dock: the edge of the screen it stands at, as a Mac lets it be chosen. Each device keeps its
-// own. It has no strip of its own: it waits past its edge and comes out over the windows. Left to
-// the screen, it is at the bottom, and on a touch screen lying wider than tall at the left.
+// own. It has no strip of its own: it waits past its edge and comes out over the windows, or is
+// kept out over them. Left to the screen, it is at the bottom, and on a touch screen lying wider
+// than tall at the left.
 
 import { readPref, removePref, writePref } from "../prefs";
 
@@ -26,6 +27,14 @@ export const chosenDockSide = (): DockSide => keptDockSide() ?? (!withMouse() &&
 export function chooseDockSide(side: DockSide | null) {
   if (side) writePref("dock", side);
   else removePref("dock");
+  window.dispatchEvent(new Event(CHANGED));
+}
+
+/** Whether the Dock is kept out over the windows, rather than hiding by itself. */
+export const dockKept = (): boolean => readPref<boolean>("dockPinned", false) === true;
+
+export function keepDock(kept: boolean) {
+  writePref("dockPinned", kept);
   window.dispatchEvent(new Event(CHANGED));
 }
 

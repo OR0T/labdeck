@@ -17,7 +17,7 @@ import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
 import { Dialog } from "../ui/Dialog";
-import { chosenDockSide, onDock, withMouse } from "./dock";
+import { chosenDockSide, dockKept, keepDock, onDock, withMouse } from "./dock";
 import { useFullScreen } from "./fullScreen";
 import { useWide } from "./useWide";
 import { arrive, DURATION, leave } from "./motion";
@@ -491,32 +491,28 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   // With a mouse the pointer at that edge calls it out, and so does the pointer going out of the
   // page across it, as in a browser's window the pointer does not stop at the page's edge. It stays
   // while the pointer is on it or outside the page, and goes when the pointer comes back over the
-  // windows. The name in the menu bar calls it out too, for a finger and for a pointer alike (an
-  // iPad's trackpad is a pointer with no edge to rest at), and then it stays wherever the pointer
-  // goes, until a window is opened from it or a press lands anywhere else.
+  // windows. Only a screen used with a mouse has that edge: an iPad's trackpad is a pointer too,
+  // but its screen is a touch screen. The name in the menu bar keeps the Dock out over the windows,
+  // wherever the pointer goes and whatever is pressed, until the name is pressed again; each device
+  // remembers which.
   const mouse = useSyncExternalStore(onDock, withMouse);
+  const kept = useSyncExternalStore(onDock, dockKept);
   const wide = useWide();
-  /** How the Dock was called out, if it is out: by the pointer at its edge or by the name. */
-  const [called, setCalled] = useState<"edge" | "name" | null>(null);
-  const dockOut = called !== null;
+  const [called, setCalled] = useState(false);
+  const dockOut = kept || called;
   useEffect(() => {
     const ours = (target: EventTarget | null) => target instanceof Element && target.closest(".dock, .dock-edge") !== null;
-    const byEdge = (at: boolean) => (now: typeof called) => (now === "name" ? now : at ? "edge" : null);
-    const over = (event: PointerEvent) => event.pointerType === "mouse" && setCalled(byEdge(mouse && ours(event.target)));
+    const over = (event: PointerEvent) => event.pointerType === "mouse" && setCalled(mouse && ours(event.target));
     const out = (event: PointerEvent) => {
       if (!mouse || event.pointerType !== "mouse" || event.relatedTarget !== null) return;
       const { clientX: x, clientY: y } = event;
-      setCalled(byEdge(dockSide === "bottom" ? y >= window.innerHeight - LEAVE_NEAR : dockSide === "left" ? x <= LEAVE_NEAR : x >= window.innerWidth - LEAVE_NEAR));
+      setCalled(dockSide === "bottom" ? y >= window.innerHeight - LEAVE_NEAR : dockSide === "left" ? x <= LEAVE_NEAR : x >= window.innerWidth - LEAVE_NEAR);
     };
-    const pressed = (event: PointerEvent) =>
-      !(event.target instanceof Element && event.target.closest(".dock, .menubar-brand")) && setCalled((now) => (event.pointerType !== "mouse" || now === "name" ? null : now));
     document.addEventListener("pointerover", over);
     document.addEventListener("pointerout", out);
-    document.addEventListener("pointerdown", pressed, true);
     return () => {
       document.removeEventListener("pointerover", over);
       document.removeEventListener("pointerout", out);
-      document.removeEventListener("pointerdown", pressed, true);
     };
   }, [dockSide, mouse]);
   const lines = area ? desk.dividers(state, area) : [];
@@ -692,8 +688,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   // A line of its own along the top of the screen, as on a Mac.
   const bar = (
   <header className="menubar" role="banner" aria-label={t.menuBar} onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
-    {/* The name calls the Dock out, or sends it away. */}
-    <button className="menu-name menubar-brand" aria-expanded={dockOut} title={dockOut ? t.dockHide : t.dockShow} onClick={() => setCalled(dockOut ? null : "name")}>
+    {/* The name keeps the Dock out, or lets it hide by itself again. */}
+    <button className="menu-name menubar-brand" aria-pressed={kept} title={kept ? t.dockAutoHide : t.dockKeep} onClick={() => keepDock(!kept)}>
       {strings.appName}
     </button>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
@@ -847,7 +843,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
       {/* With a mouse, the line at the Dock's edge, which calls it out. */}
-      {mouse && <div className="dock-edge" aria-hidden="true" />}
+      {mouse && !kept && <div className="dock-edge" aria-hidden="true" />}
       <nav className="dock" aria-label={t.dock}>
         {APPS.map((app) => {
           const mine = state.windows.filter((win) => appOf(win.path) === app);
@@ -869,7 +865,6 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
                   if (!area) return;
                   if (finger && mine.length > 0 && listing !== app) return setListing(app);
                   setListing(null);
-                  if (finger || called === "name") setCalled(null);
                   change((now) => desk.open(now, HOME[app], area));
                 }}
                 onContextMenu={(event) => {
@@ -885,7 +880,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
                 <div className="dock-list" role="menu" aria-label={t.windowsOf(t.apps[app])}>
                   {mine.map((win) => (
                     <div key={win.id} className="dock-window" data-front={win === top}>
-                      <button role="menuitem" className="dock-window-name" onClick={() => (setListing(null), (!mouse || called === "name") && setCalled(null), change((now) => desk.front(now, win.id)))}>
+                      <button role="menuitem" className="dock-window-name" onClick={() => (setListing(null), change((now) => desk.front(now, win.id)))}>
                         <span className="ellipsis">{titleOf(win.path)}</span>
                         {(spaces.length > 1 || win.min) && <span className="dock-window-where">{[spaces.length > 1 ? spaceName(desk.spaceOf(win)) : "", win.min ? t.putAway : ""].filter(Boolean).join(" · ")}</span>}
                       </button>

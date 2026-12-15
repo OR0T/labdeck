@@ -465,7 +465,8 @@ upload. All of these are kept per device.
   Settings). Automatic (자동) puts it at the bottom, or at the left on a touch screen wider than it
   is tall.
 - It hides past the edge of the screen and slides out over the windows. With a mouse, move the
-  pointer to that edge. With a finger, tap labdeck at the left of the menu bar.
+  pointer to that edge. Tap or click labdeck at the left of the menu bar to keep it out over the
+  windows, and again to let it hide by itself; each device remembers which.
 - Pressing an icon opens a new window of that application; a dot under it means one is open.
   Hover or right-click an icon to list its windows. With a finger, the first tap lists the windows
   and the next opens a new one.
