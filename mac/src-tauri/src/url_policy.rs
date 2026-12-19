@@ -50,16 +50,28 @@ pub fn decide_navigation(url: &Url, active_port: Option<u16>) -> NavigationDecis
 pub fn decide_new_window(url: &Url, active_port: Option<u16>) -> NewWindowDecision {
     match url.scheme() {
         "about" => NewWindowDecision::Ignore,
+        // A copy of a file the page made to show in a tab of its own (a PDF).
+        "blob" => NewWindowDecision::AllowPopup,
         "http" => {
             let Some(host) = url.host_str() else {
                 return NewWindowDecision::OpenExternalBrowser;
             };
-            // Same-origin labdeck links (e.g. authenticated PDF view) stay inside the app
-            // so they share the WKWebView session cookie; relayed tools (`*.labdeck.localhost`)
+            // Before the tunnel is up no local address is known to be labdeck's. Nothing is
+            // opened: in another browser it would only be kept in that browser's history.
+            let Some(active_port) = active_port else {
+                return if is_local_labdeck_host(host) {
+                    NewWindowDecision::Ignore
+                } else {
+                    NewWindowDecision::OpenExternalBrowser
+                };
+            };
+            // Same-origin labdeck links stay inside the app so they share the WKWebView session
+            // cookie and the page's storage; relayed tools (`p<port>-<pass>.labdeck.localhost`)
             // carry their own pass in the hostname and open cleanly in the default browser.
-            let is_primary_host =
-                host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1";
-            if is_primary_host && url.port_or_known_default() == active_port {
+            let is_primary_host = host.eq_ignore_ascii_case("localhost")
+                || host == "127.0.0.1"
+                || host.eq_ignore_ascii_case("labdeck.localhost");
+            if is_primary_host && url.port_or_known_default() == Some(active_port) {
                 NewWindowDecision::AllowPopup
             } else {
                 NewWindowDecision::OpenExternalBrowser
@@ -123,6 +135,40 @@ mod tests {
         );
         assert_eq!(
             decide_new_window(&Url::parse("https://arxiv.org/abs/1234.5678").unwrap(), Some(8770)),
+            NewWindowDecision::OpenExternalBrowser
+        );
+    }
+
+    #[test]
+    fn new_window_keeps_labdecks_own_pages_in_the_app() {
+        // The app under the name that makes it one site with its tools is labdeck's own too.
+        assert_eq!(
+            decide_new_window(
+                &Url::parse("http://labdeck.localhost:8770/files").unwrap(),
+                Some(8770)
+            ),
+            NewWindowDecision::AllowPopup
+        );
+        // A file the page opens in a tab of its own is a copy the page made.
+        assert_eq!(
+            decide_new_window(
+                &Url::parse("blob:http://localhost:8770/0b6f5a1e").unwrap(),
+                Some(8770)
+            ),
+            NewWindowDecision::AllowPopup
+        );
+        // Before the tunnel is up no local address is known to be labdeck's: none is opened,
+        // in the app or in another browser, where it would only be kept in the history.
+        for url in [
+            "http://localhost:8770/api/files/content?path=%2Fa",
+            "http://labdeck.localhost:8770/",
+            "http://p8785-abc.labdeck.localhost:8770/",
+        ] {
+            let decided = decide_new_window(&Url::parse(url).unwrap(), None);
+            assert_eq!(decided, NewWindowDecision::Ignore, "{url}");
+        }
+        assert_eq!(
+            decide_new_window(&Url::parse("https://arxiv.org/abs/1234.5678").unwrap(), None),
             NewWindowDecision::OpenExternalBrowser
         );
     }
