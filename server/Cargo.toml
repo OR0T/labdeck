@@ -2,7 +2,7 @@
 name = "labdeck"
 version = "1.4.0"
 edition = "2021"
-license = "MIT"
+license = "AGPL-3.0-only"
 repository = "https://github.com/OR0T/labdeck"
 
 [lib]
