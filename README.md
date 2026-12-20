@@ -548,4 +548,4 @@ Report problems with one of these tools to its own project.
 
 ## License
 
-[MIT](LICENSE)
+[AGPL-3.0-only](LICENSE) from the version after v1.4.0. A commercial licence, for use without the AGPL's terms, is available from the author; see [NOTICE](NOTICE). v1.4.0 and earlier stay under the MIT License, and parts contributed under MIT keep their notice in NOTICE.
