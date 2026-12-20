@@ -143,7 +143,10 @@ Canonical form for comparison ignores what no reader sees: in docx `w14:paraId`,
 `w:rsid*`, `xml:space` on a `w:t` whose text has no edge space; in hwpx `hp:p@id` and
 `hp:linesegarray`. It also treats a Hangul paragraph's runs as one sequence of
 (character shape, item) pairs, so rhwp moving a control into a run of its own is no change, and
-it ignores a run's character shape for items that draw no text (`hp:secPr`, `hp:ctrl`).
+it ignores a run's character shape for items that draw no text (`hp:secPr`, and `hp:ctrl` except
+`autoNum`, `footNote` and `endNote`, which are drawn in their run's shape). A blank line is an item
+of its own: an empty `hp:run` equals a run holding an empty `hp:t` of the same shape, and a different
+shape is an edit. Adjacent `hp:t` are joined only when their attributes are equal.
 
 The same function serves four callers, which pass different trees:
 
