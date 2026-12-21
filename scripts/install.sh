@@ -4,7 +4,7 @@
 #   scripts/install.sh [--port N] [--prefix DIR] [--public-host NAME] [--sunlight] [--cron] [--no-start]
 #
 #   --port N      port to listen on (default: `port` in the settings file, else 8770)
-#   --public-host NAME  also answer under this name, for a tunnel from outside (see README)
+#   --public-host NAME  also answer under this name, for a tunnel from outside (see docs/access.md)
 #   --prefix DIR  install to DIR/bin instead of ~/.local/bin
 #   --sunlight    also install Sunlight's Linux release, or update it (see scripts/sunlight.sh)
 #   --cron        also add the start-on-reboot line to your crontab
