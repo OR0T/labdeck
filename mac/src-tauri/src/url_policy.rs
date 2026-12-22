@@ -4,6 +4,8 @@ use tauri::Url;
 pub enum NavigationDecision {
     AllowInWebview,
     OpenExternalBrowser,
+    /// The page that is shown stays.
+    Stay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,8 +24,21 @@ fn is_local_labdeck_host(host: &str) -> bool {
             .ends_with(".localhost")
 }
 
-/// Top-level navigation policy for the main labdeck WebView.
-pub fn decide_navigation(url: &Url, active_port: Option<u16>) -> NavigationDecision {
+/// Whether the address is the app's own screen, the one that asks for a server.
+fn is_connection_screen(url: &Url) -> bool {
+    url.scheme() == "tauri"
+        || (url.scheme() == "http"
+            && url.host_str().is_some_and(|h| h.eq_ignore_ascii_case("tauri.localhost")))
+}
+
+/// Top-level navigation policy for the main labdeck WebView. `labdeck_shown` says that labdeck's
+/// page has been loaded: the connection screen before it in the history is then not gone back to,
+/// whether by Backspace, a swipe or a mouse button, in labdeck's page or in a tool inside it.
+/// The app forgets the page before it shows that screen itself.
+pub fn decide_navigation(url: &Url, active_port: Option<u16>, labdeck_shown: bool) -> NavigationDecision {
+    if labdeck_shown && is_connection_screen(url) {
+        return NavigationDecision::Stay;
+    }
     match url.scheme() {
         "tauri" | "about" | "blob" | "data" => NavigationDecision::AllowInWebview,
         "http" => {
@@ -89,26 +104,39 @@ mod tests {
     #[test]
     fn allows_local_labdeck_and_relay_origins() {
         let u1 = Url::parse("http://localhost:8770/sessions").unwrap();
-        assert_eq!(decide_navigation(&u1, Some(8770)), NavigationDecision::AllowInWebview);
+        assert_eq!(decide_navigation(&u1, Some(8770), false), NavigationDecision::AllowInWebview);
 
         let u2 = Url::parse("http://p8785-abcdef.labdeck.localhost:8770/").unwrap();
-        assert_eq!(decide_navigation(&u2, Some(8770)), NavigationDecision::AllowInWebview);
+        assert_eq!(decide_navigation(&u2, Some(8770), false), NavigationDecision::AllowInWebview);
 
         let u3 = Url::parse("tauri://localhost/index.html").unwrap();
-        assert_eq!(decide_navigation(&u3, Some(8770)), NavigationDecision::AllowInWebview);
+        assert_eq!(decide_navigation(&u3, Some(8770), false), NavigationDecision::AllowInWebview);
+    }
+
+    #[test]
+    fn labdecks_page_is_not_left_for_the_connection_screen() {
+        for url in ["tauri://localhost/index.html", "tauri://localhost", "http://tauri.localhost/index.html"] {
+            let url = Url::parse(url).unwrap();
+            assert_eq!(decide_navigation(&url, Some(8770), true), NavigationDecision::Stay, "{url}");
+            // Also while the tunnel is being made again.
+            assert_eq!(decide_navigation(&url, None, true), NavigationDecision::Stay, "{url}");
+            assert_eq!(decide_navigation(&url, None, false), NavigationDecision::AllowInWebview, "{url}");
+        }
+        let page = Url::parse("http://localhost:8770/files").unwrap();
+        assert_eq!(decide_navigation(&page, Some(8770), true), NavigationDecision::AllowInWebview);
     }
 
     #[test]
     fn opens_external_sites_in_default_browser() {
         let ext = Url::parse("https://github.com/OR0T/labdeck").unwrap();
         assert_eq!(
-            decide_navigation(&ext, Some(8770)),
+            decide_navigation(&ext, Some(8770), false),
             NavigationDecision::OpenExternalBrowser
         );
 
         let other_local = Url::parse("http://localhost:3000/").unwrap();
         assert_eq!(
-            decide_navigation(&other_local, Some(8770)),
+            decide_navigation(&other_local, Some(8770), false),
             NavigationDecision::OpenExternalBrowser
         );
     }
