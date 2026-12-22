@@ -318,8 +318,10 @@ fn create_main_window(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<(
         .center()
         .on_navigation(move |url| {
             let active_port = nav_state.tunnel.snapshot().local_port;
-            match decide_navigation(url, active_port) {
+            let labdeck_shown = nav_state.loaded_url.lock().unwrap().is_some();
+            match decide_navigation(url, active_port, labdeck_shown) {
                 NavigationDecision::AllowInWebview => true,
+                NavigationDecision::Stay => false,
                 NavigationDecision::OpenExternalBrowser => {
                     let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
                     false
