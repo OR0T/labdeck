@@ -6,7 +6,7 @@ The labdeck interface is in Korean. Throughout these pages, each button or menu 
 |---|---|
 | [Install and update](install.md) | Requirements, server installation, CLI commands, automatic updates, and the Mac app |
 | [Settings](settings.md) | `config.toml`, environment variables, precedence, and data paths |
-| [Access and security](access.md) | Port forwarding, signing in, Cloudflare tunnels, authenticator app, and rate limits |
+| [Access and security](access.md) | Port forwarding, signing in, Tailscale, Cloudflare tunnels, authenticator app, and rate limits |
 | [Terminals and tmux](terminals.md) | tmux tabs, Claude Code chat view, pane resizing, and prefix keys |
 | [Files](files.md) | Browsing, uploads, Claude message attachments, slash commands, and notices |
 | [Server and jobs](server.md) | Host metrics, jobs, AI subscription limits, shared cloud pods, and EDA license seats |

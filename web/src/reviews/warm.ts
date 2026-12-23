@@ -17,4 +17,4 @@ export function warmer(hostname: string, start: (port: number) => void): (ports:
   };
 }
 
-export const warm = warmer(window.location.hostname, (port) => void api.post("/api/relay/open", { port }).catch(() => undefined));
+export const warm = warmer(window.location.hostname, (port) => void api.post("/api/relay/open", { port, ahead: true }).catch(() => undefined));

@@ -21,11 +21,12 @@ connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://1
 frame-src 'self' blob: http://localhost:* http://127.0.0.1:* http://*.localhost:*; img-src 'self' data: blob:; font-src 'self' data:; \
 frame-ancestors 'none'";
 
-/// Outside there is the page itself, and a tool in a frame under the tunnel it is given.
-fn outside_csp(name: &str) -> String {
+/// Outside there is the page itself, and a tool in a frame at the port or under the tunnel it is given.
+fn outside_csp(name: &str, tools: &[String]) -> String {
+    let tools = if tools.is_empty() { "https://*.trycloudflare.com".to_string() } else { tools.join(" ") };
     format!(
         "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://{name}; \
-frame-src 'self' blob: https://*.trycloudflare.com; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'"
+frame-src 'self' blob: {tools}; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'"
     )
 }
 
@@ -80,7 +81,7 @@ pub async fn check(State(state): State<AppState>, request: Request, next: Next) 
     let headers = response.headers_mut();
     // File contents bring a stricter policy of their own.
     if !headers.contains_key("content-security-policy") {
-        let policy = public.as_deref().and_then(|name| HeaderValue::from_str(&outside_csp(name)).ok());
+        let policy = public.as_deref().and_then(|name| HeaderValue::from_str(&outside_csp(name, &crate::ports::origins(&state.config))).ok());
         headers.insert("content-security-policy", policy.unwrap_or(HeaderValue::from_static(CSP)));
     }
     if public.is_some() {

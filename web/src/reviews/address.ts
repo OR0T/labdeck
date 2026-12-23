@@ -32,7 +32,7 @@ export function relayBase(name: string, appPort: string): string {
 export interface Opened {
   /** On the machine itself: the tool's relay name. */
   name?: string;
-  /** Outside: whether the tool's own tunnel is up, and its address. */
+  /** Outside: whether the tool's own port or tunnel is up, and its address. */
   state?: string;
   url?: string;
 }
@@ -42,7 +42,7 @@ export function toolAddress(opened: Opened, hostname: string, appPort: string, p
   const rest = path.startsWith("/") ? path : "/";
   if (opened.name) return relays(hostname) ? `${relayBase(opened.name, appPort)}${rest}` : null;
   if (opened.state === "starting") return "wait";
-  if (opened.state === "on" && opened.url && /^https:\/\/[a-z0-9.-]+$/.test(opened.url)) return `${opened.url}${rest}`;
+  if (opened.state === "on" && opened.url && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(opened.url)) return `${opened.url}${rest}`;
   return null;
 }
 
