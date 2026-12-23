@@ -9,7 +9,7 @@ papers = "~/papers"           # the paper library
 disks = ["/", "~"]            # folders whose disks the server screen reports
 ```
 
-[`config.example.toml`](../config.example.toml) lists all remaining options: `tmux`, `public_host`, the programs queried for GPU and AI usage (`nvidia_smi`, `agy`, `cloudflared`), `update`, `sunlight`, and shared cloud `[pods]`.
+[`config.example.toml`](../config.example.toml) lists all remaining options: `tmux`, `public_host`, `tool_ports` (see [Access and security](access.md#fixed-address-with-tailscale)), the programs queried for GPU and AI usage (`nvidia_smi`, `agy`, `cloudflared`), `update`, `sunlight`, and shared cloud `[pods]`.
 
 ## Precedence and validation
 

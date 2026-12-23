@@ -71,8 +71,10 @@ Because it is ad-hoc signed, allow the first launch in System Settings under Pri
 labdeck binds to `127.0.0.1` only and refuses unknown host names. Local access uses an SSH port
 forward and a password (10+ characters) set with a 10-minute one-time setup code.
 
-To connect without a VPN, install `cloudflared` and open an on-demand Cloudflare quick tunnel in
-Settings, or run a named tunnel with `--public-host`. Outside sign-in requires both your password
+From your own phone and laptop, use Tailscale: `tailscale serve` gives labdeck a fixed HTTPS
+address, and review tools and Sunlight open at the same address. To connect without a VPN, install
+`cloudflared` and open an on-demand Cloudflare quick tunnel in Settings, or run a named tunnel with
+`--public-host`. Outside sign-in requires both your password
 and a 6-digit authenticator app code, with separate external rate limits (5 per minute, 20 per
 hour). See [Access and security](docs/access.md).
 
@@ -84,7 +86,7 @@ Full guides live in [docs/](docs/README.md):
 |---|---|
 | [Install and update](docs/install.md) | Requirements, `install.sh` flags, CLI commands, auto-updates, Mac app |
 | [Settings](docs/settings.md) | `config.toml`, environment variables, precedence, paths |
-| [Access and security](docs/access.md) | Signing in, devices, Cloudflare tunnels, TOTP, tool tunnels |
+| [Access and security](docs/access.md) | Signing in, devices, Tailscale, Cloudflare tunnels, TOTP, tool ports and tunnels |
 | [Terminals and tmux](docs/terminals.md) | Session tabs, Claude Code chat, pane resizing, prefix keys |
 | [Files](docs/files.md) | Browsing, uploads, attachments, `/` commands, waiting notices |
 | [Server and jobs](docs/server.md) | Metrics, jobs, AI limits, cloud pods, EDA license seats |

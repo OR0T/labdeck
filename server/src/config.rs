@@ -36,6 +36,9 @@ pub struct Config {
     /// The name the server is reached under from outside, through a tunnel that ends on this
     /// machine (`labdeck.example.com`). None: only this machine's own names are answered.
     pub public_host: Option<String>,
+    /// Ports of `public_host` that also come to this server, where tools are opened from outside
+    /// instead of through a tunnel each. Empty: none.
+    pub tool_ports: Vec<u16>,
     /// `cloudflared`, started for an address outside when the owner asks for one.
     pub cloudflared: Option<PathBuf>,
     /// Whether the supervisor takes new releases by itself.
@@ -109,6 +112,8 @@ pub struct Settings {
     /// Folders whose file systems the server screen reports.
     pub disks: Option<Vec<String>>,
     pub public_host: Option<String>,
+    /// Ports of `public_host` that tools are opened at.
+    pub tool_ports: Option<Vec<u16>>,
     /// Programs asked for numbers; an empty value means never.
     pub nvidia_smi: Option<String>,
     pub agy: Option<String>,
@@ -206,6 +211,7 @@ pub fn build(given: Given, set: &Settings, home: &std::path::Path) -> Config {
         cloudflared: find_cloudflared(set.cloudflared.as_deref()),
         update: set.update.unwrap_or(true),
         sunlight_site: sunlight_site(set.sunlight),
+        tool_ports: set.tool_ports.clone().unwrap_or_default(),
         public_host: public_host.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_ascii_lowercase),
         gpu_wait: GPU_WAIT,
         // The system disk and the account's own; one on the file system of an earlier one is

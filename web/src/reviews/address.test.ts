@@ -31,6 +31,8 @@ it("opens a tool where the server says it is", () => {
   expect(toolAddress({ name: "p8774-abc" }, "localhost", "8770", "/?a=1")).toBe("http://p8774-abc.labdeck.localhost:8770/?a=1");
   // Outside: the tool's own tunnel, once it is up.
   expect(toolAddress({ state: "on", url: "https://some-words.trycloudflare.com" }, "x.trycloudflare.com", "", "/#/paper/3")).toBe("https://some-words.trycloudflare.com/#/paper/3");
+  // Or at a port of the app's own name.
+  expect(toolAddress({ state: "on", url: "https://deck.example.com:8443" }, "deck.example.com", "", "/?a=1")).toBe("https://deck.example.com:8443/?a=1");
   expect(toolAddress({ state: "starting" }, "x.trycloudflare.com", "", "/")).toBe("wait");
   // A relay name is of no use under another host name, and an address that is not https is not opened.
   expect(toolAddress({ name: "p8774-abc" }, "x.trycloudflare.com", "", "/")).toBeNull();

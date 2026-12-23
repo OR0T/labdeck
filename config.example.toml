@@ -11,6 +11,10 @@
 
 # The name the server has outside, when a tunnel of your own brings it here.
 # public_host = "labdeck.example.com"
+# Ports of that name which come here too: tools opened from outside are shown at them, each for
+# signed-in devices only, instead of through a Cloudflare tunnel each. With `tailscale serve`:
+# `tailscale serve --bg --https=8443 8770`, and so on for each port.
+# tool_ports = [8443, 8444, 8445, 8446]
 
 # Programs asked for numbers. Left out, they are looked for on PATH (agy and cloudflared
 # also in ~/.local/bin); an empty value means never.

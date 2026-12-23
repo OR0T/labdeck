@@ -36,6 +36,7 @@ pub struct AppState {
     pub outside: Arc<crate::outside::Outside>,
     /// The tunnels tools have outside, one for each that a device opened there.
     pub doors: Arc<crate::doors::Doors>,
+    pub ports: Arc<crate::ports::Ports>,
     /// Held while a paper is on its way to the reader tool: one at a time.
     pub sending: Arc<tokio::sync::Mutex<()>>,
     /// Held while a choice is checked against the screen and sent: one tap at a time.
@@ -63,6 +64,7 @@ impl AppState {
             usage: Arc::default(),
             outside: Arc::default(),
             doors: Arc::default(),
+            ports: Arc::default(),
             sending: Arc::default(),
             answering: Arc::default(),
             tools: Arc::new(crate::tools::load(&config.tools_dir)),

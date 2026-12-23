@@ -23,7 +23,7 @@ The server compiles into a single Rust binary with the web app embedded. It runs
 | `--cron` | Add the `@reboot` line to your crontab |
 | `--sunlight` | Install or update [Sunlight](papers.md#sunlight) now instead of waiting until Papers opens |
 | `--port N` | Listen on port `N` (default: `port` in `config.toml`, else `8770`) |
-| `--public-host NAME` | Also accept requests for `NAME` from a named tunnel (see [Access and security](access.md#fixed-address-with-a-named-tunnel)) |
+| `--public-host NAME` | Also accept requests for `NAME` from a named tunnel (see [Access and security](access.md#fixed-address-with-a-cloudflare-named-tunnel)) |
 | `--prefix DIR` | Install to `DIR/bin/labdeck` instead of `~/.local/bin/labdeck` |
 | `--no-start` | Build and copy the binary without starting it |
 

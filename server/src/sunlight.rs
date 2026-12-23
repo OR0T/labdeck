@@ -79,7 +79,7 @@ pub fn prepare(home: &Path, port: u16, site: &str) -> bool {
         }
         // An update that could not be taken (no network, say) leaves the installed copy, which starts.
     }
-    let _ = allow_frames(home, port);
+    let _ = allow_frames(home, &origins(port));
     set(home, None);
     true
 }
@@ -137,7 +137,7 @@ pub fn keep_current(home: &Path, port: u16, site: &str) -> Kept {
         return Kept::Busy;
     }
     let out = ask("update");
-    let _ = allow_frames(home, port);
+    let _ = allow_frames(home, &origins(port));
     set(home, None);
     let now = installed(home);
     if now == offered {
@@ -179,9 +179,15 @@ pub fn origins(port: u16) -> Vec<String> {
     ["localhost", "labdeck.localhost", "127.0.0.1"].iter().map(|host| format!("http://{host}:{port}")).collect()
 }
 
+/// Those, and the public one where tools are shown in a frame there without a tunnel.
+pub fn all_origins(config: &crate::config::Config) -> Vec<String> {
+    let public = config.public_host.iter().filter(|_| !config.tool_ports.is_empty()).map(|name| format!("https://{name}"));
+    origins(config.port).into_iter().chain(public).collect()
+}
+
 /// Adds labdeck's addresses to `frame_ancestors` in Sunlight's config.ini, beside what it holds;
 /// Sunlight reads them when it starts. Returns whether the file changed.
-pub fn allow_frames(home: &Path, port: u16) -> std::io::Result<bool> {
+pub fn allow_frames(home: &Path, wanted: &[String]) -> std::io::Result<bool> {
     let dir = home.join(".local/share/sunlight");
     let file = dir.join("config.ini");
     let old = match std::fs::read_to_string(&file) {
@@ -189,7 +195,7 @@ pub fn allow_frames(home: &Path, port: u16) -> std::io::Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error),
     };
-    let Some(new) = with_frames(&old, &origins(port)) else { return Ok(false) };
+    let Some(new) = with_frames(&old, wanted) else { return Ok(false) };
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
     std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&file)?.write_all(new.as_bytes())?;
     Ok(true)

@@ -74,6 +74,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         nvidia_smi: None,
         agy: None,
         public_host: None,
+        tool_ports: Vec::new(),
         cloudflared: None,
         update: false,
         sunlight_site: None,

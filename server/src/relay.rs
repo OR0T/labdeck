@@ -34,7 +34,7 @@ use crate::assets;
 use crate::auth::{self, Authed};
 use crate::error::{ApiError, Body as JsonBody};
 use crate::tools::Tool;
-use crate::reviews;
+use crate::{ports, reviews};
 
 /// Hex characters of a pass.
 const PASS_LEN: usize = 32;
@@ -110,6 +110,9 @@ async fn tool_at(state: &AppState, port: u16) -> Option<usize> {
 #[derive(Deserialize)]
 struct Wanted {
     port: u16,
+    /// The tool is only listed, and asked for ahead so that its tunnel is up when it is opened.
+    #[serde(default)]
+    ahead: bool,
 }
 
 /// The pass of a device for one tool.
@@ -121,7 +124,7 @@ fn pass(state: &AppState, device: i64, port: u16) -> Option<String> {
 }
 
 /// The name under which this device reaches one tool through the relay.
-async fn open(State(state): State<AppState>, Authed(device): Authed, headers: axum::http::HeaderMap, JsonBody(wanted): JsonBody<Wanted>) -> Result<Json<Value>, ApiError> {
+async fn open(State(state): State<AppState>, Authed(device): Authed, headers: axum::http::HeaderMap, JsonBody(wanted): JsonBody<Wanted>) -> Result<Response, ApiError> {
     let mine = running(&state).await.iter().any(|(_, port)| *port == wanted.port);
     if !mine && state.reviews.shared_at(wanted.port, state.clock.now()).is_none() {
         return Err(ApiError::not_found("이 포트에는 돌고 있는 도구가 없습니다."));
@@ -134,18 +137,35 @@ async fn open(State(state): State<AppState>, Authed(device): Authed, headers: ax
     let pass = pass(&state, device.id, wanted.port).ok_or_else(ApiError::unauthorized)?;
     let name = format!("p{}-{pass}", wanted.port);
     if !crate::guard::outside(&state, &headers) {
-        return Ok(Json(json!({"name": name})));
+        return Ok(Json(json!({"name": name})).into_response());
     }
-    // Outside there is no such name: the tool gets a tunnel that ends at it.
+    // Outside there is no such name: the tool gets a port of the public name, which needs no
+    // time to come up, or else a tunnel that ends at it.
+    if wanted.ahead && !state.config.tool_ports.is_empty() {
+        return Ok(Json(json!({"state": "starting"})).into_response());
+    }
+    if let Some(opened) = at_port(&state, device.id, &headers, &name) {
+        return Ok(opened);
+    }
     let Some(program) = &state.config.cloudflared else {
         return Err(ApiError::new(StatusCode::CONFLICT, "no_cloudflared", "서버에 cloudflared가 없어 밖에서는 이 도구를 열 수 없습니다."));
     };
     let host = format!("{name}.labdeck.localhost:{}", state.config.port);
     match crate::doors::Doors::open(&state, program, device.id, wanted.port, &host) {
-        crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"}))),
-        crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url}))),
+        crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"})).into_response()),
+        crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url})).into_response()),
         crate::doors::Opened::No => Err(ApiError::new(StatusCode::CONFLICT, "no_tunnel", "도구를 밖에서 여는 터널을 시작하지 못했습니다. 열어 둔 도구를 닫고 다시 해 보세요.")),
     }
+}
+
+/// The port of the public name at which the device finds the tool of this relay name, with the
+/// cookie that lets it in there; None where no ports are set aside.
+fn at_port(state: &AppState, device: i64, headers: &axum::http::HeaderMap, name: &str) -> Option<Response> {
+    let public = state.config.public_host.as_deref()?;
+    let ports = &state.config.tool_ports;
+    let carried: Vec<(u16, String)> = ports.iter().flat_map(|port| ports::names(headers, *port).into_iter().map(|name| (*port, name))).collect();
+    let port = state.ports.give(device, ports, &carried, name)?;
+    Some(([(SET_COOKIE, ports::cookie(port, name))], Json(json!({"state": "on", "url": format!("https://{public}:{port}")}))).into_response())
 }
 
 /// The device a pass belongs to, if it is signed in. Asked without counting as use of any
@@ -202,21 +222,39 @@ fn framed_by_app(request: &Request, port: u16) -> bool {
 /// Requests under a relay name are answered here; everything else goes on to the app.
 pub async fn route(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let host = request.headers().get(HOST).and_then(|v| v.to_str().ok()).map(str::to_string);
+    if let Some(port) = ports::asked(&state.config, host.as_deref()) {
+        return serve_at_port(state, port, request).await;
+    }
     let named = tool_name(host.as_deref(), state.config.port).map(|(port, pass)| (port, pass.to_string()));
     match named {
-        Some((port, pass)) => serve(state, port, &pass, host.unwrap_or_default(), request).await,
+        Some((port, pass)) => serve(state, port, &pass, host.unwrap_or_default(), None, request).await,
         None => next.run(request).await,
     }
 }
 
-async fn serve(state: AppState, port: u16, pass: &str, host: String, request: Request) -> Response {
+/// A request to a port set aside for tools: for the tool whose relay name its cookie holds.
+async fn serve_at_port(state: AppState, at: u16, request: Request) -> Response {
+    let origin = format!("https://{}:{at}", state.config.public_host.as_deref().unwrap_or_default());
+    for name in ports::names(request.headers(), at) {
+        let host = format!("{name}.labdeck.localhost:{}", state.config.port);
+        if let Some((port, pass)) = tool_name(Some(&host), state.config.port).map(|(port, pass)| (port, pass.to_string())) {
+            if let Some(device) = holder(&state, &pass, port) {
+                state.ports.used(device, at, &name);
+                return serve(state, port, &pass, host, Some(origin), request).await;
+            }
+        }
+    }
+    refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.")
+}
+
+async fn serve(state: AppState, port: u16, pass: &str, host: String, public: Option<String>, request: Request) -> Response {
     // A page of another site must not act through the relay.
     let Some(device) = holder(&state, pass, port) else {
         return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.");
     };
     // A page of another site must not act through the relay. Outside, the tool's pages have
-    // the name of its tunnel.
-    let outside = state.doors.origin(device, port);
+    // the address of its port or its tunnel.
+    let outside = public.or_else(|| state.doors.origin(device, port));
     let origin = request.headers().get(ORIGIN).and_then(|v| v.to_str().ok());
     if origin.is_some_and(|origin| origin != format!("http://{host}") && Some(origin) != outside.as_deref()) || from_elsewhere(&request) {
         return refused(StatusCode::FORBIDDEN, "forbidden");
