@@ -129,6 +129,7 @@ fn print_config(config: &Config) {
     println!("tools          {}", config.tools_dir.display());
     println!("state          {}", config.state_dir.display());
     println!("public host    {}", config.public_host.as_deref().unwrap_or("none"));
+    println!("tool ports     {}", if config.tool_ports.is_empty() { "none".to_string() } else { config.tool_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ") });
     println!("nvidia-smi     {}", optional(&config.nvidia_smi));
     println!("agy            {}", optional(&config.agy));
     println!("cloudflared    {}", optional(&config.cloudflared));

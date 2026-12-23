@@ -86,8 +86,8 @@ async fn launch(State(state): State<AppState>, Authed(_): Authed, Body(wanted): 
     // start, and the screen says to restart it.
     let mut after_restart = Vec::new();
     if tool.name == "sunlight" && state.config.sunlight_site.is_some() {
-        let missing: Vec<String> = sunlight::origins(state.config.port).into_iter().filter(|origin| !frames.contains(origin)).collect();
-        if !missing.is_empty() && sunlight::allow_frames(&state.config.account, state.config.port).is_ok() {
+        let missing: Vec<String> = sunlight::all_origins(&state.config).into_iter().filter(|origin| !frames.contains(origin)).collect();
+        if !missing.is_empty() && sunlight::allow_frames(&state.config.account, &sunlight::all_origins(&state.config)).is_ok() {
             after_restart = missing;
         }
     }

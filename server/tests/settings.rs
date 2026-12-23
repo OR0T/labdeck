@@ -33,6 +33,7 @@ fn the_file_sets_what_this_installation_differs_in() {
         papers = "~/library"
         disks = ["/", "~/workspace", "/scratch"]
         public_host = " Deck.Example.com "
+        tool_ports = [8443, 8444]
 
         [pods]
         dir = "/var/cache/xu"
@@ -45,6 +46,7 @@ fn the_file_sets_what_this_installation_differs_in() {
     assert_eq!(config.home, PathBuf::from("/work/me"));
     assert_eq!(config.disks, vec![PathBuf::from("/"), PathBuf::from("/home/me/workspace"), PathBuf::from("/scratch")]);
     assert_eq!(config.public_host.as_deref(), Some("deck.example.com"));
+    assert_eq!(config.tool_ports, [8443, 8444]);
     assert_eq!(config.pods_dir, Some(PathBuf::from("/var/cache/xu")));
     assert_eq!(config.pods_name, "ncloud");
     // The state stays with the account, not with the folder the files start in.

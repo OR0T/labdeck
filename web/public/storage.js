@@ -37,7 +37,7 @@
     var body = JSON.stringify(changed);
     changed = {};
     any = false;
-    fetch("/__labdeck/storage", { method: "POST", headers: { "content-type": "application/json" }, body: body, keepalive: leaving === true, credentials: "omit" }).catch(function () {});
+    fetch("/__labdeck/storage", { method: "POST", headers: { "content-type": "application/json" }, body: body, keepalive: leaving === true, credentials: "same-origin" }).catch(function () {});
   };
   var note = function (name, value) {
     changed[String(name)] = value === null ? null : String(value);

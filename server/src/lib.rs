@@ -12,6 +12,7 @@ pub mod live;
 pub mod machine;
 pub mod outside;
 pub mod papers;
+pub mod ports;
 pub mod relay;
 pub mod reviews;
 pub mod store;

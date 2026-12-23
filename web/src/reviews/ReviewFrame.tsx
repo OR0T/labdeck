@@ -94,7 +94,7 @@ export default function ReviewFrame() {
       api.post<{ url: string; frames?: string[]; after_restart?: string[] }>("/api/papers/reader/launch", { port, path }).then(
         ({ frames, after_restart }) => {
           if (mine !== round.current) return;
-          if (relays(window.location.hostname) && frames?.includes(window.location.origin)) void ask(80);
+          if (frames?.includes(window.location.origin)) void ask(80);
           else {
             setRestart(!!after_restart?.includes(window.location.origin));
             setReach("tab");
@@ -216,7 +216,7 @@ export default function ReviewFrame() {
           <code>
             ssh -L {port}:127.0.0.1:{port} …
           </code>
-          {relays(window.location.hostname) &&
+          {(restart || relays(window.location.hostname)) &&
             (restart ? (
               <>
                 <p>{t.frameRestart}</p>
