@@ -95,6 +95,19 @@ Full guides live in [docs/](docs/README.md):
 | [Desktop and windows](docs/desktop.md) | Layouts, themes, window tiling, Dock, menu bar, shortcuts |
 | [Development](docs/development.md) | Builds, server/unit/Playwright tests, benchmarks, tour images |
 
+## Figures for reviewed documents
+
+[figma-figures](https://github.com/OR0T/figma-figures) is an optional Claude Code plugin that draws
+the figures of your HTML and LaTeX documents in Figma. Install it in Claude Code on the server, with
+the [Figma MCP server](https://developers.figma.com/docs/figma-mcp-server/) connected:
+
+```
+/plugin marketplace add OR0T/figma-figures
+/plugin install figma-figures@figma-figures
+```
+
+Claude in labdeck's terminals can then use it, with nothing to set up in labdeck.
+
 ## Development
 
 ```bash
