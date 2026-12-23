@@ -45,10 +45,10 @@ Outputs:
 - `mac/src-tauri/target/release/bundle/macos/labdeck.app`
 - `mac/src-tauri/target/release/bundle/dmg/labdeck-mac-<version>.dmg`
 
-To regenerate the `.icns` icon from `web/public/icon-512.png`:
+To regenerate every icon of the Mac app and the web app from `web/icon/`:
 
 ```bash
-./mac/scripts/make-icon.sh
+cd web && node scripts/icons.mjs
 ```
 
 ## Opening on another Mac
