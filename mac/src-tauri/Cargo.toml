@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "labdeck-mac"
-version = "1.4.0"
+version = "1.5.0"
 description = "labdeck for macOS"
 edition = "2021"
 license = "MIT"
