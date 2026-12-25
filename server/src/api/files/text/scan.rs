@@ -7,7 +7,7 @@ use std::time::Instant;
 use memchr::{memchr, memmem, memrchr};
 use serde::Serialize;
 
-use super::super::content::iconv_convert;
+use super::super::content::{from_cp949, to_cp949};
 use super::severity::{classify, Severity, HINTS};
 use super::source::Source;
 
@@ -46,10 +46,7 @@ pub fn decode(bytes: &[u8]) -> String {
         Ok(text) => text.to_string(),
         // Cut inside a character.
         Err(e) if e.error_len().is_none() => String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned(),
-        Err(_) => iconv_convert("CP949", "UTF-8", bytes, true)
-            .ok()
-            .and_then(|utf8| String::from_utf8(utf8).ok())
-            .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()),
+        Err(_) => from_cp949(bytes, true).unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()),
     }
 }
 
@@ -161,7 +158,7 @@ impl Matcher {
         };
         let mut needles = vec![folded(query.as_bytes().to_vec())];
         if !query.is_ascii() {
-            if let Ok(korean) = iconv_convert("UTF-8", "CP949", query.as_bytes(), false) {
+            if let Some(korean) = to_cp949(query) {
                 needles.push(folded(korean));
             }
         }
@@ -534,7 +531,7 @@ mod tests {
 
     #[test]
     fn korean_in_cp949_is_read_and_found() {
-        let korean = iconv_convert("UTF-8", "CP949", "합성 오류\n".as_bytes(), false).unwrap();
+        let korean = to_cp949("합성 오류\n").unwrap();
         let s = source(&korean);
         let page = forward(&s, 0, 9, Some(&Matcher::text("오류", false)), soon()).unwrap();
         assert_eq!(texts(&page), ["합성 오류"]);
