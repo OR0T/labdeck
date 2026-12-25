@@ -305,6 +305,9 @@
   .tool-bar {
     min-height: 56px;
   }
+  .tool-side .sb-item {
+    height: var(--tap);
+  }
   .tool .row {
     min-height: 50px;
   }

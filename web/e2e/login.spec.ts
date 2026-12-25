@@ -171,6 +171,7 @@ test("phone shows a floating tab bar and tablet shows a sidebar", async ({ signe
 
 test("every control is at least 44 pixels tall", async ({ signedIn: page }) => {
   await page.getByRole("link", { name: "설정" }).click();
+  await expect(page.getByRole("list", { name: "로그인한 기기" }).getByRole("listitem")).toHaveCount(1);
   for (const control of await page.getByRole("button").all()) {
     const box = await control.boundingBox();
     if (box) expect(box.height, await control.innerText()).toBeGreaterThanOrEqual(44);

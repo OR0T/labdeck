@@ -343,7 +343,11 @@ async fn a_restarted_tmux_server_is_read_again_and_its_reused_pane_ids_have_no_o
     print_in(&tmux, dir.path(), &pane, &picture_bytes(42, "OLD-END"), "OLD-END");
     eventually("the picture is kept", Duration::from_secs(3), || kept(&app, &pane) == vec![42]).await;
     tmux.run(&["kill-server"]);
-    tmux.run(&["new-session", "-d", "-s", "base", "-n", "main", "-x", "80", "-y", "24", "/bin/sh"]);
+    // The old server may still be closing, and turns this one away.
+    eventually("a new server starts", Duration::from_secs(3), || {
+        tmux.try_run(&["new-session", "-d", "-s", "base", "-n", "main", "-x", "80", "-y", "24", "/bin/sh"]).is_ok()
+    })
+    .await;
     assert_eq!(pane_of(&tmux, "base:"), pane, "the new server numbers its panes from the start again");
     eventually("the new server is read", Duration::from_secs(8), || control_clients(&tmux) == 1).await;
     eventually("the old pictures went", Duration::from_secs(3), || kept(&app, &pane).is_empty()).await;
