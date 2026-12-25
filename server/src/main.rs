@@ -6,6 +6,10 @@ use clap::{Parser, Subcommand};
 use labdeck::app::{self, AppState};
 use labdeck::config::{self, Config};
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Parser)]
 #[command(name = "labdeck", version, about = "Research server console for phone, tablet and desktop browsers")]
 struct Cli {

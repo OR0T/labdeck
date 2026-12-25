@@ -48,6 +48,10 @@ betteroffice-metafile = { version = "=0.7.1", features = ["svg"] }
 x11rb = { version = "0.13.2", default-features = false, features = ["composite", "damage", "res", "xtest"] }
 png = "0.18.1"
 
+# The released program is linked with musl, whose own allocator is slow for large files.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1.52"
+
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "stream"] }
 tempfile = "3"
