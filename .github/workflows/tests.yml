@@ -19,17 +19,20 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       # The server tests drive a tmux server of their own; the runner's is 3.4.
-      - name: tmux
-        run: sudo apt-get install -y tmux && tmux -V
+      - name: tmux and musl
+        run: sudo apt-get install -y tmux musl-tools && tmux -V
       - name: Web app
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
           npm run build
           npx vitest run
+      # Built as the released program is: musl's C library does less than glibc's.
       - name: Server
         env:
           LABDECK_TMUX: /usr/bin/tmux
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --no-fail-fast --target x86_64-unknown-linux-musl

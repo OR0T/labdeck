@@ -1,7 +1,7 @@
 //! Reading and atomically writing file contents with range support, CSP, ETag concurrency checks,
 //! CP949/UTF-8/BOM/CRLF text round-tripping, full-file binary checks, and symlink-safe saves.
 
-use std::ffi::{CString, OsString};
+use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
@@ -77,45 +77,20 @@ fn has_binary_control_bytes(bytes: &[u8]) -> bool {
     })
 }
 
-/// Runs glibc `iconv` strictly (no silent drops). Returns `Ok(output)` if every input byte is valid.
-pub(super) fn iconv_convert(from: &str, to: &str, input: &[u8], allow_trailing_incomplete: bool) -> Result<Vec<u8>, std::io::Error> {
-    let c_to = CString::new(to).unwrap();
-    let c_from = CString::new(from).unwrap();
-    let cd = unsafe { libc::iconv_open(c_to.as_ptr(), c_from.as_ptr()) };
-    if cd == (-1isize as libc::iconv_t) {
-        return Err(std::io::Error::last_os_error());
-    }
-    struct Guard(libc::iconv_t);
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            unsafe { libc::iconv_close(self.0) };
-        }
-    }
-    let _guard = Guard(cd);
+/// CP949 as UTF-8, or None if any byte is not valid in it. The C library is not asked: musl, which
+/// the released program is linked with, reads CP949 but does not write it.
+pub(super) fn from_cp949(bytes: &[u8], allow_trailing_incomplete: bool) -> Option<String> {
+    let strict = |bytes| encoding_rs::EUC_KR.decode_without_bom_handling_and_without_replacement(bytes).map(|text| text.into_owned());
+    strict(bytes).or_else(|| match bytes.split_last() {
+        Some((0x81..=0xFE, before)) if allow_trailing_incomplete => strict(before),
+        _ => None,
+    })
+}
 
-    let mut out = Vec::with_capacity(input.len().saturating_mul(2).max(64));
-    let mut in_ptr = input.as_ptr() as *mut libc::c_char;
-    let mut in_left = input.len();
-    let mut scratch = [0u8; 8192];
-
-    while in_left > 0 {
-        let mut out_ptr = scratch.as_mut_ptr() as *mut libc::c_char;
-        let mut out_left = scratch.len();
-        let rc = unsafe { libc::iconv(cd, &mut in_ptr, &mut in_left, &mut out_ptr, &mut out_left) };
-        let produced = scratch.len() - out_left;
-        if produced > 0 {
-            out.extend_from_slice(&scratch[..produced]);
-        }
-        if rc == usize::MAX {
-            let err = std::io::Error::last_os_error();
-            match err.raw_os_error() {
-                Some(libc::E2BIG) => continue,
-                Some(libc::EINVAL) if allow_trailing_incomplete && in_left <= 4 => break,
-                _ => return Err(err),
-            }
-        }
-    }
-    Ok(out)
+/// The text in CP949, or None if it holds a character CP949 lacks.
+pub(super) fn to_cp949(text: &str) -> Option<Vec<u8>> {
+    let (bytes, _, lacking) = encoding_rs::EUC_KR.encode(text);
+    (!lacking).then(|| bytes.into_owned())
 }
 
 fn detect_text_encoding(bytes: &[u8], allow_partial_tail: bool) -> Option<TextEnc> {
@@ -131,7 +106,7 @@ fn detect_text_encoding(bytes: &[u8], allow_partial_tail: bool) -> Option<TextEn
     if has_binary_control_bytes(bytes) {
         return None;
     }
-    if iconv_convert("CP949", "UTF-8", bytes, allow_partial_tail).is_ok() {
+    if from_cp949(bytes, allow_partial_tail).is_some() {
         return Some(TextEnc::Cp949);
     }
     None
@@ -323,9 +298,7 @@ pub async fn content(
                     String::from_utf8(slice.to_vec()).map_err(|_| ApiError::internal("텍스트를 해석하지 못했습니다."))?
                 }
                 TextEnc::Cp949 => {
-                    let utf8 = iconv_convert("CP949", "UTF-8", &sample, false)
-                        .map_err(|_| ApiError::internal("CP949 텍스트를 해석하지 못했습니다."))?;
-                    String::from_utf8(utf8).map_err(|_| ApiError::internal("텍스트를 해석하지 못했습니다."))?
+                    from_cp949(&sample, false).ok_or_else(|| ApiError::internal("CP949 텍스트를 해석하지 못했습니다."))?
                 }
             };
             if detect_eol(&sample) == "crlf" {
@@ -531,7 +504,7 @@ pub async fn upload(
             text
         };
         let encoded_bytes = if target.encoding.as_deref() == Some("cp949") {
-            iconv_convert("UTF-8", "CP949", text.as_bytes(), false).map_err(|_| {
+            to_cp949(&text).ok_or_else(|| {
                 ApiError::bad_request(
                     "unencodable",
                     "CP949로 저장할 수 없는 문자가 포함되어 있습니다. 문자를 수정해 주세요.",
@@ -631,3 +604,32 @@ pub async fn upload(
 
 #[allow(dead_code)]
 fn _unused_io(_: &dyn Read, _: &dyn Seek, _: &dyn AsRawFd) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cp949_is_written_as_it_was_read() {
+        let mut read = 0;
+        for lead in 0x81..=0xFEu8 {
+            for trail in 0x41..=0xFEu8 {
+                if let Some(text) = from_cp949(&[lead, trail], false) {
+                    assert_eq!(to_cp949(&text).as_deref(), Some(&[lead, trail][..]), "{text}");
+                    read += 1;
+                }
+            }
+        }
+        assert!(read > 17_000, "{read}");
+    }
+
+    #[test]
+    fn cp949_is_refused_where_it_does_not_hold() {
+        assert_eq!(to_cp949("가 😀"), None);
+        assert_eq!(from_cp949(&[0xB0, 0xA1, 0xB0], false), None);
+        // The end of a piece may cut a character.
+        assert_eq!(from_cp949(&[0xB0, 0xA1, 0xB0], true).as_deref(), Some("가"));
+        assert_eq!(from_cp949(&[0xB0, 0xA1, 0xFF], true), None);
+        assert_eq!(from_cp949(&[0xB0, 0x0A, 0xB0, 0xA1], true), None);
+    }
+}
