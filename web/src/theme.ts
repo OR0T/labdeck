@@ -3,21 +3,26 @@
 import type { ITheme } from "@xterm/xterm";
 import { readPref, writePref } from "./prefs";
 
-export type Theme = "system" | "light" | "dark" | "warm";
-export type TerminalTheme = "app" | "light" | "dark" | "warm";
-export type Shown = "light" | "dark" | "warm";
+export type Theme = "system" | "light" | "dark" | "night" | "warm";
+export type TerminalTheme = "app" | "light" | "dark" | "night" | "warm";
+export type Shown = "light" | "dark" | "night" | "warm";
 /** labdeck's own look, or one that looks like the Mac's own tools. */
 export type Design = "labdeck" | "raw";
 
 export const THEME_CHANGED = "labdeck-theme";
 
 export function shown(theme: Theme, deviceDark: boolean): Shown {
-  if (theme === "light" || theme === "dark" || theme === "warm") return theme;
+  if (theme === "light" || theme === "dark" || theme === "night" || theme === "warm") return theme;
   return deviceDark ? "dark" : "light";
 }
 
 export function shownTerminal(terminal: TerminalTheme, app: Shown): Shown {
-  return terminal === "light" || terminal === "dark" || terminal === "warm" ? terminal : app;
+  return terminal === "light" || terminal === "dark" || terminal === "night" || terminal === "warm" ? terminal : app;
+}
+
+/** Whether a shown theme is dark, for embedded pages that know only light and dark. */
+export function isDarkTheme(value: string | undefined): boolean {
+  return value === "dark" || value === "night";
 }
 
 export function shownDesign(design: Design): Design {
@@ -97,14 +102,47 @@ const RAW_COLOURS: ITheme = {
   brightWhite: "#ffffff",
 };
 
+// ANSI colours tuned for the navy night terminal; every colour other than black keeps
+// at least 4.5:1 contrast on the navy background, with a lifted blue that stands out.
+export const NIGHT_COLOURS: ITheme = {
+  black: "#192440",
+  red: "#ff7b82",
+  green: "#68da94",
+  yellow: "#f0c665",
+  blue: "#6ea8ff",
+  magenta: "#cf93ff",
+  cyan: "#5cd6e5",
+  white: "#dce4f5",
+  brightBlack: "#8c9bbd",
+  brightRed: "#ffa1a6",
+  brightGreen: "#8febae",
+  brightYellow: "#f8dc8c",
+  brightBlue: "#9ec5ff",
+  brightMagenta: "#e1b8ff",
+  brightCyan: "#8ce8f2",
+  brightWhite: "#f5f8ff",
+  selectionBackground: "#2e4578",
+};
+
 /** The terminal's colours as the page shows them right now. */
 export function terminalColours(): ITheme {
   const root = document.documentElement;
   const style = getComputedStyle(root);
   const foreground = style.getPropertyValue("--term-fg").trim();
+  const palette =
+    root.dataset.term === "night"
+      ? NIGHT_COLOURS
+      : root.dataset.term === "dark"
+        ? root.dataset.design === "raw"
+          ? RAW_COLOURS
+          : {}
+        : LIGHT_COLOURS;
+  const background = style.getPropertyValue("--term-bg").trim();
   return {
-    ...(root.dataset.term !== "dark" ? LIGHT_COLOURS : root.dataset.design === "raw" ? RAW_COLOURS : {}),
-    background: style.getPropertyValue("--term-bg").trim(),
+    ...palette,
+    background,
+    // The edge of the scrollbar's strip, white if nothing is said.
+    overviewRulerBorder: background,
     foreground,
     cursor: foreground,
   };

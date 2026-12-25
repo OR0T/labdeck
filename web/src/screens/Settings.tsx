@@ -7,10 +7,20 @@ import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layo
 import { chooseWallpaper, chosenWallpaper, putUp, WALLPAPERS, type Wallpaper } from "../shell/wallpaper";
 import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
+import { Icon } from "../files/icons";
+import { Tool } from "../ui/Tool";
 import { Authenticator, Outside } from "./Authenticator";
 import "./screens.css";
 
 const t = strings.settings;
+const PARTS = [
+  { id: "devices", label: t.devices, icon: <Icon.device /> },
+  { id: "password", label: t.totp.password, icon: <Icon.lock /> },
+  { id: "totp", label: t.totp.title, icon: <Icon.key /> },
+  { id: "outside", label: t.outside.title, icon: <Icon.globe /> },
+  { id: "look", label: t.look, icon: <Icon.look /> },
+  { id: "terminal", label: t.terminal, icon: <Icon.terminal /> },
+];
 
 export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   const [devices, setDevices] = useState<Device[]>([]);
@@ -89,12 +99,17 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
   }
 
   return (
-    <div className="page">
-      <header className="page-head">
-        <h1>{t.title}</h1>
-      </header>
-
-      <p className="group-label" id="devices-label">
+    <Tool
+      title={t.title}
+      parts={PARTS}
+      className="settings"
+      actions={
+        <button className="btn danger" onClick={logout}>
+          {t.logout}
+        </button>
+      }
+    >
+      <p className="group-label" id="devices-label" data-part="devices">
         {t.devices}
       </p>
       <div className="group">
@@ -127,7 +142,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
                 </form>
               ) : (
                 <div className="grow">
-                  <div style={{ fontWeight: 700 }}>
+                  <div className="row-name">
                     <span className="device-name">{device.label}</span>
                     {device.current && <span className="badge">{t.thisDevice}</span>}
                   </div>
@@ -158,7 +173,9 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
         )}
       </div>
 
-      <p className="group-label">{t.password}</p>
+      <p className="group-label" data-part="password">
+        {t.password}
+      </p>
       <form className="group settings-form" onSubmit={changePassword}>
         <label className="field">
           <span>{t.currentPassword}</span>
@@ -184,10 +201,12 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
       <Authenticator />
       <Outside />
 
-      <p className="group-label">{t.look}</p>
+      <p className="group-label" data-part="look">
+        {t.look}
+      </p>
       <div className="group">
         <label className="row">
-          <span style={{ fontWeight: 700 }}>{t.theme}</span>
+          <span className="row-name">{t.theme}</span>
           <select
             value={look}
             onChange={(e) => {
@@ -195,7 +214,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
               chooseTheme("theme", e.target.value);
             }}
           >
-            {(["system", "light", "dark", "warm"] as const).map((value) => (
+            {(["system", "light", "dark", "night", "warm"] as const).map((value) => (
               <option key={value} value={value}>
                 {t.themes[value]}
               </option>
@@ -203,7 +222,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           </select>
         </label>
         <label className="row">
-          <span style={{ fontWeight: 700 }}>{t.design}</span>
+          <span className="row-name">{t.design}</span>
           <select
             value={shape}
             onChange={(e) => {
@@ -219,7 +238,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           </select>
         </label>
         <label className="row">
-          <span style={{ fontWeight: 700 }}>{t.termTools}</span>
+          <span className="row-name">{t.termTools}</span>
           <select
             aria-label={t.termTools}
             value={termTools}
@@ -236,7 +255,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           </select>
         </label>
         <label className="row">
-          <span style={{ fontWeight: 700 }}>{t.layout}</span>
+          <span className="row-name">{t.layout}</span>
           <select aria-label={t.layout} value={layout} onChange={(e) => chooseLayout(e.target.value as Layout)}>
             {(["classic", "desktop"] as const).map((value) => (
               <option key={value} value={value}>
@@ -246,7 +265,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           </select>
         </label>
         <label className="row">
-          <span style={{ fontWeight: 700 }}>{t.dockSide}</span>
+          <span className="row-name">{t.dockSide}</span>
           <select aria-label={t.dockSide} value={dockSide ?? ""} onChange={(e) => chooseDockSide((e.target.value || null) as DockSide | null)}>
             {/* Left to the screen: the bottom with a mouse or held upright, the left on a touch screen lying wide. */}
             <option value="">{t.dockAuto}</option>
@@ -258,7 +277,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           </select>
         </label>
         <label className="row">
-          <span style={{ fontWeight: 700 }}>{t.licenses}</span>
+          <span className="row-name">{t.licenses}</span>
           <select
             aria-label={t.licenses}
             value={licenses ? "show" : "hide"}
@@ -276,7 +295,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
         </label>
         {/* Behind the windows of the desktop. */}
         <div className="row">
-          <span style={{ fontWeight: 700 }}>{t.wallpaper}</span>
+          <span className="row-name">{t.wallpaper}</span>
           <span className="row-end">
             <select
               aria-label={t.wallpaper}
@@ -319,10 +338,12 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
         )}
       </div>
 
-      <p className="group-label">{t.terminal}</p>
+      <p className="group-label" data-part="terminal">
+        {t.terminal}
+      </p>
       <div className="group">
         <label className="row">
-          <span style={{ fontWeight: 700 }}>{t.terminalTheme}</span>
+          <span className="row-name">{t.terminalTheme}</span>
           <select
             value={terminalLook}
             onChange={(e) => {
@@ -330,7 +351,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
               chooseTheme("terminal-theme", e.target.value);
             }}
           >
-            {(["app", "light", "dark", "warm"] as const).map((value) => (
+            {(["app", "light", "dark", "night", "warm"] as const).map((value) => (
               <option key={value} value={value}>
                 {t.themes[value]}
               </option>
@@ -338,7 +359,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           </select>
         </label>
         <div className="row">
-          <span style={{ fontWeight: 700 }}>{t.fontSize}</span>
+          <span className="row-name">{t.fontSize}</span>
           <div className="stepper">
             <button className="btn icon" aria-label={t.smaller} onClick={() => changeFont(-1)} disabled={fontSize <= FONT_MIN}>
               −
@@ -352,12 +373,6 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
           </div>
         </div>
       </div>
-
-      <div style={{ marginTop: 28 }}>
-        <button className="btn danger wide" onClick={logout}>
-          {t.logout}
-        </button>
-      </div>
-    </div>
+    </Tool>
   );
 }

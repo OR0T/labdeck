@@ -145,10 +145,36 @@ fn user_text(text: &str) -> Option<String> {
     if HARNESS.iter().any(|tag| trimmed.starts_with(tag)) {
         return None;
     }
-    Some(text.to_string())
+    Some(unwrapped(text))
 }
 
-fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
+/// The text without the tags Claude Code puts round a long paste:
+/// `\n\n<pasted_content id="x">\n…\n</pasted_content id="x">\n`. Only a pair with one id counts.
+pub(super) fn unwrapped(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<pasted_content id=\"") {
+        let Some(open) = rest[start..].find(">\n").map(|at| start + at + 2) else { break };
+        let close = format!("\n</pasted_content{}", &rest[start + "<pasted_content".len()..open - 1]);
+        let Some(end) = rest[open..].find(&close).map(|at| open + at) else { break };
+        let before = &rest[..start];
+        let before = before.strip_suffix("\n\n").unwrap_or(before);
+        out.push_str(before);
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&rest[open..end]);
+        rest = &rest[end + close.len()..];
+        rest = rest.strip_prefix('\n').unwrap_or(rest);
+        if !rest.is_empty() {
+            out.push('\n');
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+pub(super) fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
     let start = text.find(open)? + open.len();
     let end = text[start..].find(close)? + start;
     Some(&text[start..end])
@@ -172,7 +198,7 @@ fn questions(input: &Value) -> Value {
 /// A quick look for `"type":"user"`, `"type":"assistant"` or `"type":"queued_command"` anywhere
 /// in the line, with or without spaces around the colon. Lines without it cannot be
 /// conversation lines.
-fn mentions_conversation_type(line: &[u8]) -> bool {
+pub(super) fn mentions_conversation_type(line: &[u8]) -> bool {
     memchr::memmem::find_iter(line, b"\"type\"").any(|at| {
         let rest = &line[at + 6..];
         let skip = |bytes: &[u8]| bytes.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(bytes.len());
@@ -562,4 +588,20 @@ pub fn image(path: &Path, at: u64, block: usize, part: Option<usize>) -> Option<
     let kind = source["media_type"].as_str().filter(|kind| ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(kind))?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(source["data"].as_str()?).ok()?;
     Some((kind.to_string(), bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::user_text;
+
+    #[test]
+    fn the_wrapper_claude_code_puts_round_a_long_paste_is_not_part_of_the_text() {
+        let whole = "\n\n<pasted_content id=\"e718\">\nline one\nline two\n</pasted_content id=\"e718\">\n";
+        assert_eq!(user_text(whole).as_deref(), Some("line one\nline two"));
+        let between = "look\n\n<pasted_content id=\"1a\">\nlog\n</pasted_content id=\"1a\">\nwhy?";
+        assert_eq!(user_text(between).as_deref(), Some("look\nlog\nwhy?"));
+        // Text that only talks about the tag is left alone.
+        let talk = "what is <pasted_content id=\"1a\"> for?";
+        assert_eq!(user_text(talk).as_deref(), Some(talk));
+    }
 }

@@ -1,0 +1,278 @@
+/* The sessions of Claude Code, a card each. */
+
+.agents .sb-item .count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.agents .tool-main {
+  background: var(--bg);
+  padding: 12px 14px 24px;
+}
+.agents .notice {
+  margin: 0 0 10px;
+}
+
+.agent-card {
+  margin-bottom: 10px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.4;
+  /* Korean is broken between words, and a long word or path wherever it must be. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.agent-card.waiting {
+  border-color: color-mix(in srgb, var(--waiting) 55%, var(--line));
+}
+.agent-card.resting {
+  padding: 9px 14px;
+}
+.agent-card p {
+  margin: 0;
+}
+.agent-card em {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+
+.agent-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.agent-card .tag {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--good-bg);
+  color: var(--good-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.agent-card.waiting .tag {
+  background: var(--warn-bg);
+  color: var(--waiting);
+}
+.agent-card.resting .tag {
+  background: var(--well);
+  color: var(--muted);
+}
+.agent-card .name {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.agent-card a.name:hover {
+  text-decoration: underline;
+}
+.agent-card .folder {
+  flex: 0 10 auto;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.agent-card .outside,
+.agent-card .when {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.agent-card .when {
+  margin-left: auto;
+}
+
+.agent-card .goal {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+  font-weight: 600;
+}
+.agent-card .goal > span:first-child,
+.agent-card .line > span,
+.agent-card .question > span {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.agent-card .goal .num {
+  margin-left: auto;
+  color: var(--muted);
+}
+.agent-card .line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 8px;
+}
+.agent-card .last {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.agent-steps {
+  display: flex;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-steps li {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.agent-steps li.more {
+  flex: 0 0 34px;
+}
+.agent-steps i {
+  display: block;
+  height: 5px;
+  margin-bottom: 5px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.agent-steps .completed i {
+  background: var(--accent);
+}
+.agent-steps .in_progress i {
+  background: linear-gradient(90deg, var(--accent) 50%, color-mix(in srgb, var(--accent) 28%, var(--line)) 50%);
+}
+.agent-steps span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.agent-steps .in_progress span {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.agent-card .question {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--warn-bg);
+}
+.agent-card .question > span {
+  -webkit-line-clamp: 4;
+}
+.agent-card .question .tb-btn {
+  margin-left: auto;
+  text-decoration: none;
+}
+
+.agent-subs {
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.agent-subs p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.agent-subs ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-subs li {
+  display: grid;
+  grid-template-columns: 7px minmax(0, 300px) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 25px;
+}
+.agent-subs i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.agent-subs li:not(.running) i {
+  border: 1.5px solid var(--muted);
+  background: none;
+}
+.agent-subs li:not(.running) span,
+.agent-subs .does {
+  color: var(--muted);
+}
+.agent-subs .rest {
+  margin: 2px 0 0 17px;
+}
+
+/* A phone, or a window as narrow: the steps one under the other. */
+@container tool (max-width: 640px) {
+  .agent-card .folder {
+    display: none;
+  }
+  .agent-steps {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .agent-steps li,
+  .agent-steps li.more {
+    flex: none;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .agent-steps i,
+  .agent-steps .in_progress i {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin: 0;
+    border-radius: 50%;
+    position: relative;
+    top: -1px;
+  }
+  .agent-steps .in_progress i {
+    background: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  .agent-steps span {
+    font-size: 13px;
+    -webkit-line-clamp: 2;
+  }
+  .agent-card .question {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .agent-card .question .tb-btn {
+    height: 40px;
+    margin: 0;
+  }
+  .agent-subs li {
+    grid-template-columns: 7px minmax(0, 1fr);
+    padding: 4px 0;
+  }
+  .agent-subs .does {
+    grid-column: 2;
+    font-size: 12px;
+  }
+  .agent-card .last {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}

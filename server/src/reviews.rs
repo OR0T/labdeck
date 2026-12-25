@@ -11,7 +11,7 @@
 //! that tool; one that does not answer as the tool is left out.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,15 +49,16 @@ struct Kept {
 /// The items of the tools whose description says to remember them, by port. Listing can
 /// make a tool work (html-mcp-web checks layouts), so it is not asked on every request.
 #[derive(Default)]
-pub struct Projects(tokio::sync::Mutex<HashMap<u16, Kept>>, std::sync::Mutex<HashMap<u16, (usize, i64)>>);
+pub struct Projects(tokio::sync::Mutex<HashMap<u16, Kept>>, std::sync::Mutex<HashMap<u16, (usize, u32, i64)>>);
 
 /// How long a page of another account's, once listed, may be relayed without listing again.
 const SHARED_KEPT: i64 = 600;
 
 impl Projects {
-    /// The tool of the page of another account's that was last listed on `port`, if lately.
-    pub fn shared_at(&self, port: u16, now: i64) -> Option<usize> {
-        self.1.lock().unwrap().get(&port).filter(|(_, at)| now - at < SHARED_KEPT).map(|(tool, _)| *tool)
+    /// The tool and the account (uid) of the page of another account's that was last listed on
+    /// `port`, if lately.
+    pub fn shared_at(&self, port: u16, now: i64) -> Option<(usize, u32)> {
+        self.1.lock().unwrap().get(&port).filter(|(_, _, at)| now - at < SHARED_KEPT).map(|(tool, owner, _)| (*tool, *owner))
     }
 }
 
@@ -185,14 +186,34 @@ async fn exchange(port: u16, head: String, before: &[u8], file: Option<&Path>, a
     Some((status, serde_json::from_slice(&answer[split + 4..]).unwrap_or(Value::Null)))
 }
 
+/// Whether a request that carries `secret` may go to `port` now. The port was found by a scan
+/// made earlier, and the tool may have ended and another account's program taken the port
+/// since: as the relay does, the kernel is asked right before the connection whether every
+/// listener there is the user's. A request without a secret goes as it is.
+async fn may_carry(proc_dir: &Path, port: u16, secret: &str) -> bool {
+    if secret.is_empty() {
+        return true;
+    }
+    let proc_dir = proc_dir.to_path_buf();
+    // SAFETY: getuid has no preconditions.
+    let me = unsafe { libc::getuid() };
+    tokio::task::spawn_blocking(move || crate::sockets::mine(&proc_dir, port, me)).await.unwrap_or(false)
+}
+
 /// The JSON a tool answers on `path`, or nothing if it does not answer in time.
-async fn ask(port: u16, path: &str, secret: &str) -> Option<Value> {
+async fn ask(proc_dir: &Path, port: u16, path: &str, secret: &str) -> Option<Value> {
+    if !may_carry(proc_dir, port, secret).await {
+        return None;
+    }
     let head = format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n{secret}Connection: close\r\n\r\n");
     exchange(port, head, &[], None, &[], ASK_WAIT).await.filter(|(status, answer)| *status == 200 && !answer.is_null()).map(|(_, answer)| answer)
 }
 
 /// Whether the tool answers `path` with a 2xx status.
-pub async fn answers(port: u16, path: &str, secret: &str) -> bool {
+pub async fn answers(proc_dir: &Path, port: u16, path: &str, secret: &str) -> bool {
+    if !may_carry(proc_dir, port, secret).await {
+        return false;
+    }
     let head = format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n{secret}Connection: close\r\n\r\n");
     exchange(port, head, &[], None, &[], ASK_WAIT).await.is_some_and(|(status, _)| (200..300).contains(&status))
 }
@@ -200,7 +221,10 @@ pub async fn answers(port: u16, path: &str, secret: &str) -> bool {
 /// Posts a file of `size` bytes, wrapped in `before` and `after`, to a tool and returns
 /// what it answered with a 2xx status.
 #[allow(clippy::too_many_arguments)]
-pub async fn post_file(port: u16, path: &str, secret: &str, content_type: &str, before: &str, file: &Path, size: u64, after: &str, wait: Duration) -> Option<Value> {
+pub async fn post_file(proc_dir: &Path, port: u16, path: &str, secret: &str, content_type: &str, before: &str, file: &Path, size: u64, after: &str, wait: Duration) -> Option<Value> {
+    if !may_carry(proc_dir, port, secret).await {
+        return None;
+    }
     let head = format!(
         "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n{secret}Content-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         before.len() as u64 + size + after.len() as u64
@@ -209,7 +233,10 @@ pub async fn post_file(port: u16, path: &str, secret: &str, content_type: &str, 
 }
 
 /// Posts an empty JSON object and returns what the tool answered with a 2xx status.
-pub async fn post_empty(port: u16, path: &str, secret: &str) -> Option<Value> {
+pub async fn post_empty(proc_dir: &Path, port: u16, path: &str, secret: &str) -> Option<Value> {
+    if !may_carry(proc_dir, port, secret).await {
+        return None;
+    }
     let head = format!("POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n{secret}Content-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     exchange(port, head, &[], None, &[], ASK_WAIT).await.filter(|(status, _)| (200..300).contains(status)).map(|(_, answer)| answer)
 }
@@ -217,7 +244,10 @@ pub async fn post_empty(port: u16, path: &str, secret: &str) -> Option<Value> {
 /// The pages that may hold the tool's page `/` in a frame, from the `frame-ancestors` of its
 /// Content-Security-Policy, asked under the host name it serves its pages at. None when it does
 /// not answer; empty when it names no page.
-pub async fn frame_ancestors(port: u16, site: &str, secret: &str) -> Option<Vec<String>> {
+pub async fn frame_ancestors(proc_dir: &Path, port: u16, site: &str, secret: &str) -> Option<Vec<String>> {
+    if !may_carry(proc_dir, port, secret).await {
+        return None;
+    }
     let head = format!("GET / HTTP/1.1\r\nHost: {site}\r\n{secret}Connection: close\r\n\r\n");
     let asked = async {
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
@@ -268,8 +298,8 @@ fn entry(list: &List, id: Option<String>, item: &Value) -> Option<Entry> {
 }
 
 /// The folder and the items the tool's list tells.
-async fn entries(list: &List, port: u16, secret: &str) -> Option<(Option<String>, Vec<Entry>, bool)> {
-    let answer = ask(port, &list.path, secret).await?;
+async fn entries(proc_dir: &Path, list: &List, port: u16, secret: &str) -> Option<(Option<String>, Vec<Entry>, bool)> {
+    let answer = ask(proc_dir, port, &list.path, secret).await?;
     let left_over = text(&field(&answer, &list.config)).is_some_and(|config| !std::path::Path::new(&config).exists());
     let folder = text(&field(&answer, &list.folder));
     let entries = match &list.each {
@@ -289,7 +319,7 @@ async fn entries(list: &List, port: u16, secret: &str) -> Option<(Option<String>
 
 /// The review on `port`. For a page of another account's (`owner`), one that does not answer
 /// its list as the tool does, or refuses the user, is none.
-async fn describe(tool: Tool, secret: String, port: u16, projects: Arc<Projects>, now: i64, owner: Option<String>) -> Option<Review> {
+async fn describe(proc_dir: PathBuf, tool: Tool, secret: String, port: u16, projects: Arc<Projects>, now: i64, owner: Option<String>) -> Option<Review> {
     let mut review = Review { tool: tool.name.clone(), title: tool.title.clone(), kind: tool.kind.clone(), port, folder: None, items: Vec::new(), owner };
     let Some(list) = &tool.list else { return Some(review) };
     let kept = {
@@ -301,7 +331,7 @@ async fn describe(tool: Tool, secret: String, port: u16, projects: Arc<Projects>
     let (folder, entries) = match kept {
         Some(kept) => kept,
         None => {
-            let Some((folder, entries, left_over)) = entries(list, port, &secret).await else {
+            let Some((folder, entries, left_over)) = entries(&proc_dir, list, port, &secret).await else {
                 return review.owner.is_none().then_some(review);
             };
             if left_over {
@@ -318,7 +348,7 @@ async fn describe(tool: Tool, secret: String, port: u16, projects: Arc<Projects>
         let id = entry.id.as_deref().unwrap_or("");
         let mut open = entry.open;
         if let (Some(count), Some(_)) = (&tool.count, &entry.id) {
-            let counted = ask(port, &fill(&count.path, id), &secret).await;
+            let counted = ask(&proc_dir, port, &fill(&count.path, id), &secret).await;
             open = counted.and_then(|counted| at(&counted, &count.array).as_array().map(Vec::len)).unwrap_or(0) as u64;
         }
         review.items.push(Item { path: fill(&tool.open, id), name: entry.name, id: entry.id, layout: entry.layout, open, busy: entry.busy });
@@ -341,25 +371,26 @@ pub async fn readers(config: Arc<Config>, tools: Arc<Vec<Tool>>) -> Vec<(Tool, u
 pub async fn list(config: Arc<Config>, tools: Arc<Vec<Tool>>, projects: Arc<Projects>, now: i64) -> Vec<Review> {
     let listed = tools.clone();
     let home = config.account.clone();
+    let proc_dir = config.proc_dir.clone();
     let (found, shared) = tokio::task::spawn_blocking(move || (find(&config, &listed), others(&config, &listed))).await.unwrap_or_default();
     projects.0.lock().await.retain(|port, _| found.iter().any(|(_, found)| found == port) || shared.iter().any(|(_, found, _)| found == port));
     let mut asked: Vec<_> = found
         .iter()
-        .map(|&(tool, port)| (tool, tokio::spawn(describe(tools[tool].clone(), tools[tool].secret(&home), port, projects.clone(), now, None))))
+        .map(|&(tool, port)| (tool, None, tokio::spawn(describe(proc_dir.clone(), tools[tool].clone(), tools[tool].secret(&home), port, projects.clone(), now, None))))
         .collect();
     // Another account's page gets none of the user's secrets.
     asked.extend(shared.iter().filter(|(_, port, _)| !found.iter().any(|(_, mine)| mine == port)).map(|&(tool, port, uid)| {
-        (tool, tokio::spawn(describe(tools[tool].clone(), String::new(), port, projects.clone(), now, Some(processes::user_name(uid)))))
+        (tool, Some(uid), tokio::spawn(describe(proc_dir.clone(), tools[tool].clone(), String::new(), port, projects.clone(), now, Some(processes::user_name(uid)))))
     }));
     let mut reviews: Vec<Review> = Vec::new();
     let mut relayed = HashMap::new();
-    for (tool, task) in asked {
+    for (tool, uid, task) in asked {
         if let Ok(Some(review)) = task.await {
             if reviews.iter().any(|listed| listed.port == review.port) {
                 continue;
             }
-            if review.owner.is_some() {
-                relayed.insert(review.port, (tool, now));
+            if let Some(uid) = uid {
+                relayed.insert(review.port, (tool, uid, now));
             }
             reviews.push(review);
         }

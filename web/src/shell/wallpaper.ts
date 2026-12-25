@@ -1,7 +1,7 @@
 // The picture behind the desktop's windows: one of labdeck's own, a plain ground, or a picture
 // put up for the account. Which one a device shows is that device's own choice.
 
-import { ApiError, UNAUTHORIZED } from "../api";
+import { ApiError, UNAUTHORIZED, withKey } from "../api";
 import { readPref, writePref } from "../prefs";
 
 export const WALLPAPERS = ["dusk", "sea", "mist", "plain", "image"] as const;
@@ -29,7 +29,7 @@ export function onWallpaper(changed: () => void) {
 
 /** Puts `file` up as the account's picture and shows it. */
 export async function putUp(file: File) {
-  const response = await fetch("/api/wallpaper", { method: "PUT", credentials: "same-origin", headers: { "content-type": file.type }, body: file });
+  const response = await fetch("/api/wallpaper", { method: "PUT", credentials: "same-origin", headers: withKey({ "content-type": file.type }), body: file });
   if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED));
   if (!response.ok) {
     const said = await response.json().catch(() => null);

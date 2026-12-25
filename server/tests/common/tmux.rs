@@ -27,6 +27,8 @@ impl TestTmux {
     pub fn try_run(&self, args: &[&str]) -> Result<String, String> {
         let output = Command::new(super::tmux_bin())
             .env_remove("TMUX")
+            // Run inside a session labdeck made, the tests would otherwise inherit it.
+            .env_remove("CLAUDE_CODE_FORCE_TERMINAL_IMAGES")
             .args(["-L", &self.socket, "-f", "/dev/null"])
             .args(args)
             .output()

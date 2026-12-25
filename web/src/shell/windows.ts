@@ -1,7 +1,7 @@
 // The windows of the desktop: which are open, where, and in what order. Plain values and
 // functions from one state to the next, so the same rules hold for a mouse, a finger and a key.
 
-export type App = "terminal" | "files" | "machine" | "reviews" | "papers" | "settings";
+export type App = "terminal" | "files" | "machine" | "reviews" | "papers" | "programs" | "agents" | "settings";
 
 export interface Win {
   id: number;
@@ -53,7 +53,7 @@ export const EMPTY: Desk = { windows: [], next: 1 };
 export const MIN_W = 360;
 export const MIN_H = 240;
 
-const PREFIXES: [string, App][] = [["/sessions", "terminal"], ["/s/", "terminal"], ["/files", "files"], ["/machine", "machine"], ["/reviews", "reviews"], ["/papers", "papers"], ["/settings", "settings"]];
+const PREFIXES: [string, App][] = [["/sessions", "terminal"], ["/s/", "terminal"], ["/files", "files"], ["/machine", "machine"], ["/reviews", "reviews"], ["/papers", "papers"], ["/programs", "programs"], ["/agents", "agents"], ["/settings", "settings"]];
 
 export function appOf(path: string): App {
   const [place, query = ""] = path.split("?");
@@ -73,6 +73,33 @@ export const spaceOf = (win: Win) => win.space ?? 0;
 export const onScreen = (desk: Desk, win: Win) => !win.min && spaceOf(win) === shownSpace(desk);
 /** The window in front, if any is on the screen. */
 export const topmost = (desk: Desk) => last(desk.windows, (win) => onScreen(desk, win));
+
+/** What is left of `rect` once `over` lies on it. */
+function uncovered(rect: Rect, over: Rect): Rect[] {
+  const [left, top, right, bottom] = [Math.max(rect.x, over.x), Math.max(rect.y, over.y), Math.min(rect.x + rect.w, over.x + over.w), Math.min(rect.y + rect.h, over.y + over.h)];
+  if (left >= right || top >= bottom) return [rect];
+  return [
+    { x: rect.x, y: rect.y, w: rect.w, h: top - rect.y },
+    { x: rect.x, y: bottom, w: rect.w, h: rect.y + rect.h - bottom },
+    { x: rect.x, y: top, w: left - rect.x, h: bottom - top },
+    { x: right, y: top, w: rect.x + rect.w - right, h: bottom - top },
+  ].filter((part) => part.w > 0 && part.h > 0);
+}
+
+/** The windows on the screen of which nothing shows, for the windows in front of them. `gone`
+ *  is one that no longer hides anything, as it is on its way out. */
+export function covered(desk: Desk, area: Area, gone?: number): Set<number> {
+  const hidden = new Set<number>();
+  const above: Rect[] = [];
+  for (let index = desk.windows.length - 1; index >= 0; index--) {
+    const win = desk.windows[index];
+    if (!onScreen(desk, win)) continue;
+    const rect = win.full ? { x: 0, y: 0, w: area.w, h: area.h } : { x: win.x, y: win.y, w: win.w, h: win.h };
+    if (above.reduce((left, over) => left.flatMap((part) => uncovered(part, over)), [rect]).length === 0) hidden.add(win.id);
+    if (win.id !== gone) above.push(rect);
+  }
+  return hidden;
+}
 
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
 
@@ -144,6 +171,27 @@ export function removeSpace(desk: Desk, space: number): Desk {
   const to = Math.max(space - 1, 0);
   const moved = (at: number) => (at === space ? to : at > space ? at - 1 : at);
   return { ...desk, spaces: spaces.filter((_, index) => index !== space), space: moved(shownSpace(desk)), windows: desk.windows.map((win) => ({ ...win, space: moved(spaceOf(win)) })) };
+}
+
+/** A desktop moved to another place in the strip: its windows and the shown mark go with it. */
+export function moveSpace(desk: Desk, from: number, to: number): Desk {
+  const spaces = spacesOf(desk);
+  if (from === to || from < 0 || from >= spaces.length || to < 0 || to >= spaces.length) return desk;
+  const next = [...spaces];
+  const [taken] = next.splice(from, 1);
+  next.splice(to, 0, taken);
+  const moved = (at: number) => {
+    if (at === from) return to;
+    if (from < to && at > from && at <= to) return at - 1;
+    if (from > to && at >= to && at < from) return at + 1;
+    return at;
+  };
+  return {
+    ...desk,
+    spaces: next,
+    space: moved(shownSpace(desk)),
+    windows: desk.windows.map((win) => ({ ...win, space: moved(spaceOf(win)) })),
+  };
 }
 
 /** A window taken to another desktop, which stays where it is. */

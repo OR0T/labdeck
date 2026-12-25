@@ -1,0 +1,415 @@
+/* The viewers of text files. Colours come from the theme's tokens. */
+.tx {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  --plot-1: var(--accent);
+  --plot-2: var(--danger);
+  --plot-3: var(--waiting);
+  --plot-4: #6d5bd0;
+  --plot-5: #2f7fd1;
+  --plot-6: #b0468c;
+  --plot-7: #5f8f2a;
+  --plot-8: var(--muted);
+}
+.tx-tools {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.tx-tools .btn {
+  flex: none;
+}
+.tx-input {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-family: var(--font-ui);
+}
+.tx-find {
+  flex: 1 1 160px;
+  min-width: 120px;
+  max-width: 320px;
+}
+.tx-goto {
+  display: flex;
+  gap: 4px;
+}
+.tx-line {
+  width: 8em;
+}
+.tx-chip-error .num {
+  color: var(--danger);
+  font-weight: 700;
+}
+.tx-chip-warning .num {
+  color: var(--waiting);
+  font-weight: 700;
+}
+.fileview .tx-chip[aria-pressed="true"] .num {
+  color: inherit;
+}
+.tx-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+}
+.tx-fill {
+  flex: 1;
+}
+
+/* Lines */
+.tx-lines {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  position: relative;
+  font-family: var(--font-term);
+  font-size: 12.5px;
+  line-height: 20px;
+  -webkit-overflow-scrolling: touch;
+}
+.tx-probe {
+  position: absolute;
+  visibility: hidden;
+  white-space: pre;
+}
+.tx-sheet {
+  padding-bottom: 8px;
+}
+.tx-row {
+  display: flex;
+  height: 20px;
+  white-space: pre;
+  padding-right: 12px;
+}
+.tx-lines.wrap .tx-row {
+  height: auto;
+  min-height: 20px;
+}
+.tx-no {
+  flex: none;
+  box-sizing: content-box;
+  padding: 0 10px 0 max(8px, env(safe-area-inset-left, 0px));
+  text-align: right;
+  color: var(--muted);
+  opacity: 0.75;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Drawn by the style sheet, so copying lines does not copy their numbers. */
+.tx-no::before {
+  content: attr(data-n);
+}
+.tx-text {
+  flex: 1;
+  min-width: 0;
+}
+.tx-lines.wrap .tx-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tx-more {
+  color: var(--muted);
+}
+.tx-row.tx-error {
+  background: var(--bad-bg);
+  color: var(--bad-ink);
+}
+.tx-row.tx-warning {
+  background: var(--warn-bg);
+}
+.tx-row.tx-hit,
+.tx-node.tx-hit {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--good-bg);
+  color: var(--ink);
+}
+.ansi-bold {
+  font-weight: 700;
+}
+.ansi-0 {
+  color: var(--muted);
+}
+.ansi-1 {
+  color: var(--danger);
+}
+.ansi-2 {
+  color: var(--good-ink);
+}
+.ansi-3 {
+  color: var(--waiting);
+}
+.ansi-4 {
+  color: var(--plot-5);
+}
+.ansi-5 {
+  color: var(--plot-6);
+}
+.ansi-6 {
+  color: var(--accent);
+}
+.ansi-7 {
+  color: var(--ink);
+}
+
+.tx-position {
+  writing-mode: vertical-lr;
+  flex: none;
+  width: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* The side list of names */
+.tx-outline {
+  width: 264px;
+  flex: none;
+  order: -1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+.tx-outline-head {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+}
+.tx-outline-head input {
+  flex: 1;
+  min-width: 0;
+}
+.tx-outline p {
+  margin: 0 10px 4px;
+}
+.tx-outline ul {
+  flex: 1;
+  overflow: auto;
+  margin: 0;
+  padding: 0 4px 8px;
+  list-style: none;
+}
+.tx-outline li button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+.tx-outline li button[aria-current="true"],
+.tx-outline li button:hover {
+  background: var(--well);
+}
+.tx-outline-kind {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+.tx-outline-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Tables and plots */
+.tx-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  white-space: pre;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-weight: 700;
+  line-height: 28px;
+}
+.tx-cell {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  padding-right: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  vertical-align: top;
+}
+.tb-seg.tx-tab {
+  width: auto;
+  flex: none;
+  white-space: nowrap;
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.tx-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tx-pick select {
+  min-height: 36px;
+  max-width: 14em;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+}
+.tx-swatch {
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+.tx-plot {
+  flex: 1;
+  min-height: 200px;
+  width: 100%;
+  padding: 0;
+}
+
+/* JSON */
+.tx-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--font-term);
+  font-size: 12.5px;
+}
+.tx-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  display: flex;
+  white-space: pre;
+}
+.tx-node button {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.tx-node button:disabled {
+  color: var(--ink);
+  opacity: 1;
+}
+.tx-twist {
+  display: inline-block;
+  width: 2ch;
+}
+.tx-key {
+  color: var(--accent);
+}
+.tx-records {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tx-records .tx-row {
+  cursor: pointer;
+}
+/* Inside the row: the list cuts off what stands out of it. */
+.tx-records .tx-row:focus-visible {
+  outline-offset: -2px;
+}
+.tx-record {
+  flex: 0 0 45%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 2px solid var(--line);
+}
+.tx-record-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 12px;
+}
+
+@media (max-width: 699px) {
+  .tx-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tx-tools > * {
+    flex: none;
+  }
+  .tx-find {
+    width: 150px;
+  }
+  .tx-outline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 3;
+    width: auto;
+    height: 70%;
+    border-right: 0;
+    border-top: 1px solid var(--line);
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.22);
+  }
+}
+
+@media (pointer: coarse) {
+  .tx-tools .btn,
+  .fileview .tx-tools .btn,
+  .tx-input,
+  .tx-pick select,
+  .tb-seg.tx-tab,
+  .tx-outline li button,
+  .tx-outline-head .btn,
+  .tx-record-head .btn {
+    min-height: var(--tap);
+  }
+  .tx-tools .btn,
+  .tx-outline-head .btn {
+    min-width: var(--tap);
+  }
+  .tx-position {
+    width: 30px;
+  }
+  .tx-node {
+    height: var(--tap);
+    align-items: center;
+  }
+  .tx-node button {
+    align-self: stretch;
+  }
+}
+
+/* Also in quick look, which is outside the file view. */
+.tx .btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--surface);
+}

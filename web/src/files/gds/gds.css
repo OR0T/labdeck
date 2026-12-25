@@ -1,0 +1,233 @@
+.gds {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.gds-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  flex: none;
+}
+.gds-bar .btn,
+.gds-panel-tools .btn,
+.gds-sheet-head .btn {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.gds-bar .gds-step {
+  min-width: 36px;
+  font-size: 17px;
+}
+.gds .btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--surface);
+}
+.gds-depth {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.gds-depth select {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.gds-cell {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.gds-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.gds-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 160px;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+}
+.gds-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.gds-over {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+.gds-over.box,
+.gds-over.ruler {
+  cursor: crosshair;
+}
+.gds-over:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.gds-readout,
+.gds-partial {
+  position: absolute;
+  pointer-events: none;
+  font-size: 12px;
+  background: var(--surface);
+  border-radius: var(--radius-control);
+  padding: 2px 6px;
+}
+.gds-readout {
+  left: 6px;
+  bottom: 6px;
+  white-space: pre;
+}
+.gds-readout:empty {
+  display: none;
+}
+.gds-partial {
+  left: 6px;
+  top: 6px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.gds-panel {
+  width: 260px;
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+}
+.gds-sheet {
+  width: 100%;
+  max-width: 560px;
+  height: min(70vh, 560px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: var(--radius-group) var(--radius-group) 0 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.gds-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 0;
+}
+.gds-sheet-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.gds-panel-tools {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+}
+.gds-find {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.gds-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 0 4px 8px;
+  list-style: none;
+}
+.gds-list li {
+  display: flex;
+  align-items: center;
+}
+.gds-row,
+.gds-only {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  min-height: 34px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.gds-row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  text-align: left;
+}
+.gds-row[aria-pressed="false"] {
+  opacity: 0.4;
+}
+.gds-row[aria-current="true"] {
+  background: var(--well);
+  font-weight: 700;
+}
+.gds-row.cell {
+  justify-content: space-between;
+}
+.gds-size {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.gds-only {
+  flex: none;
+  padding: 0 8px;
+  color: var(--muted);
+}
+.gds-row:hover,
+.gds-only:hover {
+  background: var(--well);
+}
+.gds-note {
+  padding: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (pointer: coarse) {
+  .gds-bar .btn,
+  .gds-panel-tools .btn,
+  .gds-sheet-head .btn,
+  .gds-depth select,
+  .gds-find,
+  .gds-row,
+  .gds-only {
+    min-height: var(--tap);
+  }
+  .gds-bar .gds-step,
+  .gds-only {
+    min-width: var(--tap);
+  }
+}

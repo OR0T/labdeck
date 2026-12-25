@@ -7,9 +7,11 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./tokens.css";
 import { App } from "./App";
+import { keepBackspace } from "./backspace";
 import { followDevice } from "./theme";
 
 followDevice();
+keepBackspace();
 
 // A page opened before labdeck was updated asks for parts of the app that the update replaced,
 // and Vite says so with this event. The page loads the app as it is now, once for each version

@@ -76,7 +76,14 @@ async fn list_truncates_at_5000() {
     for n in 0..5003 {
         std::fs::write(dir.path().join(format!("f{n:05}")), "").unwrap();
     }
-    let listing = list(&app, &client, dir.path()).await;
+    let listing: Value = client
+        .get(format!("{}&limit=5000", list_url(&app, dir.path())))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(listing["entries"].as_array().unwrap().len(), 5000);
     assert_eq!(listing["truncated"], true);
 }
@@ -181,7 +188,10 @@ async fn content_types_cannot_run_in_the_app() {
         assert_eq!(disposition.starts_with("inline"), inline, "{name}: {disposition}");
         let policy = headers["content-security-policy"].to_str().unwrap();
         assert_eq!(policy.starts_with("sandbox;"), name != "paper.pdf", "{name}: {policy}");
-        assert!(policy.ends_with("frame-ancestors 'self'") && !policy.contains("default-src"), "{name}: {policy}");
+        assert!(policy.ends_with("frame-ancestors 'self'"), "{name}: {policy}");
+        // A picture of markup opened as a page has the device key in its address: it loads
+        // nothing from elsewhere, so no other port is sent that address.
+        assert_eq!(policy.contains("default-src 'none'"), name == "fig.svg", "{name}: {policy}");
     }
     // A binary file without a known extension is not guessed to be text.
     let blob = dir.path().join("core");

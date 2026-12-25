@@ -1,0 +1,514 @@
+/* The list of workspaces, a workspace, and the programs' windows in it, in labdeck's own tokens. */
+
+.prog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.prog-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.prog-add {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+}
+
+.prog-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.prog-row-title {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.prog-fav-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.prog-mini-btn {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (pointer: coarse) {
+  .prog-mini-btn {
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+}
+.prog-mini-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.prog-mini-btn.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.prog-mini-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.prog-unavailable {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.prog-unavailable code {
+  display: block;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--well);
+  font-family: var(--font-num);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* Viewer window */
+.prog-viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  container: viewer / inline-size;
+}
+
+.prog-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 41px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.prog-viewer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+/* Too narrow for both: the windows' names have a line of their own over the buttons. */
+@container viewer (max-width: 620px) {
+  .prog-viewer-bar {
+    flex-wrap: wrap;
+  }
+  .prog-viewer-tabs:not(:empty) {
+    flex: 1 0 100%;
+  }
+}
+
+.prog-win-pill {
+  flex: none;
+  min-height: 32px;
+  max-width: 180px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--well);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prog-win-pill[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.prog-viewer-stage {
+  position: relative;
+  outline: none;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+.prog-viewer-stage iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--bg);
+}
+
+.prog-viewer-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  padding: 24px;
+  overflow-y: auto;
+}
+/* Over the programs' own page, which goes on under it. */
+.prog-viewer-hint.over {
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+}
+.prog-viewer-note,
+.ws-note {
+  margin: auto;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+}
+.ws-note {
+  padding: 24px;
+}
+.prog-viewer-note p,
+.ws-note p {
+  margin: 0;
+}
+
+.prog-clip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.prog-clip-bar input {
+  flex: 1;
+  min-width: 180px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 15px;
+}
+.prog-clip-received {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.prog-clip-received code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: var(--radius-control);
+  background: var(--well);
+  color: var(--ink);
+  font-family: var(--font-num);
+}
+
+.prog-touch-note {
+  padding: 4px 12px;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.prog-row-open {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.prog-row-open:hover .prog-row-title > :first-child {
+  color: var(--accent);
+}
+.prog-close-windows {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  max-height: 30vh;
+  overflow-y: auto;
+  font-weight: 600;
+}
+
+/* A workspace: the terminal and the agent at the left, the programs' windows at the right, or one
+   of the three at a time. The parts are always the same elements, wherever they stand. */
+.ws [hidden] {
+  display: none !important;
+}
+.ws .tool-main {
+  padding: 0;
+  overflow: hidden;
+}
+.ws-body {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  overflow: hidden;
+}
+.ws-head {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 41px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--line);
+}
+.ws-title {
+  flex: 1;
+  padding-left: 14px;
+  font-size: 13px;
+}
+.ws-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-self: stretch;
+}
+.ws-tabs .tab {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+[data-wide="true"] > .ws-head {
+  padding-right: 8px;
+}
+@media (pointer: coarse) and (min-width: 600px) {
+  .ws-head,
+  .prog-viewer-bar {
+    min-height: 47px;
+  }
+}
+[data-wide="true"] > .ws-head .tab {
+  flex: 0 1 110px;
+}
+.ws-new {
+  background: var(--accent);
+}
+.ws-strip-row {
+  grid-area: 2 / 1;
+}
+.ws-side {
+  grid-area: 3 / 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ws-part {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.ws-part + .ws-part {
+  border-top: 1px solid var(--line);
+}
+.ws-terminal,
+.ws-agent {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.ws-terminal > .term,
+.ws-agent .term {
+  flex: 1;
+  min-height: 0;
+}
+/* Out of sight it keeps its size, so that the programs' windows stay where they are. */
+.ws-tool {
+  grid-area: 3 / 1;
+  min-height: 0;
+  min-width: 0;
+}
+.ws-tool[data-shown="false"] {
+  visibility: hidden;
+}
+[data-wide="true"] > .ws-tool {
+  grid-area: 1 / 3 / -1 / 4;
+}
+.ws-divider {
+  grid-area: 1 / 2 / -1 / 3;
+  z-index: 3;
+}
+.ws-divider[data-dragging] {
+  background: var(--accent);
+}
+/* The programs' page would take the pointer from the line that is dragged over it. */
+.ws-body:has(> .ws-divider[data-dragging]) iframe {
+  pointer-events: none;
+}
+.tb-btn[data-fold="tool"] svg {
+  transform: scaleX(-1);
+}
+.ws-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.ws-bar .seg {
+  padding: 2px;
+}
+.ws-bar .seg button {
+  min-height: 26px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.ws-end {
+  margin-left: auto;
+}
+.ws-ended {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.ws-ended p {
+  margin: 0;
+}
+.ws-starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.ws-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  box-sizing: border-box;
+  padding: 4px 8px 4px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+}
+.ws-strip > span {
+  flex: 1;
+  min-width: 0;
+}
+.ws-strip .bad {
+  color: var(--danger);
+  font-weight: 600;
+}
+.ws-strip[data-state="acting"] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.ws-strip[data-state="waiting"],
+.ws-strip[data-state="paused"] {
+  background: color-mix(in srgb, var(--waiting) 16%, var(--surface));
+}
+.tool .ws-strip .ws-stop {
+  min-width: 84px;
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--surface);
+  font-weight: 700;
+}
+@media (pointer: coarse) {
+  .tool .ws-strip .ws-stop {
+    min-width: 104px;
+  }
+  .ws-strip {
+    min-height: 56px;
+  }
+}
+.ws-favourites {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-height: 45vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ws-favourites li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ws-favourites .btn:first-child {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+}
+.ws-favourites .btn .num {
+  flex: 1;
+  min-width: 0;
+  font-weight: 400;
+  color: var(--muted);
+}
+.ws-favourites .notice {
+  width: 100%;
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .ws-word {
+    display: none;
+  }
+  .prog-row-stack {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

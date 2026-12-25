@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addSpace, alongLines, appOf, close, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moveToSpace, moved, nameSpace, open, place, removeSpace, shownSpace, showSpace, snap, spacesOf, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
+import { addSpace, alongLines, appOf, close, covered, divide, dividers, EMPTY, fit, front, lift, liftable, minimise, moveSpace, moveToSpace, moved, nameSpace, open, place, removeSpace, shownSpace, showSpace, snap, spacesOf, spread, stretch, toggleFull, topmost, zoneAt, zoneFor, type Desk } from "./windows";
 
 const AREA = { w: 1200, h: 800 };
 const ids = (desk: Desk) => desk.windows.map((win) => win.id);
@@ -301,4 +301,91 @@ it("spreads every window out so that none covers another, each no larger than it
     for (const other of boxes.slice(index + 1)) expect(one.r <= other.x || other.r <= one.x || one.b <= other.y || other.b <= one.y).toBe(true);
   }
   expect(spread([], AREA).size).toBe(0);
+});
+
+it("moves a desktop to another position while keeping windows on their desktop and the current desktop active", () => {
+  let desk = open(EMPTY, "/reviews", AREA);
+  desk = nameSpace(desk, 0, "PAGES");
+  desk = open(addSpace(desk), "/papers", AREA);
+  desk = nameSpace(desk, 1, "TEX");
+  desk = open(addSpace(desk), "/machine", AREA);
+  desk = nameSpace(desk, 2, "SUNLIGHT");
+  desk = open(addSpace(desk), "/sessions", AREA);
+  desk = nameSpace(desk, 3, "TERMINAL");
+  // Add a second window on PAGES (space 0) and snap one on TERMINAL (space 3) to verify fields survive.
+  desk = snap(desk, 4, "left", AREA);
+  desk = open(showSpace(desk, 0), "/files", AREA);
+  desk = showSpace(desk, 3); // current is TERMINAL
+
+  // Move current desktop TERMINAL (3) to index 1.
+  let next = moveSpace(desk, 3, 1);
+  expect(spacesOf(next)).toEqual(["PAGES", "TERMINAL", "TEX", "SUNLIGHT"]);
+  expect(shownSpace(next)).toBe(1);
+  expect(next.windows.map((w) => [w.path, w.space])).toEqual([
+    ["/reviews", 0],
+    ["/papers", 2],
+    ["/machine", 3],
+    ["/sessions", 1],
+    ["/files", 0],
+  ]);
+  expect(next.windows.find((w) => w.id === 4)?.zone).toBe("left");
+  expect(topmost(next)?.path).toBe("/sessions");
+
+  // Move PAGES (0) past current (1) to the end (3): current TERMINAL shifts left to 0.
+  next = moveSpace(next, 0, 3);
+  expect(spacesOf(next)).toEqual(["TERMINAL", "TEX", "SUNLIGHT", "PAGES"]);
+  expect(shownSpace(next)).toBe(0);
+  expect(next.windows.map((w) => [w.path, w.space])).toEqual([
+    ["/reviews", 3],
+    ["/papers", 1],
+    ["/machine", 2],
+    ["/sessions", 0],
+    ["/files", 3],
+  ]);
+
+  // Move SUNLIGHT (2) left to 1: current (0) stays 0.
+  next = moveSpace(next, 2, 1);
+  expect(spacesOf(next)).toEqual(["TERMINAL", "SUNLIGHT", "TEX", "PAGES"]);
+  expect(shownSpace(next)).toBe(0);
+  expect(next.windows.find((w) => w.path === "/machine")?.space).toBe(1);
+  expect(next.windows.find((w) => w.path === "/papers")?.space).toBe(2);
+
+  // No-op cases return the exact same reference.
+  expect(moveSpace(next, 1, 1)).toBe(next);
+  expect(moveSpace(next, -1, 1)).toBe(next);
+  expect(moveSpace(next, 1, 4)).toBe(next);
+  expect(moveSpace(open(EMPTY, "/", AREA), 0, 0)).toEqual(open(EMPTY, "/", AREA));
+
+  // Works when win.space and desk.space were omitted (implicit 0).
+  const implicit: Desk = { windows: [{ id: 1, path: "/sessions", x: 0, y: 0, w: 800, h: 600, min: false, full: false }], next: 2, spaces: ["A", "B"] };
+  const movedImplicit = moveSpace(implicit, 0, 1);
+  expect(spacesOf(movedImplicit)).toEqual(["B", "A"]);
+  expect(shownSpace(movedImplicit)).toBe(1);
+  expect(movedImplicit.windows[0].space).toBe(1);
+});
+
+it("knows which windows are wholly under others", () => {
+  let desk = open(open(EMPTY, "/sessions", AREA), "/files", AREA);
+  // The same place: the one behind is not seen at all.
+  expect([...covered(desk, AREA)]).toEqual([1]);
+  // A corner of it shows.
+  desk = place(desk, 2, { x: 100, y: 50 }, AREA);
+  expect([...covered(desk, AREA)]).toEqual([]);
+  // Two halves side by side over it hide it as one window would.
+  desk = open(desk, "/machine", AREA);
+  desk = snap(desk, 2, "left", AREA);
+  desk = snap(desk, 3, "right", AREA);
+  expect([...covered(desk, AREA)]).toEqual([1]);
+  // A window put away hides nothing, and nor does one on another desktop.
+  expect([...covered(minimise(desk, 3), AREA)]).toEqual([]);
+  expect([...covered(moveToSpace(addSpace(desk, false), 3, 1), AREA)]).toEqual([]);
+  // Nor does one that is on its way out.
+  expect([...covered(desk, AREA, 3)]).toEqual([]);
+});
+
+it("counts a window that fills the space by the space, not by the size it goes back to", () => {
+  let desk = open(open(EMPTY, "/sessions", AREA), "/files", AREA);
+  desk = place(desk, 2, { x: 100, y: 50, w: 500, h: 400 }, AREA);
+  expect([...covered(desk, AREA)]).toEqual([]);
+  expect([...covered(toggleFull(desk, 2), AREA)]).toEqual([1]);
 });

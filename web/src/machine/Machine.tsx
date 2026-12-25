@@ -8,9 +8,12 @@ import { readPref } from "../prefs";
 import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { cores, lasted, percent, points, ranked, used } from "./format";
+import { Tool } from "../ui/Tool";
+import { Homes } from "./Homes";
 import { Licenses } from "./Licenses";
 import { Pods } from "./Pods";
 import { useUsage } from "./usage";
+import { useSeen } from "../shell/seen";
 import "../screens/screens.css";
 import "./machine.css";
 
@@ -78,6 +81,7 @@ function useSample() {
   const [past, setPast] = useState<Past>({ cpu: [], memory: [], swap: [] });
   const [error, setError] = useState("");
   const busy = useRef<number | null>(null);
+  const seen = useSeen();
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined;
     let over = false;
@@ -113,7 +117,7 @@ function useSample() {
     const pace = () => {
       clearInterval(timer);
       timer = undefined;
-      if (document.visibilityState !== "visible") return;
+      if (!seen || document.visibilityState !== "visible") return;
       ask();
       timer = setInterval(ask, EVERY_MS);
     };
@@ -124,7 +128,7 @@ function useSample() {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", pace);
     };
-  }, []);
+  }, [seen]);
   return { sample, past, error };
 }
 
@@ -184,73 +188,94 @@ export default function Machine() {
   const tools = useUsage();
   const gpuTotal = sample?.gpus.reduce((sum, gpu) => sum + gpu.memory_total, 0) ?? 0;
   return (
-    <div className="page machine">
-      <header className="page-head">
-        <div>
-          {host && <div className="eyebrow">{host}</div>}
-          <h1>{t.title}</h1>
-        </div>
-      </header>
+    <Tool title={t.title} note={host} className="machine">
       {error && (
         <div className="notice bad" role="alert">
           {error}
         </div>
       )}
       {sample && (
-        <div className={error ? "stale" : undefined}>
-          <section aria-label={t.use}>
-            <p className="group-label">{t.use}</p>
-            <div className="group">
-              <Meter id="cpu" label="CPU" share={sample.cpu.busy} detail={t.cpuDetail(sample.cpu.cores, sample.cpu.load[0].toFixed(2))} history={past.cpu} />
-              <Meter
-                id="memory"
-                label={t.memory}
-                share={used(sample.memory.total, sample.memory.available)}
-                detail={`${fileSize(sample.memory.total - sample.memory.available)} / ${fileSize(sample.memory.total)}`}
-                history={past.memory}
-              />
-              {sample.memory.swap_total > 0 && (
-                <Meter
-                  id="swap"
-                  label={t.swap}
-                  share={used(sample.memory.swap_total, sample.memory.swap_free)}
-                  detail={`${fileSize(sample.memory.swap_total - sample.memory.swap_free)} / ${fileSize(sample.memory.swap_total)}`}
-                  history={past.swap}
-                />
-              )}
-              {sample.disks.map((disk) => (
-                <Meter key={disk.path} id="disk" label={disk.path} share={used(disk.total, disk.available)} detail={t.left(fileSize(disk.available))} />
-              ))}
-            </div>
-          </section>
-
-          {tools.length > 0 && (
-            <section aria-label={t.usage}>
-              <p className="group-label">{t.usage}</p>
+        // Panels side by side as far as the width goes, stacked on a narrow screen.
+        <div className={error ? "machine-grid stale" : "machine-grid"}>
+          <div className="machine-panel">
+            <section aria-label={t.use}>
+              <p className="group-label">{t.use}</p>
               <div className="group">
-                {tools.map((tool) => (
-                  <div className="gpu" key={`${tool.plan} ${tool.name}`}>
-                    <div className="gpu-head">
-                      <span className="gpu-name ellipsis">{tool.name}</span>
-                      <span className="num">
-                        {tool.plan}
-                        {tool.failed ? ` · ${t.usageFailed}` : now - tool.at > USAGE_OLD && ` · ${t.usageOld(lasted(now - tool.at))}`}
-                      </span>
+                <Meter id="cpu" label="CPU" share={sample.cpu.busy} detail={t.cpuDetail(sample.cpu.cores, sample.cpu.load[0].toFixed(2))} history={past.cpu} />
+                <Meter
+                  id="memory"
+                  label={t.memory}
+                  share={used(sample.memory.total, sample.memory.available)}
+                  detail={`${fileSize(sample.memory.total - sample.memory.available)} / ${fileSize(sample.memory.total)}`}
+                  history={past.memory}
+                />
+                {sample.memory.swap_total > 0 && (
+                  <Meter
+                    id="swap"
+                    label={t.swap}
+                    share={used(sample.memory.swap_total, sample.memory.swap_free)}
+                    detail={`${fileSize(sample.memory.swap_total - sample.memory.swap_free)} / ${fileSize(sample.memory.swap_total)}`}
+                    history={past.swap}
+                  />
+                )}
+                {sample.disks.map((disk) => (
+                  <Meter key={disk.path} id="disk" label={disk.path} share={used(disk.total, disk.available)} detail={t.left(fileSize(disk.available))} />
+                ))}
+              </div>
+            </section>
+
+            {tools.length > 0 && (
+              <section aria-label={t.usage}>
+                <p className="group-label">{t.usage}</p>
+                <div className="group">
+                  {tools.map((tool) => (
+                    <div className="gpu" key={`${tool.plan} ${tool.name}`}>
+                      <div className="gpu-head">
+                        <span className="gpu-name ellipsis">{tool.name}</span>
+                        <span className="num">
+                          {tool.plan}
+                          {tool.failed ? ` · ${t.usageFailed}` : now - tool.at > USAGE_OLD && ` · ${t.usageOld(lasted(now - tool.at))}`}
+                        </span>
+                      </div>
+                      {tool.windows.map((one) => (
+                        <Meter
+                          key={one.window}
+                          id="usage"
+                          label={t.windows[one.window] ?? one.window}
+                          share={Math.min(1, one.used / 100)}
+                          detail={one.resets_at ? t.resets(lasted(one.resets_at - now)) : ""}
+                        />
+                      ))}
                     </div>
-                    {tool.windows.map((one) => (
-                      <Meter
-                        key={one.window}
-                        id="usage"
-                        label={t.windows[one.window] ?? one.window}
-                        share={Math.min(1, one.used / 100)}
-                        detail={one.resets_at ? t.resets(lasted(one.resets_at - now)) : ""}
-                      />
-                    ))}
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+
+          <div className="machine-panel">
+            <section aria-label={t.users}>
+              <p className="group-label">{t.users}</p>
+              <div className="group">
+                <div className="user-row head">
+                  <span>{t.user}</span>
+                  <span>CPU</span>
+                  <span>{t.memory}</span>
+                  <span>GPU</span>
+                </div>
+                {users.map((user) => (
+                  <div className={user.mine ? "user-row mine" : "user-row"} key={user.name}>
+                    <span className="ellipsis">{user.name}</span>
+                    <Part label="CPU" share={sample.cpu.cores > 0 ? user.cpu / sample.cpu.cores : 0} text={cores(user.cpu)} />
+                    <Part label={t.memory} share={sample.memory.total > 0 ? user.memory / sample.memory.total : 0} text={fileSize(user.memory)} />
+                    {gpuTotal > 0 ? <Part label="GPU" share={user.gpu_memory / gpuTotal} text={user.gpu_memory > 0 ? fileSize(user.gpu_memory) : "–"} /> : <span className="num">–</span>}
                   </div>
                 ))}
               </div>
             </section>
-          )}
+
+            <Homes />
+          </div>
 
           {sample.gpus.length > 0 && (
             <section aria-label="GPU">
@@ -280,26 +305,6 @@ export default function Machine() {
               </div>
             </section>
           )}
-
-          <section aria-label={t.users}>
-            <p className="group-label">{t.users}</p>
-            <div className="group">
-              <div className="user-row head">
-                <span>{t.user}</span>
-                <span>CPU</span>
-                <span>{t.memory}</span>
-                <span>GPU</span>
-              </div>
-              {users.map((user) => (
-                <div className={user.mine ? "user-row mine" : "user-row"} key={user.name}>
-                  <span className="ellipsis">{user.name}</span>
-                  <Part label="CPU" share={sample.cpu.cores > 0 ? user.cpu / sample.cpu.cores : 0} text={cores(user.cpu)} />
-                  <Part label={t.memory} share={sample.memory.total > 0 ? user.memory / sample.memory.total : 0} text={fileSize(user.memory)} />
-                  {gpuTotal > 0 ? <Part label="GPU" share={user.gpu_memory / gpuTotal} text={user.gpu_memory > 0 ? fileSize(user.gpu_memory) : "–"} /> : <span className="num">–</span>}
-                </div>
-              ))}
-            </div>
-          </section>
 
           <Pods />
 
@@ -342,6 +347,6 @@ export default function Machine() {
           </section>
         </div>
       )}
-    </div>
+    </Tool>
   );
 }

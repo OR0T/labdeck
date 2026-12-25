@@ -32,4 +32,4 @@ jobs:
       - name: Server
         env:
           LABDECK_TMUX: /usr/bin/tmux
-        run: cargo test -p labdeck
+        run: cargo test --workspace

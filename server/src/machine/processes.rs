@@ -5,6 +5,7 @@ use std::path::Path;
 #[derive(Debug, Clone)]
 pub struct Process {
     pub pid: u32,
+    pub parent: u32,
     pub comm: String,
     pub group: u32,
     pub session: u32,
@@ -35,6 +36,7 @@ fn read_one(dir: &Path, pid: u32) -> Option<Process> {
     Some(Process {
         pid,
         comm: stat.get(open + 1..close)?.to_string(),
+        parent: f[1].parse().ok()?,
         group: f[2].parse().ok()?,
         session: f[3].parse().ok()?,
         foreground: f[5].parse().ok()?,

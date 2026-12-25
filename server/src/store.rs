@@ -5,6 +5,8 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::workspaces::shell::quote;
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -16,7 +18,18 @@ pub struct DeviceRow {
     pub seen: i64,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ProgramFavourite {
+    pub id: i64,
+    pub name: String,
+    /// What is put into a workspace's terminal.
+    pub line: String,
+}
+
 pub type Result<T> = rusqlite::Result<T>;
+
+/// What the hash of a device that has a key starts with.
+pub const KEYED: &str = "keyed:";
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Store> {
@@ -43,8 +56,25 @@ impl Store {
                  path TEXT NOT NULL,
                  id TEXT NOT NULL,
                  PRIMARY KEY (tool, path)
+             );
+             CREATE TABLE IF NOT EXISTS program_favourites (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name TEXT NOT NULL,
+                 command TEXT NOT NULL,
+                 args_json TEXT NOT NULL,
+                 cwd TEXT NOT NULL,
+                 position INTEGER NOT NULL,
+                 line TEXT
              );",
         )?;
+        // Favourites of before workspaces are a command, its arguments and a folder.
+        if conn.prepare("SELECT line FROM program_favourites").is_err() {
+            conn.execute("ALTER TABLE program_favourites ADD COLUMN line TEXT", [])?;
+        }
+        // A device signed in without a key (before devices had keys, or by an earlier server
+        // that still ran) is found by its cookie alone, which every port of localhost is sent:
+        // it signs in once more. The password stays.
+        conn.execute(&format!("DELETE FROM devices WHERE token_hash NOT LIKE '{KEYED}%'"), [])?;
         Ok(Store { conn: Mutex::new(conn) })
     }
 
@@ -171,5 +201,81 @@ impl Store {
         let mut statement = conn.prepare("SELECT path, id FROM sent WHERE tool = ?1")?;
         let rows = statement.query_map([tool], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect()
+    }
+
+    /// Saved X11 program favourites, in owner-defined order.
+    pub fn program_favourites(&self) -> Result<Vec<ProgramFavourite>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare(
+            "SELECT id, name, line, command, args_json, cwd FROM program_favourites ORDER BY position ASC, id ASC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let line = match row.get(2)? {
+                Some(line) => line,
+                None => {
+                    let args: Vec<String> = serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or_default();
+                    let (command, folder): (String, String) = (row.get(3)?, row.get(5)?);
+                    let words: Vec<String> = std::iter::once(&command).chain(&args).map(|word| quote(word)).collect();
+                    format!("cd {} && {}", quote(&folder), words.join(" "))
+                }
+            };
+            Ok(ProgramFavourite { id: row.get(0)?, name: row.get(1)?, line })
+        })?;
+        rows.collect()
+    }
+
+    pub fn add_program_favourite(&self, name: &str, line: &str) -> Result<ProgramFavourite> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO program_favourites (name, line, command, args_json, cwd, position)
+             VALUES (?1, ?2, '', '[]', '', (SELECT COALESCE(MAX(position), -1) + 1 FROM program_favourites))",
+            params![name, line],
+        )?;
+        Ok(ProgramFavourite { id: conn.last_insert_rowid(), name: name.to_string(), line: line.to_string() })
+    }
+
+    pub fn update_program_favourite(&self, id: i64, name: &str, line: &str) -> Result<bool> {
+        Ok(self.conn().execute("UPDATE program_favourites SET name = ?2, line = ?3 WHERE id = ?1", params![id, name, line])? > 0)
+    }
+
+    pub fn delete_program_favourite(&self, id: i64) -> Result<bool> {
+        Ok(self.conn().execute("DELETE FROM program_favourites WHERE id = ?1", [id])? > 0)
+    }
+
+    pub fn reorder_program_favourites(&self, ids: &[i64]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for (pos, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE program_favourites SET position = ?1 WHERE id = ?2", params![pos as i64, id])?;
+        }
+        tx.commit()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_favourite_of_before_workspaces_becomes_a_line_for_the_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = Connection::open(dir.path().join("labdeck.db")).unwrap();
+        before
+            .execute_batch(
+                r#"CREATE TABLE program_favourites (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, command TEXT NOT NULL,
+                     args_json TEXT NOT NULL, cwd TEXT NOT NULL, position INTEGER NOT NULL);
+                   INSERT INTO program_favourites (name, command, args_json, cwd, position)
+                     VALUES ('Layout', 'klayout', '["-e","it''s mine.gds","$(id)"]', '/home/me/내 칩', 0);"#,
+            )
+            .unwrap();
+        drop(before);
+        let store = Store::open(dir.path()).unwrap();
+        let line = r"cd '/home/me/내 칩' && klayout -e 'it'\''s mine.gds' '$(id)'";
+        assert_eq!(store.program_favourites().unwrap(), [ProgramFavourite { id: 1, name: "Layout".into(), line: line.into() }]);
+        store.update_program_favourite(1, "Layout", "klayout &").unwrap();
+        store.add_program_favourite("Clock", "xclock").unwrap();
+        // Opened again, the lines are as they were written.
+        let lines: Vec<String> = Store::open(dir.path()).unwrap().program_favourites().unwrap().into_iter().map(|row| row.line).collect();
+        assert_eq!(lines, ["klayout &", "xclock"]);
     }
 }

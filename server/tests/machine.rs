@@ -375,3 +375,93 @@ async fn a_sample_is_measured_anew_every_second() {
     app.clock.advance(1);
     assert!(close(&machine(&app, &client).await["cpu"]["busy"], 400.0 / 600.0));
 }
+
+/// Accounts as `getent passwd` tells them: "name uid home" each.
+fn getent(dir: &Path, accounts: &[(&str, u32, &Path)]) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let lines: String = accounts.iter().map(|(name, uid, home)| format!("{name}:x:{uid}:100:Some One:{}:/bin/sh\n", home.display())).collect();
+    put(dir, "accounts", &lines);
+    let script = dir.join("getent");
+    std::fs::write(&script, "#!/bin/sh\ncat \"$(dirname \"$0\")/accounts\"\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+async fn homes(app: &TestApp, client: &reqwest::Client) -> Value {
+    for _ in 0..200 {
+        let found: Value = client.get(app.url("/api/machine/homes")).send().await.unwrap().json().await.unwrap();
+        if found["running"] == false {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the homes were not added up");
+}
+
+#[tokio::test]
+async fn homes_are_added_up_as_du_does_and_kept_for_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let (small, large) = (dir.path().join("small"), dir.path().join("large"));
+    put(&small, "a", "x");
+    put(&large, "deep/er/b", &"x".repeat(3 << 20));
+    // Two names of one file, and a link to somewhere else, are not counted twice.
+    std::fs::hard_link(large.join("deep/er/b"), large.join("again")).unwrap();
+    std::os::unix::fs::symlink(&small, large.join("link")).unwrap();
+    let script = getent(dir.path(), &[("small", 1001, &small), ("large", me(), &large), ("daemon", 2, &small), ("same", 1003, &small), ("gone", 1004, &dir.path().join("none")), ("root", 1005, Path::new("/"))]);
+    let (app, client) = app_with(|config| config.getent = Some(script)).await;
+    assert_eq!(app.client.get(app.url("/api/machine/homes")).send().await.unwrap().status(), 401);
+
+    let first = homes(&app, &client).await;
+    let found = first["homes"].as_array().unwrap();
+    let names: Vec<&str> = found.iter().map(|home| home["name"].as_str().unwrap()).collect();
+    assert_eq!(names, if me() >= 1000 { vec!["large", "small"] } else { vec!["small"] }, "{found:?}");
+    for home in found {
+        let du = std::process::Command::new("du").args(["-sxB1", home["path"].as_str().unwrap()]).output().unwrap();
+        let bytes: u64 = String::from_utf8_lossy(&du.stdout).split_whitespace().next().unwrap().parse().unwrap();
+        assert_eq!(home["bytes"].as_u64().unwrap(), bytes, "{home}");
+        assert!(home["disk"].as_u64().unwrap() > 0);
+    }
+
+    // Within the day it is given again as it was; a day later, or when asked, it is counted anew.
+    put(&small, "more", &"x".repeat(1 << 20));
+    app.clock.advance(3600);
+    assert_eq!(homes(&app, &client).await["homes"], first["homes"]);
+    let asked = client.post(app.url("/api/machine/homes")).send().await.unwrap();
+    assert_eq!(asked.status(), 200, "{}", asked.text().await.unwrap());
+    let anew = homes(&app, &client).await;
+    assert_eq!(anew["at"], app.clock.now());
+    assert_ne!(anew["homes"], first["homes"]);
+    std::fs::remove_file(small.join("more")).unwrap();
+    app.clock.advance(24 * 3600);
+    homes(&app, &client).await;
+    assert_eq!(homes(&app, &client).await["homes"], first["homes"]);
+
+    // The accounts cannot be listed for a while: what was known stays.
+    std::fs::remove_file(dir.path().join("accounts")).unwrap();
+    client.post(app.url("/api/machine/homes")).send().await.unwrap();
+    assert_eq!(homes(&app, &client).await["homes"], first["homes"]);
+}
+
+#[tokio::test]
+async fn a_folder_that_may_not_be_looked_into_is_told_of() {
+    use std::os::unix::fs::PermissionsExt;
+    if me() == 0 {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    put(&home, "secret/file", "x");
+    std::fs::set_permissions(home.join("secret"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let script = getent(dir.path(), &[("kim", 1001, &home)]);
+    let (app, client) = app_with(|config| config.getent = Some(script)).await;
+    let found = homes(&app, &client).await;
+    assert_eq!(found["homes"][0]["closed"], 1, "{found}");
+    std::fs::set_permissions(home.join("secret"), std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[tokio::test]
+async fn without_getent_no_home_is_added_up() {
+    let (app, client) = app_with(|_| {}).await;
+    let found = homes(&app, &client).await;
+    assert_eq!((&found["homes"], &found["at"], &found["running"]), (&json!([]), &json!(0), &json!(false)));
+}

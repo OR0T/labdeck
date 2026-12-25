@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, idPath, UNAUTHORIZED } from "./api";
+import { api, ApiError, idPath, keyed, UNAUTHORIZED } from "./api";
 
 function respond(status: number, body?: unknown) {
   vi.stubGlobal(
@@ -58,5 +58,26 @@ describe("api", () => {
   it("escapes tmux ids for use in an address", () => {
     expect(idPath("%12")).toBe("%2512");
     expect(idPath("$3")).toBe("%243");
+  });
+
+  it("keeps the key a sign-in answers with and sends it with every request", async () => {
+    localStorage.clear();
+    const sent = vi.fn(async (_path: string, _init?: RequestInit) => new Response(null, { status: 204, headers: { "x-labdeck-key": "K1" } }));
+    vi.stubGlobal("fetch", sent);
+    await api.post("/api/auth/login", { password: "x" });
+    await api.get("/api/tmux");
+    expect(new Headers(sent.mock.calls[1][1]?.headers).get("x-labdeck-key")).toBe("K1");
+    // A body's type goes along with it.
+    await api.post("/api/commands", { text: "ls" });
+    const posted = new Headers(sent.mock.calls[2][1]?.headers);
+    expect([posted.get("x-labdeck-key"), posted.get("content-type")]).toEqual(["K1", "application/json"]);
+  });
+
+  it("puts the key in an address that cannot carry a header", async () => {
+    localStorage.clear();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204, headers: { "x-labdeck-key": "a-b_c" } })));
+    await api.post("/api/auth/setup", { code: "x", password: "y" });
+    expect(keyed("/ws/events")).toBe("/ws/events?key=a-b_c");
+    expect(keyed("/api/files/content?path=%2Fa")).toBe("/api/files/content?path=%2Fa&key=a-b_c");
   });
 });

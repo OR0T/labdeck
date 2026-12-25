@@ -1,0 +1,346 @@
+/* The frame every tool screen stands in, and the buttons and list entries they share: the files
+   screen's, so that all of them look like one program. */
+
+.tb-btn {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.tb-btn:hover:not(:disabled) {
+  background: var(--well);
+}
+
+.tb-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tb-btn.icon {
+  width: 32px;
+  padding: 0;
+}
+
+.tb-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.tb-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--accent);
+}
+
+.tb-btn.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+
+.tb-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tb-segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  flex: none;
+}
+
+.tb-seg {
+  width: 32px;
+  height: 30px;
+  border: 0;
+  background: var(--surface);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.tb-seg + .tb-seg {
+  border-left: 1px solid var(--line);
+}
+
+.tb-seg[aria-pressed="true"] {
+  background: var(--well);
+  color: var(--accent);
+}
+
+.sb-item,
+.sb-item-row {
+  min-height: 32px;
+  border-radius: var(--radius-control);
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sb-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0 8px;
+  gap: 8px;
+  text-align: left;
+}
+
+.sb-item svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.sb-item:hover,
+.sb-item-row:hover {
+  background: var(--well);
+}
+
+.sb-item.active,
+.sb-item-row.active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.sb-item.active svg,
+.sb-item-row.active svg {
+  color: var(--accent);
+}
+
+@media (pointer: coarse) and (min-width: 600px) {
+  .tb-btn {
+    height: 38px;
+  }
+  .tb-btn.icon {
+    width: 38px;
+  }
+  .tb-seg {
+    width: 38px;
+    height: 36px;
+  }
+  .sb-item,
+  .sb-item-row {
+    min-height: 38px;
+    height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tb-btn {
+    transition: none;
+  }
+}
+
+.tool {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+}
+.tool-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  border-bottom: 1px solid var(--line);
+}
+.tool-bar h1 {
+  flex: none;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.tool-note {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.tool-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.tool-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  container: tool / inline-size;
+}
+.tool-side {
+  flex: none;
+  width: 190px;
+  padding: 10px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tool-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px 24px;
+}
+/* A list that starts without a label over it. */
+.tool-main > .group:first-child,
+.tool-main > .notice:first-child {
+  margin-top: 14px;
+}
+@container tool (max-width: 640px) {
+  .tool-side {
+    display: none;
+  }
+}
+
+/* What the shared pieces look like inside: the size of a tool's, not of a phone's page. */
+.tool .group {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.tool .group-label {
+  margin: 14px 2px 6px;
+  font-size: 12px;
+}
+.tool .row {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.tool .muted {
+  font-size: 12px;
+}
+.tool .btn {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+}
+.tool .btn:hover:not(:disabled) {
+  background: var(--well);
+}
+.tool .btn.primary,
+.tool .btn.primary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.tool .btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.tool .btn.danger {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+.tool .btn.icon {
+  width: 32px;
+  padding: 0;
+  font-size: 16px;
+}
+.tool .row select {
+  min-height: 32px;
+  font-size: 13px;
+}
+.tool .field > span {
+  font-size: 12px;
+}
+.tool .field input {
+  min-height: 34px;
+  padding: 0 10px;
+  border-width: 1px;
+  border-radius: var(--radius-control);
+}
+.tool .check {
+  min-height: 32px;
+  font-size: 13px;
+}
+.tool .check input {
+  width: 16px;
+  height: 16px;
+}
+.tool .notice {
+  margin: 10px 0 0;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+}
+.tool .group > .notice,
+.tool .group .notice {
+  margin: 0;
+}
+/* A finger needs more room, and below 16px iOS zooms the page when a field takes the keyboard. */
+@media (pointer: fine) {
+  .tool .field input {
+    font-size: 13px;
+  }
+}
+@media (pointer: coarse) {
+  .tool-bar {
+    min-height: 56px;
+  }
+  .tool .row {
+    min-height: 50px;
+  }
+  .tool .btn,
+  .tool .row select,
+  .tool .field input,
+  .tool .check {
+    min-height: var(--tap);
+  }
+  .tool .btn.icon {
+    width: var(--tap);
+  }
+  .tool .check input {
+    width: 20px;
+    height: 20px;
+  }
+}
+.tool-search {
+  width: clamp(120px, 40vw, 230px);
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--well);
+  color: var(--ink);
+  font-size: 13px;
+}
+.tool-search:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+}
+/* Below 16px iOS zooms the page when the field takes the keyboard. */
+@media (pointer: coarse) {
+  .tool-search {
+    min-height: var(--tap);
+    font-size: 16px;
+  }
+}

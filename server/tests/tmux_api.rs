@@ -133,11 +133,19 @@ async fn window_can_be_created_renamed_and_closed() {
     let r = client.post(app.url(&format!("/api/tmux/sessions/{sid}/windows"))).json(&json!({"from_pane": pane})).send().await.unwrap();
     assert_eq!(r.status(), 201);
     let wid = r.json::<Value>().await.unwrap()["id"].as_str().unwrap().to_string();
-    let snap = snapshot(&app, &client).await;
-    let windows = session(&snap, "a")["windows"].as_array().unwrap().clone();
-    assert_eq!(windows.len(), 2);
-    let created = windows.iter().find(|w| w["id"] == wid.as_str()).unwrap();
-    assert_eq!(created["panes"][0]["path"], "/usr");
+    let mut path = Value::Null;
+    // tmux knows the folder of a new pane only once its shell runs.
+    for _ in 0..100 {
+        let snap = snapshot(&app, &client).await;
+        let windows = session(&snap, "a")["windows"].as_array().unwrap().clone();
+        assert_eq!(windows.len(), 2);
+        path = windows.iter().find(|w| w["id"] == wid.as_str()).unwrap()["panes"][0]["path"].clone();
+        if path != "" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(path, "/usr");
 
     let r = client.patch(app.url(&format!("/api/tmux/windows/{wid}"))).json(&json!({"name": "-빌드 2"})).send().await.unwrap();
     assert_eq!(r.status(), 204);
@@ -152,6 +160,31 @@ async fn window_can_be_created_renamed_and_closed() {
     assert_eq!(session(&snap, "a")["windows"].as_array().unwrap().len(), 1);
     let again = client.delete(app.url(&format!("/api/tmux/windows/{wid}"))).send().await.unwrap();
     assert_eq!(again.status(), 404);
+}
+
+/// Claude Code draws no pictures inside tmux unless it is told to: tmux cannot say what
+/// terminal labdeck's page is. The sessions and windows labdeck makes tell it.
+#[tokio::test]
+async fn sessions_and_windows_labdeck_makes_let_claude_code_draw_pictures() {
+    let tmux = TestTmux::start();
+    let control = Tmux { bin: common::tmux_bin(), socket: Some(tmux.socket.clone()) };
+    let session = ops::new_session(&control, "pictures", "/tmp").await.unwrap();
+    let window = ops::new_window(&control, &session, None).await.unwrap();
+    // tmux before 3.2 takes no -e for a new session, which is then made without it.
+    let session_takes_it = tmux.try_run(&["new-session", "-d", "-e", "A=1", "-s", "probe"]).is_ok();
+    let first = session_takes_it.then(|| format!("{session}:0"));
+    for target in first.into_iter().chain([window.to_string()]) {
+        tmux.run(&["send-keys", "-t", &target, "echo FORCE=${CLAUDE_CODE_FORCE_TERMINAL_IMAGES}=", "Enter"]);
+        tmux.wait_for(&target, "FORCE=1=");
+    }
+    // A pane labdeck did not make has none.
+    tmux.run(&["send-keys", "-t", "base:", "echo FORCE=${CLAUDE_CODE_FORCE_TERMINAL_IMAGES}=", "Enter"]);
+    tmux.wait_for("base:", "FORCE==");
+    // A window labdeck opens in a session it did not make gets it too.
+    let base = tmux.run(&["display-message", "-p", "-t", "base:", "#{session_id}"]).parse().unwrap();
+    let window = ops::new_window(&control, &base, None).await.unwrap();
+    tmux.run(&["send-keys", "-t", window.as_str(), "echo FORCE=${CLAUDE_CODE_FORCE_TERMINAL_IMAGES}=", "Enter"]);
+    tmux.wait_for(window.as_str(), "FORCE=1=");
 }
 
 #[tokio::test]
@@ -212,7 +245,7 @@ async fn events_socket_needs_login_and_own_origin() {
     let (app, _client) = app_on(&tmux).await;
     let anonymous = tokio_tungstenite::connect_async(app.ws_request("/ws/events", None)).await;
     assert!(format!("{anonymous:?}").contains("401"), "{anonymous:?}");
-    let cookie = app.cookie().await;
+    let cookie = app.session().await;
     let mut request = app.ws_request("/ws/events", Some(&cookie));
     request.headers_mut().insert("origin", "http://evil.example".parse().unwrap());
     let foreign = tokio_tungstenite::connect_async(request).await;

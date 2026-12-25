@@ -48,19 +48,6 @@ const PERMISSION: &str = "\
  tab to amend · esc to cancel
 ";
 
-const CHECK_BOXES: &str = "\
-──────────────────────────────────────────
-  Ask  Color ✔   Toppings   Submit
-  Toppings?
-  ❯ 1. [ ] Ham
-           Ham
-    2. [ ] Egg
-           Egg
-    3. [ ] Type something else
-       Next
-  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel
-";
-
 impl World {
     /// A pane drawing `screen` with Claude Code pretended in it; returns (pane, key log).
     fn menu_pane(&self, screen: &str) -> (String, PathBuf) {
@@ -69,6 +56,18 @@ impl World {
         let shown = self.dir.path().join("screen.txt");
         std::fs::write(&shown, screen).unwrap();
         let log = self.dir.path().join("keys.log");
+        self.claude_pane(&script, &shown, log)
+    }
+
+    /// A pane with a question that answers to keys as Claude Code's does; the log gets the answer.
+    fn question_pane(&self, title: &str, options: &[&str], under: Option<&str>) -> (String, PathBuf) {
+        let shown = self.dir.path().join("question.json");
+        std::fs::write(&shown, json!({"head": "Ask · 방향", "title": title, "options": options, "under": under}).to_string()).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/common/form.py");
+        self.claude_pane(&script, &shown, self.dir.path().join("answer.log"))
+    }
+
+    fn claude_pane(&self, script: &Path, shown: &Path, log: PathBuf) -> (String, PathBuf) {
         let program = format!("python3 {} {} {}", script.display(), shown.display(), log.display());
         self.tmux.run(&["new-window", "-d", "-t", "base:", "-n", "m", &program]);
         let out = self.tmux.run(&["display-message", "-p", "-t", "base:m", "#{pane_id} #{pane_pid}"]);
@@ -77,6 +76,10 @@ impl World {
         append_line(&transcript, &tool_use("a1", "toolu_1", "Bash", json!({"command": "rm -rf build"})));
         self.tmux.wait_for(pane, "esc to cancel");
         (pane.to_string(), log)
+    }
+
+    fn pane_pid(&self, pane: &str) -> u32 {
+        self.tmux.run(&["display-message", "-p", "-t", pane, "#{pane_pid}"]).trim().parse().unwrap()
     }
 
     fn url(&self, pane: &str) -> String {
@@ -89,7 +92,17 @@ impl World {
         response.json::<Value>().await.unwrap()["menu"].clone()
     }
 
-    async fn answer(&self, pane: &str, body: Value) -> reqwest::Response {
+    /// Answers as the app does: with the title and context of the menu it shows.
+    async fn answer(&self, pane: &str, mut body: Value) -> reqwest::Response {
+        let shown = self.menu(pane).await;
+        for part in ["title", "context"] {
+            if body.get(part).is_none() {
+                body[part] = shown.get(part).cloned().unwrap_or(json!([]));
+            }
+        }
+        if !body["title"].is_string() {
+            body["title"] = json!("");
+        }
         self.client.post(self.url(pane)).json(&body).send().await.unwrap()
     }
 }
@@ -133,15 +146,78 @@ async fn a_choice_that_no_longer_carries_its_label_is_refused_and_nothing_is_sen
 }
 
 #[tokio::test]
-async fn a_check_box_is_ticked_by_its_number_and_next_is_the_right_arrow() {
+async fn check_boxes_are_ticked_by_number_and_handed_in_with_the_line_under_them() {
+    for under in ["Next", "Submit"] {
+        let w = world().await;
+        let (pane, log) = w.question_pane("토핑?", &["Ham", "Egg"], Some(under));
+        let menu = w.menu(&pane).await;
+        assert_eq!((&menu["next"], &menu["last"]), (&json!(true), &json!(under == "Submit")));
+        let after = w.answer(&pane, json!({"number": 2, "label": "Egg"})).await.json::<Value>().await.unwrap();
+        assert_eq!(after["menu"]["choices"][1]["checked"], true);
+        assert_eq!(w.answer(&pane, json!({"next": true})).await.status(), 200);
+        assert_eq!(keys(&log), "[\"Egg\"]\n");
+    }
+}
+
+#[tokio::test]
+async fn a_question_waits_before_the_transcript_has_it() {
     let w = world().await;
-    let (pane, log) = w.menu_pane(CHECK_BOXES);
-    assert_eq!(w.menu(&pane).await["next"], true);
-    assert_eq!(w.answer(&pane, json!({"number": 2, "label": "Egg"})).await.status(), 200);
-    let typed = w.answer(&pane, json!({"number": 3, "label": "Type something else"})).await;
-    assert_eq!(typed.status(), 409, "what is typed is answered in the terminal");
+    let (pane, _) = w.question_pane("어느 쪽?", &["A", "B"], None);
+    for (waiting_for, state, summary) in [("input needed", "question", "어느 쪽?"), ("permission prompt", "permission", "Ask · 방향"), ("something new", "permission", "Ask · 방향")] {
+        let transcript = fake::running(w.app.claude_dir.path(), w.app.proc_dir.path(), w.pane_pid(&pane), 4242, "/work/proj", "sess-4242", "busy");
+        std::fs::write(&transcript, "").unwrap();
+        append_line(&transcript, &user("u1", "골라 줘"));
+        fake::set_waiting(w.app.claude_dir.path(), 4242, "/work/proj", "sess-4242", waiting_for);
+        let sessions: Value = w.client.get(w.app.url("/api/tmux")).send().await.unwrap().json().await.unwrap();
+        let found = sessions["sessions"].as_array().unwrap().iter().flat_map(|s| s["windows"].as_array().unwrap()).flat_map(|w| w["panes"].as_array().unwrap()).find(|p| p["id"] == *pane).unwrap();
+        assert_eq!((&found["agent"]["state"], &found["agent"]["summary"]), (&json!(state), &json!(summary)), "{waiting_for}");
+    }
+}
+
+#[tokio::test]
+async fn a_typed_answer_goes_into_its_field_whole() {
+    let w = world().await;
+    let (pane, log) = w.question_pane("어느 쪽?", &["A", "B"], None);
+    let bare = w.answer(&pane, json!({"number": 3, "label": "Type something else"})).await;
+    assert_eq!(bare.status(), 409, "it needs a text");
+    let blank = w.answer(&pane, json!({"number": 3, "label": "Type something else", "text": " \n"})).await;
+    assert_eq!(blank.status(), 409);
+    let on_a = w.answer(&pane, json!({"number": 1, "label": "A", "text": "다른 답"})).await;
+    assert_eq!(on_a.status(), 409, "a choice takes no text");
+    let long = w.answer(&pane, json!({"number": 3, "label": "Type something else", "text": "가".repeat(10_001)})).await;
+    assert_eq!(long.status(), 400);
+    assert_eq!(keys(&log), "");
+    let text = "둘 다 아님\n1. 먼저 C\n2. 그다음 Enter";
+    let response = w.answer(&pane, json!({"number": 3, "label": "Type something else", "text": text})).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.json::<Value>().await.unwrap()["menu"], Value::Null);
+    assert_eq!(keys(&log), format!("{}\n", json!(text)));
+}
+
+#[tokio::test]
+async fn a_typed_answer_is_one_more_check_box_and_others_can_still_be_ticked() {
+    let w = world().await;
+    let (pane, log) = w.question_pane("토핑?", &["Ham", "Egg"], Some("Submit"));
+    let body = json!({"number": 3, "label": "Type something else", "text": "치즈\n1. 많이"});
+    let after = w.answer(&pane, body).await.json::<Value>().await.unwrap();
+    assert_eq!(after["menu"]["choices"][2], json!({"number": 3, "label": "치즈", "hint": "1. 많이", "checked": true, "typed": false}));
+    // The pointer is under the choices now, where a digit does nothing.
+    let after = w.answer(&pane, json!({"number": 1, "label": "Ham"})).await.json::<Value>().await.unwrap();
+    assert_eq!(after["menu"]["choices"][0]["checked"], true);
     assert_eq!(w.answer(&pane, json!({"next": true})).await.status(), 200);
-    assert_eq!(keys(&log), "b'2'\nb'\\x1b[C'\n");
+    assert_eq!(keys(&log), "[\"Ham\", \"치즈\\n1. 많이\"]\n");
+}
+
+#[tokio::test]
+async fn a_field_left_open_in_the_terminal_takes_no_digit() {
+    let w = world().await;
+    let (pane, log) = w.question_pane("어느 쪽?", &["A", "B"], None);
+    w.tmux.run(&["send-keys", "-t", &pane, "3"]);
+    w.tmux.wait_for(&pane, "ctrl+g to edit");
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "쓰다 만 글"]);
+    w.tmux.wait_for(&pane, "쓰다 만 글");
+    assert_eq!(w.answer(&pane, json!({"number": 2, "label": "B"})).await.status(), 200);
+    assert_eq!(keys(&log), "\"B\"\n");
 }
 
 #[tokio::test]
@@ -153,5 +229,25 @@ async fn without_claude_there_is_no_menu_to_answer() {
     let response = w.answer(&pane, json!({"number": 1, "label": "Yes"})).await;
     assert_eq!(response.status(), 409);
     assert_eq!(response.json::<Value>().await.unwrap()["error"], "agent_gone");
+    assert_eq!(keys(&log), "");
+}
+
+#[tokio::test]
+async fn a_tap_meant_for_one_permission_prompt_does_not_allow_the_next() {
+    let w = world().await;
+    let (pane, log) = w.menu_pane(PERMISSION);
+    // The app still shows a prompt that was answered in the terminal since. Every prompt has a "1. Yes".
+    for seen in [
+        json!({"number": 1, "label": "Yes", "title": "Do you want to proceed?", "context": ["Bash command", "List files", "ls"]}),
+        json!({"number": 1, "label": "Yes", "title": "Do you want to make this edit?"}),
+        json!({"number": 1, "label": "Yes", "title": "Do you want to proceed?", "context": []}),
+    ] {
+        let response = w.answer(&pane, seen).await;
+        assert_eq!(response.status(), 409);
+        assert_eq!(response.json::<Value>().await.unwrap()["error"], "needs_terminal");
+    }
+    // An answer that does not say what it is for is not taken.
+    let bare = w.client.post(w.url(&pane)).json(&json!({"number": 1, "label": "Yes"})).send().await.unwrap();
+    assert!(bare.status().is_client_error());
     assert_eq!(keys(&log), "");
 }

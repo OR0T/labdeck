@@ -254,7 +254,7 @@ test("shows the cloud pods as the lab's monitor scanned them", async ({ lab, sig
 
   const GIB = 1024 ** 3;
   lab.pod("pod1.json", {
-    pod: "seda-1-0", connected: true, err: null, scanned_at: Date.now() / 1000,
+    pod: "pod-1-0", connected: true, err: null, scanned_at: Date.now() / 1000,
     frame: {
       cpu_used: 30, cpu_quota: 120, mem_used: 200 * GIB, mem_max: 800 * GIB,
       gpus: [
@@ -264,9 +264,9 @@ test("shows the cloud pods as the lab's monitor scanned them", async ({ lab, sig
       users: { kim: { cpu: 12.5, mem: 20 * GIB, gpu_mem: 120 * GIB, gpus: [0], top: "python secret.py" }, lee: { cpu: 3, mem: 2 * GIB, gpu_mem: 0, gpus: [] } },
     },
   });
-  lab.pod("pod2.json", { pod: "seda-2-0", connected: false, err: "timeout", frame: null, scanned_at: Date.now() / 1000 - 3600 });
+  lab.pod("pod2.json", { pod: "pod-2-0", connected: false, err: "timeout", frame: null, scanned_at: Date.now() / 1000 - 3600 });
 
-  const pod = page.getByRole("region", { name: "pods · seda-1-0" });
+  const pod = page.getByRole("region", { name: "pods · pod-1-0" });
   await expect(pod.getByTestId("meter-pod-cpu")).toContainText("25%");
   await expect(pod.getByTestId("meter-pod-cpu")).toContainText("30 / 120코어");
   await expect(pod.getByTestId("meter-pod-memory")).toContainText("200 GB / 800 GB");
@@ -279,7 +279,7 @@ test("shows the cloud pods as the lab's monitor scanned them", async ({ lab, sig
   await expect(pod.getByTestId("pod-user").first()).toContainText("kim");
   await expect(pod).not.toContainText("secret");
   // A pod that could not be reached says so, with how old that is.
-  await expect(page.getByRole("region", { name: "pods · seda-2-0" })).toContainText("연결되지 않음");
+  await expect(page.getByRole("region", { name: "pods · pod-2-0" })).toContainText("연결되지 않음");
 });
 
 test("shows the license seats as the lab's monitor scanned them, the lab's own first", async ({ lab, signedIn: page }) => {
@@ -323,4 +323,92 @@ test("shows the license seats as the lab's monitor scanned them, the lab's own f
   await page.goto(`${lab.url}/machine`);
   await expect(section(page, "사용량")).toBeVisible();
   await expect(page.getByRole("region", { name: "라이선스" })).toHaveCount(0);
+});
+
+/** How many columns the server screen's panels stand in, and whether anything is wider than its place. */
+async function layout(page: Page) {
+  return page.evaluate(() => {
+    const panels = [...document.querySelectorAll<HTMLElement>(".machine-grid > *")];
+    const lefts = new Set(panels.map((panel) => Math.round(panel.getBoundingClientRect().left)));
+    const wide = [...document.querySelectorAll<HTMLElement>(".machine .group")]
+      .filter((group) => group.scrollWidth > group.clientWidth + 1)
+      .map((group) => `${group.closest("section")?.getAttribute("aria-label")}: ${group.scrollWidth} > ${group.clientWidth}`);
+    // The page itself never scrolls; the tool's main part does.
+    const main = document.querySelector<HTMLElement>(".tool-main")!;
+    return { panels: panels.length, columns: lefts.size, wide, page: main.scrollWidth > main.clientWidth + 1 };
+  });
+}
+
+test("the server screen puts this server, its GPUs, the pods and the licenses side by side where there is room", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  lab.gpus("0, GPU-aaa, NVIDIA GeForce RTX 2080 Ti, 37, 1024, 11264, 61\n");
+  const GIB = 1024 ** 3;
+  const gpus = Array.from({ length: 8 }, (_, i) => ({ i, util: 90, used: 100 * GIB, total: 150 * GIB, temp: 60, owners: [["kim-long-user-name", 1, 1]] }));
+  for (const name of ["pod-1-0", "pod-2-0"]) {
+    lab.pod(`pod${name[5]}.json`, {
+      pod: name, connected: true, err: null, scanned_at: Date.now() / 1000,
+      frame: { cpu_used: 30, cpu_quota: 120, mem_used: 200 * GIB, mem_max: 800 * GIB, gpus, users: { kim: { cpu: 12.5, mem: 20 * GIB, gpu_mem: 120 * GIB, gpus: [0] } } },
+    });
+  }
+  lab.pod("lic.json", { scanned_at: Date.now() / 1000, sections: [{ title: "Vendor A", ok: true, rows: [{ label: "Placer", ours: 3, issued: 30, inuse: 5, users: [["kim", 2], ["lee", 1]] }] }] });
+  await page.goto(`${lab.url}/machine`);
+  await expect(page.getByRole("region", { name: "pods · pod-2-0" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "라이선스" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "GPU" })).toBeVisible();
+
+  const phone = test.info().project.name === "phone";
+  // A phone stacks them; anything wider has them side by side, more of them the wider it is.
+  // The widths in between land a column at its narrowest, or the window just too narrow for one more.
+  const sizes: [number, number, number][] = phone
+    ? [[390, 844, 1]]
+    : [[390, 844, 1], [560, 900, 1], [820, 1180, 2], [900, 1180, 1], [1180, 820, 2], [1220, 800, 2], [1550, 900, 3], [1680, 1050, 3], [1870, 1000, 3]];
+  for (const [width, height, columns] of sizes) {
+    await page.setViewportSize({ width, height });
+    // The screen is laid out again over a moment when the window changes (the side bar folds
+    // away, the page may be drawn anew), so what is checked is the layout it comes to.
+    const problems = async () => {
+      const seen = await layout(page);
+      const wrong: string[] = [];
+      if (seen.panels < 5) wrong.push(`${seen.panels} panels`);
+      if (seen.columns < columns || (width < 600 && seen.columns !== 1)) wrong.push(`${seen.columns} columns`);
+      wrong.push(...seen.wide.map((row) => `wider than its panel: ${row}`));
+      if (seen.page) wrong.push("the page scrolls sideways");
+      return wrong;
+    };
+    await expect.poll(problems, { message: `${width}×${height}` }).toEqual([]);
+  }
+});
+
+test("every account's home is told with what it takes of the disk, and can be added up anew", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  const T = 1024 ** 4;
+  const home = (name: string, uid: number, bytes: number, more = {}) => ({ name, uid, bytes, path: `/home/${name}`, closed: 0, elsewhere: 0, disk: 10 * T, ...more });
+  let anew = false;
+  await page.route("**/api/machine/homes", async (route) => {
+    if (route.request().method() === "POST") anew = true;
+    const homes = [home("lee", 1001, 4 * T, { closed: 7 }), home("kim", 1000, 2.5 * T, { elsewhere: 1 }), home("shut", 1002, 4096, { closed: 1 })];
+    await route.fulfill({ json: { at: Date.now() / 1000 - 7200, homes, running: anew, done: anew ? 1 : 0, count: anew ? 3 : 0, me: 1000 } });
+  });
+  await page.goto(`${lab.url}/machine`);
+  const homes = section(page, "홈 디렉토리");
+  await expect(homes).toContainText("2시간");
+  const rows = homes.getByTestId("home");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("≥ 4.0 TB");
+  await expect(rows.first()).toContainText("권한이 없는 폴더 7개 제외");
+  await expect(rows.first().getByRole("progressbar", { name: "lee" })).toHaveAttribute("aria-valuenow", "40");
+  await expect(rows.nth(1)).toHaveClass(/mine/);
+  await expect(rows.nth(1)).toContainText("2.5 TB");
+  await expect(rows.nth(1)).not.toContainText("≥");
+  await expect(rows.nth(2)).toContainText("읽을 수 없음");
+  await homes.getByRole("button", { name: "다시 재기" }).click();
+  await expect(homes).toContainText("재는 중 1/3");
+  await expect(homes.getByRole("button", { name: "다시 재기" })).toHaveCount(0);
+});
+
+test("without the sizes of the homes there is no such part", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  await page.goto(`${lab.url}/machine`);
+  await expect(section(page, "사용자")).toBeVisible();
+  await expect(section(page, "홈 디렉토리")).toHaveCount(0);
 });

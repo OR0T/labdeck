@@ -4,6 +4,7 @@ import { fileSize } from "../files/format";
 import { strings } from "../strings";
 import { cores, lasted } from "./format";
 import { Meter, Part } from "./Machine";
+import { useSeen } from "../shell/seen";
 
 const t = strings.machine;
 const EVERY_MS = 3000;
@@ -33,7 +34,9 @@ const share = (used: number, total: number) => (total > 0 ? Math.min(1, used / t
 export function Pods() {
   const [pods, setPods] = useState<Pod[]>([]);
   const [title, setTitle] = useState("");
+  const seen = useSeen();
   useEffect(() => {
+    if (!seen) return;
     let over = false;
     const ask = () => document.visibilityState === "visible" && void api.get<{ name: string; pods: Pod[] }>("/api/pods").then((found) => !over && (setPods(found.pods), setTitle(found.name)), () => undefined);
     ask();
@@ -42,7 +45,7 @@ export function Pods() {
       over = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [seen]);
   const now = Date.now() / 1000;
   return (
     <>

@@ -22,9 +22,12 @@ struct Held {
     used: u64,
 }
 
+/// The uses counted so far, and what is held for each device and port.
+type Kept = (u64, HashMap<(i64, u16), Held>);
+
 /// Which tool each device has at which port.
 #[derive(Default)]
-pub struct Ports(Mutex<(u64, HashMap<(i64, u16), Held>)>);
+pub struct Ports(Mutex<Kept>);
 
 fn cookie_name(port: u16) -> String {
     format!("labdeck_tool_{port}")

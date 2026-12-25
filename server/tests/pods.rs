@@ -38,19 +38,19 @@ async fn pods_are_told_as_the_monitor_left_them() {
 
     let dir = app.state_dir.path().join("pods");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("pod2.json"), pod("seda-2-0", 2000.5).to_string()).unwrap();
-    std::fs::write(dir.join("pod1.json"), pod("seda-1-0", 1000.9).to_string()).unwrap();
+    std::fs::write(dir.join("pod2.json"), pod("pod-2-0", 2000.5).to_string()).unwrap();
+    std::fs::write(dir.join("pod1.json"), pod("pod-1-0", 1000.9).to_string()).unwrap();
     std::fs::write(dir.join("pod3.json"), "{ cut short").unwrap();
     std::fs::write(dir.join("local.json"), pod("not-a-pod", 1.0).to_string()).unwrap();
-    std::fs::write(dir.join("pod4.json"), json!({"pod": "seda-4-0", "connected": false, "err": "timeout to 10.0.0.1", "frame": null, "scanned_at": 3000.0}).to_string()).unwrap();
+    std::fs::write(dir.join("pod4.json"), json!({"pod": "pod-4-0", "connected": false, "err": "timeout to 10.0.0.1", "frame": null, "scanned_at": 3000.0}).to_string()).unwrap();
 
     let told = ask().await;
     let pods = told["pods"].as_array().unwrap();
-    assert_eq!(pods.iter().map(|pod| pod["name"].as_str().unwrap()).collect::<Vec<_>>(), ["seda-1-0", "seda-2-0", "seda-4-0"]);
+    assert_eq!(pods.iter().map(|pod| pod["name"].as_str().unwrap()).collect::<Vec<_>>(), ["pod-1-0", "pod-2-0", "pod-4-0"]);
     assert_eq!(
         pods[0],
         json!({
-            "name": "seda-1-0", "connected": true, "at": 1000,
+            "name": "pod-1-0", "connected": true, "at": 1000,
             "cpu": {"used": 18.9, "total": 120.0},
             "memory": {"used": 300_i64 << 30, "total": 800_i64 << 30},
             "gpus": [
@@ -66,7 +66,7 @@ async fn pods_are_told_as_the_monitor_left_them() {
         })
     );
     // A pod that could not be reached is still named; why is not passed on.
-    assert_eq!(pods[2], json!({"name": "seda-4-0", "connected": false, "at": 3000, "cpu": null, "memory": null, "gpus": [], "users": []}));
+    assert_eq!(pods[2], json!({"name": "pod-4-0", "connected": false, "at": 3000, "cpu": null, "memory": null, "gpus": [], "users": []}));
     // What people run is not passed on.
     let text = told.to_string();
     assert!(!text.contains("train.py") && !text.contains("secret") && !text.contains("10.0.0.1"), "{text}");

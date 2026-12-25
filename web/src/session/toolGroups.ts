@@ -35,4 +35,4 @@ export function groupTools(items: Item[]): Row[] {
 }
 
 /** Whether a row is the one with this id, or a group with that item in it. */
-export const rowHolds = (row: Row, id: string) => row.id === id || (row.kind === "tools" && row.tools.some((tool) => `tools:${tool.id}` === id || tool.id === id));
+export const rowHolds = (row: Row | { id: string; kind: "sending" }, id: string) => row.id === id || (row.kind === "tools" && row.tools.some((tool) => `tools:${tool.id}` === id || tool.id === id));

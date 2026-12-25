@@ -57,8 +57,10 @@ export function Notices() {
     if (!snapshot) return;
     const fresh = newlyWaiting(previous.current, snapshot);
     previous.current = snapshot;
-    // A pane on screen shows its own state; a notice about it would only be in the way.
-    const shown = new Set([...document.querySelectorAll<HTMLElement>("[data-pane]")].map((column) => column.dataset.pane));
+    // A pane on screen shows its own state; a notice about it would only be in the way. A window
+    // put away, on another desktop, under others or small in a desktop's card shows nothing.
+    const onScreen = [...document.querySelectorAll<HTMLElement>("[data-pane]")].filter((column) => !column.closest(".win[hidden], .win[data-under], .win[data-in-card]"));
+    const shown = new Set(onScreen.map((column) => column.dataset.pane));
     const place = fresh.find((candidate) => !shown.has(candidate.pane.id));
     if (place) {
       raise({

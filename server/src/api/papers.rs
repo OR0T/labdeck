@@ -66,7 +66,7 @@ async fn launch(State(state): State<AppState>, Authed(_): Authed, Body(wanted): 
     if secret.is_empty() {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no_launch", "이 리더는 바로 열립니다."));
     }
-    let answer = reviews::post_empty(port, &launch.path, &secret).await;
+    let answer = reviews::post_empty(&state.config.proc_dir, port, &launch.path, &secret).await;
     let Some(url) = answer.as_ref().and_then(|answer| at(answer, &launch.url).as_str()).filter(|url| url.starts_with("http://")) else {
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "reader_failed", "리더가 열 주소를 주지 않았습니다."));
     };
@@ -79,7 +79,7 @@ async fn launch(State(state): State<AppState>, Authed(_): Authed, Body(wanted): 
     let site = launch.home.as_ref().and_then(|home| answer.as_ref().and_then(|answer| at(answer, home).as_str()));
     let site = site.and_then(|site| site.strip_prefix("http://")).map(|site| site.trim_end_matches('/'));
     let frames = match site {
-        Some(site) if site.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b)) => reviews::frame_ancestors(port, site, &secret).await.unwrap_or_default(),
+        Some(site) if site.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b)) => reviews::frame_ancestors(&state.config.proc_dir, port, site, &secret).await.unwrap_or_default(),
         _ => Vec::new(),
     };
     // A running Sunlight that does not let labdeck frame it: the line is written for its next
@@ -179,10 +179,7 @@ async fn save(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
 fn startable(state: &AppState) -> Option<(crate::tools::Start, PathBuf)> {
     state.tools.iter().filter(|tool| tool.send.is_some()).find_map(|tool| {
         let start = tool.start.clone()?;
-        let command = match start.command.strip_prefix("~/") {
-            Some(rest) => state.config.account.join(rest),
-            None => PathBuf::from(&start.command),
-        };
+        let command = crate::start::command(&start, &state.config.account);
         let shared = (tool.name == "sunlight" && state.config.sunlight_site.is_some()).then(|| PathBuf::from(sunlight::SYSTEM));
         let command = std::iter::once(command).chain(shared).find(|command| command.is_file())?;
         Some((start, command))
@@ -196,52 +193,13 @@ pub(crate) fn sets_up_sunlight(state: &AppState) -> Option<String> {
     state.tools.iter().any(|tool| tool.name == "sunlight" && tool.send.is_some() && tool.start.is_some()).then_some(site)
 }
 
-/// When each reader program was last started, so a second press while it comes up starts no
-/// second one.
-static STARTED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::time::Instant>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
-const START_WAIT: Duration = Duration::from_secs(20);
-
-fn started_lately(command: &std::path::Path) -> bool {
-    let last = STARTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    last.get(command).is_some_and(|at| at.elapsed() < START_WAIT)
-}
-
-/// Starts the reader program on its own, so it goes on when labdeck restarts.
-fn run_start(start: &crate::tools::Start, command: &std::path::Path) -> bool {
-    use std::os::unix::process::CommandExt;
-    use std::process::Stdio;
-    let mut last = STARTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if last.get(command).is_some_and(|at| at.elapsed() < START_WAIT) {
-        return true;
-    }
-    let mut program = std::process::Command::new(command);
-    program.args(&start.args).envs(&start.env).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if let Some(folder) = command.parent() {
-        program.current_dir(folder);
-    }
-    // SAFETY: setsid is async-signal-safe and takes no arguments.
-    unsafe {
-        program.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let Ok(mut child) = program.spawn() else { return false };
-    last.insert(command.to_path_buf(), std::time::Instant::now());
-    // Waited for, so it leaves no dead process behind when it ends.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    true
-}
-
 /// Starts the reader tool, on its own: it goes on when labdeck restarts.
 async fn start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
     if !reviews::readers(state.config.clone(), state.tools.clone()).await.is_empty() {
         return Ok(Json(json!({"started": false})));
     }
     let installed = startable(&state);
-    if installed.as_ref().is_some_and(|(_, command)| started_lately(command)) {
+    if installed.as_ref().is_some_and(|(_, command)| crate::start::lately(command)) {
         return Ok(Json(json!({"started": false})));
     }
     // Sunlight is installed first when it is not, or brought up to date, which takes a while:
@@ -255,7 +213,7 @@ async fn start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<
         std::thread::spawn(move || {
             if sunlight::prepare(&home, port, &site) {
                 if let Some((start, command)) = startable(&state) {
-                    run_start(&start, &command);
+                    crate::start::run(&start, &command);
                 }
             }
         });
@@ -264,7 +222,7 @@ async fn start(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<
     let Some((start, command)) = installed else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no_reader", "시작할 수 있는 리더가 없습니다."));
     };
-    if !run_start(&start, &command) {
+    if !crate::start::run(&start, &command) {
         return Err(ApiError::internal("리더를 시작하지 못했습니다."));
     }
     Ok(Json(json!({"started": true})))
@@ -281,7 +239,7 @@ async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
     // A paper the reader was given before, and still has, is opened as it is there.
     let path = pdf.to_string_lossy().into_owned();
     if let (Some(check), Ok(Some(id))) = (&to.check, state.store.linked(&tool.name, &path)) {
-        if reviews::answers(port, &fill(check, &id), &secret).await {
+        if reviews::answers(&state.config.proc_dir, port, &fill(check, &id), &secret).await {
             return Ok(Json(json!({"port": port, "path": fill(&to.open, &id), "sent": false})));
         }
     }
@@ -301,7 +259,7 @@ async fn send(State(state): State<AppState>, Authed(_): Authed, Query(target): Q
         to.field.replace('"', "")
     );
     let after = format!("\r\n--{boundary}--\r\n");
-    let answer = reviews::post_file(port, &to.path, &secret, &format!("multipart/form-data; boundary={boundary}"), &before, &pdf, size, &after, SEND_WAIT).await;
+    let answer = reviews::post_file(&state.config.proc_dir, port, &to.path, &secret, &format!("multipart/form-data; boundary={boundary}"), &before, &pdf, size, &after, SEND_WAIT).await;
     let id = answer.as_ref().map(|answer| at(answer, &to.id)).and_then(|id| id.as_str().map(str::to_string).or_else(|| id.as_u64().map(|id| id.to_string())));
     let Some(id) = id else {
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "reader_failed", "리더가 논문을 받지 않았습니다."));
