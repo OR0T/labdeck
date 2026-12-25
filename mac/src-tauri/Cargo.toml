@@ -7,7 +7,7 @@ name = "labdeck-mac"
 version = "1.6.0"
 description = "labdeck for macOS"
 edition = "2021"
-license = "MIT"
+license = "AGPL-3.0-only"
 repository = "https://github.com/OR0T/labdeck"
 
 [lib]

@@ -855,7 +855,8 @@ async fn a_wrapped_claude_behind_bash_is_asked_once() {
     let tmux = TestTmux::start();
     let fake = Fake::new();
     // A trailing command stops bash from replacing itself with `exec`, mirroring a bash function wrapper.
-    let wrapped = format!("bash -c '{}; status=$?; exit $status'", fake.command("claude", "resend"));
+    // `exec` takes the place of the shell tmux starts, which dash would leave in front of bash.
+    let wrapped = format!("exec bash -c '{}; status=$?; exit $status'", fake.command("claude", "resend"));
     tmux.run(&["new-window", "-d", "-t", "base:", "-n", "wrapped", &wrapped]);
     let pane = pane_of(&tmux, "base:wrapped");
     tmux.wait_for(&pane, "FAKE-READY");
@@ -960,7 +961,7 @@ async fn a_background_claude_with_bash_in_front_does_not_get_ctrl_l() {
 async fn another_program_behind_bash_does_not_get_ctrl_l() {
     let tmux = TestTmux::start();
     let fake = Fake::new();
-    let wrapped = format!("bash -c '{}; status=$?; exit $status'", fake.command("agy", "resend"));
+    let wrapped = format!("exec bash -c '{}; status=$?; exit $status'", fake.command("agy", "resend"));
     tmux.run(&["new-window", "-d", "-t", "base:", "-n", "other", &wrapped]);
     let pane = pane_of(&tmux, "base:other");
     tmux.wait_for(&pane, "FAKE-READY");
