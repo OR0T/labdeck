@@ -34,6 +34,7 @@ clap_lex 1.1.2: MIT OR Apache-2.0, https://github.com/clap-rs/clap
 colorchoice 1.0.5: MIT OR Apache-2.0, https://github.com/rust-cli/anstyle.git
 const-oid 0.10.3: Apache-2.0 OR MIT, https://github.com/RustCrypto/formats
 constant_time_eq 0.6.2: CC0-1.0 OR MIT-0 OR Apache-2.0, https://codeberg.org/cesarb/constant_time_eq
+core_detect 1.0.0: MIT/Apache-2.0, https://github.com/thomcc/core_detect
 cpufeatures 0.2.17: MIT OR Apache-2.0, https://github.com/RustCrypto/utils
 cpufeatures 0.3.1: MIT OR Apache-2.0, https://github.com/RustCrypto/utils
 crc32fast 1.5.6: MIT OR Apache-2.0, https://github.com/srijs/rust-crc32fast
@@ -42,6 +43,7 @@ crypto-common 0.2.2: MIT OR Apache-2.0, https://github.com/RustCrypto/traits
 data-encoding 2.11.1: MIT, https://github.com/ia0/data-encoding
 digest 0.10.7: MIT OR Apache-2.0, https://github.com/RustCrypto/traits
 digest 0.11.3: MIT OR Apache-2.0, https://github.com/RustCrypto/traits
+encoding_rs 0.8.44: (Apache-2.0 OR MIT) AND BSD-3-Clause, https://github.com/hsivonen/encoding_rs
 equivalent 1.0.3: Apache-2.0 OR MIT, https://github.com/indexmap-rs/equivalent
 errno 0.3.15: MIT OR Apache-2.0, https://github.com/lambda-fairy/rust-errno
 fallible-iterator 0.3.0: MIT/Apache-2.0, https://github.com/sfackler/rust-fallible-iterator
@@ -93,6 +95,7 @@ mime_guess 2.0.5: MIT, https://github.com/abonander/mime_guess
 miniz_oxide 0.8.9: MIT OR Zlib OR Apache-2.0, https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 miniz_oxide 0.9.1: MIT OR Zlib OR Apache-2.0, https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 mio 1.2.5: MIT, https://github.com/tokio-rs/mio
+multiversion_no_op 1.0.0: Apache-2.0 OR MIT, https://github.com/hsivonen/multiversion_no_op
 musl: MIT, https://musl.libc.org
 nu-ansi-term 0.50.3: MIT, https://github.com/nushell/nu-ansi-term
 once_cell 1.21.4: MIT OR Apache-2.0, https://github.com/matklad/once_cell
@@ -134,6 +137,7 @@ sha2 0.11.1: MIT OR Apache-2.0, https://github.com/RustCrypto/hashes
 sharded-slab 0.1.7: MIT, https://github.com/hawkw/sharded-slab
 signal-hook-registry 1.4.8: MIT OR Apache-2.0, https://github.com/vorner/signal-hook
 simd-adler32 0.3.10: MIT, https://github.com/mcountryman/simd-adler32
+simdutf8 0.1.5: MIT OR Apache-2.0, https://github.com/rusticstuff/simdutf8
 slab 0.4.12: MIT, https://github.com/tokio-rs/slab
 smallvec 1.16.6: MIT OR Apache-2.0, https://github.com/smallvec/smallvec
 socket2 0.6.5: MIT OR Apache-2.0, https://github.com/rust-lang/socket2
@@ -896,7 +900,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-ahash 0.8.13, argon2 0.5.3, atomic-waker 1.1.2, base64 0.22.1, base64ct 1.8.3, betteroffice-drawingml 0.7.1, betteroffice-metafile 0.7.1, bitflags 2.13.2, blake2 0.10.6, block-buffer 0.10.4, block-buffer 0.12.1, bumpalo 3.20.4, cfg-if 1.0.5, const-oid 0.10.3, cpufeatures 0.2.17, cpufeatures 0.3.1, crypto-common 0.1.7, crypto-common 0.2.2, digest 0.10.7, digest 0.11.3, equivalent 1.0.3, errno 0.3.15, flate2 1.1.11, form_urlencoded 1.2.3, gethostname 1.1.0, hashbrown 0.14.5, hashbrown 0.17.2, hashlink 0.9.1, heck 0.5.0, hmac 0.12.1, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.15, indexmap 2.14.2, lazy_static 1.5.1, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, mime 0.3.18, once_cell 1.21.4, parking_lot 0.12.5, parking_lot_core 0.9.12, password-hash 0.5.0, percent-encoding 2.3.2, png 0.18.1, qrcode 0.14.1, rustix 1.1.6, scopeguard 1.2.0, sha1 0.10.7, sha2 0.10.9, sha2 0.11.1, signal-hook-registry 1.4.8, smallvec 1.16.6, socket2 0.6.5, thread_local 1.1.10, tungstenite 0.29.0, unicase 2.10.0, x11rb 0.13.2, x11rb-protocol 0.13.2, zeroize 1.9.2, zeroize_derive 1.5.0, base64 0.23.1, bit-set 0.11.1, bit-vec 0.10.2, block-buffer 0.12.2, camino 1.2.6, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, dispatch2 0.3.1, displaydoc 0.2.7, embed_plist 1.2.2, fastrand 2.5.0, filetime 0.2.30, fnv 1.0.7, glob 0.3.4, hashbrown 0.12.3, html5ever 0.40.1, hyper-rustls 0.27.10, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, keyboard-types 0.8.3, markup5ever 0.40.0, muda 0.22.2, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-exception-helper 0.1.1, objc2-osa-kit 0.3.2, objc2-quartz-core 0.3.2, objc2-web-kit 0.3.2, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, ring 0.17.14, rustls 0.23.49, rustls-platform-verifier 0.7.1, security-framework 3.7.0, security-framework-sys 2.17.0, serde_with 3.25.0, serde_with_macros 3.25.0, serialize-to-javascript 0.1.2, serialize-to-javascript-impl 0.1.2, servo_arc 0.5.0, sha2 0.11.3, signal-hook-registry 1.4.9, siphasher 1.0.4, stable_deref_trait 1.2.1, string_cache 0.11.0, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.46, tempfile 3.27.0, tendril 0.5.1, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, web_atoms 0.3.0, window-vibrancy 0.8.1, wry 0.58.2, xattr 1.7.0, addr2line, cfg-if 1.0.1, getopts 0.2.24, gimli 0.32.0, hashbrown 0.15.5, object, rustc-demangle 0.1.26
+ahash 0.8.13, argon2 0.5.3, atomic-waker 1.1.2, base64 0.22.1, base64ct 1.8.3, betteroffice-drawingml 0.7.1, betteroffice-metafile 0.7.1, bitflags 2.13.2, blake2 0.10.6, block-buffer 0.10.4, block-buffer 0.12.1, bumpalo 3.20.4, cfg-if 1.0.5, const-oid 0.10.3, core_detect 1.0.0, cpufeatures 0.2.17, cpufeatures 0.3.1, crypto-common 0.1.7, crypto-common 0.2.2, digest 0.10.7, digest 0.11.3, encoding_rs 0.8.44, equivalent 1.0.3, errno 0.3.15, flate2 1.1.11, form_urlencoded 1.2.3, gethostname 1.1.0, hashbrown 0.14.5, hashbrown 0.17.2, hashlink 0.9.1, heck 0.5.0, hmac 0.12.1, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.15, indexmap 2.14.2, lazy_static 1.5.1, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, mime 0.3.18, multiversion_no_op 1.0.0, once_cell 1.21.4, parking_lot 0.12.5, parking_lot_core 0.9.12, password-hash 0.5.0, percent-encoding 2.3.2, png 0.18.1, qrcode 0.14.1, rustix 1.1.6, scopeguard 1.2.0, sha1 0.10.7, sha2 0.10.9, sha2 0.11.1, signal-hook-registry 1.4.8, smallvec 1.16.6, socket2 0.6.5, thread_local 1.1.10, tungstenite 0.29.0, unicase 2.10.0, x11rb 0.13.2, x11rb-protocol 0.13.2, zeroize 1.9.2, zeroize_derive 1.5.0, base64 0.23.1, bit-set 0.11.1, bit-vec 0.10.2, block-buffer 0.12.2, camino 1.2.6, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, dispatch2 0.3.1, displaydoc 0.2.7, embed_plist 1.2.2, fastrand 2.5.0, filetime 0.2.30, fnv 1.0.7, glob 0.3.4, hashbrown 0.12.3, html5ever 0.40.1, hyper-rustls 0.27.10, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, keyboard-types 0.8.3, markup5ever 0.40.0, muda 0.22.2, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-exception-helper 0.1.1, objc2-osa-kit 0.3.2, objc2-quartz-core 0.3.2, objc2-web-kit 0.3.2, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, ring 0.17.14, rustls 0.23.49, rustls-platform-verifier 0.7.1, security-framework 3.7.0, security-framework-sys 2.17.0, serde_with 3.25.0, serde_with_macros 3.25.0, serialize-to-javascript 0.1.2, serialize-to-javascript-impl 0.1.2, servo_arc 0.5.0, sha2 0.11.3, signal-hook-registry 1.4.9, siphasher 1.0.4, stable_deref_trait 1.2.1, string_cache 0.11.0, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.46, tempfile 3.27.0, tendril 0.5.1, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, web_atoms 0.3.0, window-vibrancy 0.8.1, wry 0.58.2, xattr 1.7.0, addr2line, cfg-if 1.0.1, getopts 0.2.24, gimli 0.32.0, hashbrown 0.15.5, object, rustc-demangle 0.1.26
 ================================================================================
 
                               Apache License
@@ -2008,7 +2012,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-constant_time_eq 0.6.2, fdeflate 0.3.7, itoa 1.0.19, libc 0.2.191, miniz_oxide 0.8.9, miniz_oxide 0.9.1, pin-project-lite 0.2.18, proc-macro2 1.0.107, quote 1.0.47, ryu 1.0.23, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, serde_path_to_error 0.1.20, serde_urlencoded 0.7.1, syn 2.0.119, syn 3.0.10, sync_wrapper 1.0.2, thiserror 2.0.21, thiserror-impl 2.0.21, typed-path 0.13.0, unicode-ident 1.0.27, utf8parse 0.2.2, anyhow 1.0.105, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.11, num-conv 0.2.2, osakit 0.3.1, pin-project-lite 0.2.19, raw-window-handle 0.6.2, rustc-hash 2.1.4, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, sync_wrapper 1.0.3, tauri 2.13.0, tauri-codegen 2.8.0, tauri-macros 2.8.0, tauri-plugin-opener 2.7.3, tauri-plugin-updater 2.14.1, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, typeid 1.0.3, pdfjs-dist 4.10.38, libc 0.2.175, rustc-literal-escaper 0.0.5
+constant_time_eq 0.6.2, fdeflate 0.3.7, itoa 1.0.19, libc 0.2.191, miniz_oxide 0.8.9, miniz_oxide 0.9.1, pin-project-lite 0.2.18, proc-macro2 1.0.107, quote 1.0.47, ryu 1.0.23, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, serde_path_to_error 0.1.20, serde_urlencoded 0.7.1, simdutf8 0.1.5, syn 2.0.119, syn 3.0.10, sync_wrapper 1.0.2, thiserror 2.0.21, thiserror-impl 2.0.21, typed-path 0.13.0, unicode-ident 1.0.27, utf8parse 0.2.2, anyhow 1.0.105, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.11, num-conv 0.2.2, osakit 0.3.1, pin-project-lite 0.2.19, raw-window-handle 0.6.2, rustc-hash 2.1.4, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, sync_wrapper 1.0.3, tauri 2.13.0, tauri-codegen 2.8.0, tauri-macros 2.8.0, tauri-plugin-opener 2.7.3, tauri-plugin-updater 2.14.1, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, time 0.3.55, time-core 0.1.9, time-macros 0.2.32, typeid 1.0.3, pdfjs-dist 4.10.38, libc 0.2.175, rustc-literal-escaper 0.0.5
 ================================================================================
 
                               Apache License
@@ -2334,6 +2338,36 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
+core_detect 1.0.0
+================================================================================
+
+Copyright (c) 2017-2020 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+================================================================================
 cpufeatures 0.2.17
 ================================================================================
 
@@ -2538,6 +2572,89 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
+encoding_rs 0.8.44
+================================================================================
+
+encoding_rs is copyright Mozilla Foundation.
+
+Licensed under the Apache License, Version 2.0
+<LICENSE-APACHE or
+https://www.apache.org/licenses/LICENSE-2.0> or the MIT
+license <LICENSE-MIT or https://opensource.org/licenses/MIT>,
+at your option. All files in the project carrying such
+notice may not be copied, modified, or distributed except
+according to those terms.
+
+This crate includes data derived from the data files supplied
+with the WHATWG Encoding Standard, which, when incorporated into
+source code, are licensed under the BSD 3-Clause License
+<LICENSE-WHATWG>.
+
+Test code within encoding_rs is dedicated to the Public Domain when so
+designated (see the individual files for PD/CC0-dedicated sections).
+
+================================================================================
+encoding_rs 0.8.44, multiversion_no_op 1.0.0, utf8_iter 1.1.0, utf_types 1.0.0
+================================================================================
+
+Copyright Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+================================================================================
+encoding_rs 0.8.44
+================================================================================
+
+Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
 equivalent 1.0.3
 ================================================================================
 
@@ -2646,7 +2763,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-fdeflate 0.3.7, ident_case 1.0.1
+fdeflate 0.3.7, simdutf8 0.1.5, ident_case 1.0.1
 ================================================================================
 
 MIT License
@@ -4770,6 +4887,26 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+================================================================================
+multiversion_no_op 1.0.0
+================================================================================
+
+Copyright Mozilla Foundation
+
+Licensed under the Apache License (Version 2.0), or the MIT license,
+(the "Licenses") at your option. You may not use this file except in
+compliance with one of the Licenses. You may obtain copies of the
+Licenses at:
+
+   https://www.apache.org/licenses/LICENSE-2.0
+   https://opensource.org/licenses/MIT
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the Licenses is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the Licenses for the specific language governing permissions and
+limitations under the Licenses.
 
 ================================================================================
 musl
@@ -12757,36 +12894,6 @@ Except as otherwise noted (below and/or in individual files), Rust is
 licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
-
-================================================================================
-utf8_iter 1.1.0, utf_types 1.0.0
-================================================================================
-
-Copyright Mozilla Foundation
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 utf_types 1.0.0
