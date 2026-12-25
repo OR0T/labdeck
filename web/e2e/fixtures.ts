@@ -10,6 +10,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 // The debug build reads web/dist from disk, so a web rebuild is enough between runs.
 // A benchmark compares builds by naming the one to run.
 export const BINARY = process.env.LABDECK_E2E_BINARY ?? resolve(here, "../../target/debug/labdeck");
+// Anywhere else labdeck takes itself for an installed one, and every test downloads and starts Sunlight.
+if (!BINARY.split("/").includes("target")) throw new Error(`${BINARY}: put the program in a folder named target`);
 const TMUX = process.env.LABDECK_TMUX ?? join(homedir(), ".local/bin/tmux");
 export const PASSWORD = "correct horse 1!";
 let counter = 0;
