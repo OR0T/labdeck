@@ -132,12 +132,31 @@ async fn a_relay_name_is_given_to_a_signed_in_device_and_stays_the_same() {
     let token = host.split_once('-').unwrap().1.split('.').next().unwrap();
     let made_up = "0123456789abcdef0123456789abcdef";
     for name in [format!("p{tool}-{made_up}"), format!("p{}-{token}", tool.wrapping_add(1))] {
-        let refused = bare().get(app.url("/seen")).header("host", format!("{name}.labdeck.localhost:{}", app.port)).header("cookie", app.cookie().await).send().await.unwrap();
+        let refused = app.session().await.on(bare().get(app.url("/seen")).header("host", format!("{name}.labdeck.localhost:{}", app.port))).send().await.unwrap();
         assert_eq!(refused.status(), 401, "{name}");
         assert!(refused.headers().get("x-tool").is_none());
     }
     // The name is no pass for the app itself.
     assert_eq!(bare().get(app.url("/api/reviews")).header("host", &host).send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn a_relay_name_cannot_be_worked_out_from_a_leaked_cookie() {
+    let tool = tool().await;
+    let app = spawn_app().await;
+    app.login().await;
+    running(&app, "sunlight", tool);
+    // Another port of localhost is sent the cookie, and the device's name for a tool must not
+    // follow from it as it once did: a hash of the hash of the cookie and the port.
+    let response = common::client().post(app.url("/api/auth/login")).json(&json!({"password": common::PASSWORD})).send().await.unwrap();
+    let cookie = response.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    let token = cookie.trim_start_matches("labdeck_session=");
+    let mut pass = labdeck::auth::sha256_hex(&format!("labdeck relay {} {tool}", labdeck::auth::sha256_hex(token)));
+    pass.truncate(32);
+    let host = format!("p{tool}-{pass}.labdeck.localhost:{}", app.port);
+    let refused = bare().get(app.url("/seen")).header("host", &host).send().await.unwrap();
+    assert_eq!(refused.status(), 401);
+    assert!(refused.headers().get("x-tool").is_none());
 }
 
 #[tokio::test]
@@ -287,8 +306,8 @@ async fn a_cookie_planted_by_a_tool_page_neither_locks_the_user_out_nor_reaches_
     let host = open(&app, &signed, tool).await;
 
     // A planted cookie of the same name comes first in what the browser sends.
-    let session = app.cookie().await;
-    let shadowed = bare().get(app.url("/api/reviews")).header("cookie", format!("labdeck_session=planted; {session}")).send().await.unwrap();
+    let session = app.session().await;
+    let shadowed = bare().get(app.url("/api/reviews")).header("cookie", format!("labdeck_session=planted; {}", session.cookie)).header(common::KEY_HEADER, &session.key).send().await.unwrap();
     assert_eq!(shadowed.status(), 200);
 
     // What a tool sets stays on its own host and cannot use labdeck's names.
@@ -432,4 +451,288 @@ async fn the_relay_reaches_a_shared_page() {
     let host = open(&app, &signed, port).await;
     let got = bare().get(app.url("/hello")).header("host", &host).send().await.unwrap();
     assert_eq!((got.status().as_u16(), got.text().await.unwrap().as_str()), (200, "from kim's page"));
+}
+
+#[tokio::test]
+async fn datadeck_through_the_relay_gets_its_token_and_its_own_host() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let token = |headers: &HeaderMap| headers.get("x-datadeck-token").and_then(|v| v.to_str().ok()).map(str::to_string);
+    // As datadeck: its own address only for its token, and never for a page.
+    let launch = move |headers: HeaderMap| async move {
+        if token(&headers).as_deref() != Some("secret") || headers.contains_key("origin") || headers.contains_key("sec-fetch-site") {
+            return (axum::http::StatusCode::FORBIDDEN, Json(json!({})));
+        }
+        (axum::http::StatusCode::OK, Json(json!({"url": format!("http://localhost:{port}/?token=secret"), "home": format!("http://localhost:{port}")})))
+    };
+    let seen = move |headers: HeaderMap| async move {
+        let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        Json(json!({"host": text("host"), "origin": text("origin"), "cookie": text("cookie"), "token": token(&headers)}))
+    };
+    let router = Router::new().route("/api/launch", post(launch)).route("/seen", any(seen));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let account = tempfile::tempdir().unwrap();
+    put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "secret", "port": port, "pid": 1}).to_string());
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let signed = app.login().await;
+    running(&app, "datadeck", port);
+    let host = open(&app, &signed, port).await;
+
+    let got: Value = bare().get(app.url("/seen")).header("host", &host).header("cookie", "labdeck_session=x; theirs=1").send().await.unwrap().json().await.unwrap();
+    assert_eq!(got, json!({"host": format!("localhost:{port}"), "origin": null, "cookie": "theirs=1", "token": "secret"}));
+    let posted = bare().post(app.url("/seen")).header("host", &host).header("origin", format!("http://{host}")).send().await.unwrap();
+    assert_eq!(posted.status(), 200);
+    let posted: Value = posted.json().await.unwrap();
+    assert_eq!((posted["origin"].as_str(), posted["token"].as_str()), (Some(format!("http://localhost:{port}").as_str()), Some("secret")));
+}
+
+/// A stand-in datadeck that answers its list, its launch and `/hello` to anyone, and notes every
+/// token it is sent, with the address it was sent to.
+async fn datadeck_noting_tokens(seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let note = move |uri: axum::http::Uri, headers: HeaderMap| {
+        let seen = seen.clone();
+        async move {
+            if let Some(token) = headers.get("x-datadeck-token").and_then(|v| v.to_str().ok()) {
+                seen.lock().unwrap().push(format!("{}:{token}", uri.path()));
+            }
+            Json(json!({"projects": [{"path": "/w/a.datadeck", "name": "a", "open": true}], "url": format!("http://localhost:{port}/"), "home": format!("http://localhost:{port}")}))
+        }
+    };
+    let router = Router::new().route("/api/projects", get(note.clone())).route("/api/launch", post(note.clone())).route("/mcp", any(note.clone())).route("/hello", any(note));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    port
+}
+
+#[tokio::test]
+async fn another_accounts_datadeck_never_gets_the_users_token() {
+    let theirs_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mine_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let theirs = datadeck_noting_tokens(theirs_seen.clone()).await;
+    let mine = datadeck_noting_tokens(mine_seen.clone()).await;
+    let account = tempfile::tempdir().unwrap();
+    put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "OWNERSECRET", "port": mine, "pid": 1}).to_string());
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let signed = app.login().await;
+    // Another account runs a program named datadeck on loopback; the user runs the real one.
+    let (me, other) = (unsafe { libc::getuid() }, unsafe { libc::getuid() } + 1);
+    let proc_dir = app.proc_dir.path();
+    put(&proc_dir.join("100/stat"), "100 (datadeck) S 1 100 100 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n");
+    put(&proc_dir.join("100/status"), &format!("Name:\tdatadeck\nUid:\t{other}\t{other}\t{other}\t{other}\n"));
+    put(&proc_dir.join("200/stat"), "200 (datadeck) S 1 200 200 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n");
+    put(&proc_dir.join("200/status"), &format!("Name:\tdatadeck\nUid:\t{me}\t{me}\t{me}\t{me}\n"));
+    std::fs::create_dir_all(proc_dir.join("200/fd")).unwrap();
+    std::os::unix::fs::symlink("socket:[12]", proc_dir.join("200/fd/3")).unwrap();
+    let line = |port: u16, uid: u32, inode: u32| format!("   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {uid}        0 {inode} 1 0000000000000000 100 0 0 10 0\n");
+    put(&proc_dir.join("net/tcp"), &format!("head\n{}{}", line(theirs, other, 11), line(mine, me, 12)));
+
+    // The Reviews screen lists the other account's as a shared page, as it does before one is opened.
+    let listed: Value = signed.get(app.url("/api/reviews")).send().await.unwrap().json().await.unwrap();
+    assert!(listed.as_array().unwrap().iter().any(|review| review["port"] == theirs && !review["owner"].is_null()), "{listed}");
+    let host = open(&app, &signed, theirs).await;
+    let got = bare().get(app.url("/hello")).header("host", &host).send().await.unwrap();
+    assert_eq!(got.status(), 200);
+    assert_eq!(*theirs_seen.lock().unwrap(), Vec::<String>::new(), "another account's program is sent no token of the user's");
+
+    // The user's own datadeck still gets it, on its launch and on what is relayed.
+    let host = open(&app, &signed, mine).await;
+    assert_eq!(bare().get(app.url("/hello")).header("host", &host).send().await.unwrap().status(), 200);
+    let mine_seen = mine_seen.lock().unwrap().clone();
+    assert!(mine_seen.contains(&"/api/launch:OWNERSECRET".to_string()) && mine_seen.contains(&"/hello:OWNERSECRET".to_string()), "{mine_seen:?}");
+}
+
+#[tokio::test]
+async fn a_tools_launch_address_is_refused_through_the_relay() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let port = datadeck_noting_tokens(seen.clone()).await;
+    let account = tempfile::tempdir().unwrap();
+    put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "secret", "port": port, "pid": 1}).to_string());
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let signed = app.login().await;
+    running(&app, "datadeck", port);
+    let host = open(&app, &signed, port).await;
+    // A client holding only the relay name cannot have the launch address, which holds the token.
+    for path in ["/api/launch", "/api/launch?next=/", "/api/launch/", "/API/Launch"] {
+        let refused = bare().post(app.url(path)).header("host", &host).send().await.unwrap();
+        assert_eq!(refused.status(), 403, "{path}");
+        assert!(!refused.text().await.unwrap().contains("secret"));
+        let refused = bare().get(app.url(path)).header("host", &host).send().await.unwrap();
+        assert_eq!(refused.status(), 403, "{path}");
+    }
+    // labdeck's own launch goes straight to the tool, so the rest of it still gets the token.
+    assert_eq!(bare().get(app.url("/hello")).header("host", &host).send().await.unwrap().status(), 200);
+    assert_eq!(*seen.lock().unwrap(), ["/api/launch:secret", "/hello:secret"]);
+}
+
+#[tokio::test]
+async fn a_port_another_account_took_gets_no_token_even_while_the_list_says_it_is_mine() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let port = datadeck_noting_tokens(seen.clone()).await;
+    let account = tempfile::tempdir().unwrap();
+    put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "secret", "port": port, "pid": 1}).to_string());
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let signed = app.login().await;
+    running(&app, "datadeck", port);
+    let host = open(&app, &signed, port).await;
+    assert_eq!(bare().get(app.url("/hello")).header("host", &host).send().await.unwrap().status(), 200);
+    assert_eq!(*seen.lock().unwrap(), ["/api/launch:secret", "/hello:secret"]);
+
+    // datadeck ends and another account listens on its port. The clock stands still, so the list of
+    // running tools labdeck keeps for a few seconds still names the port as the user's.
+    let other = unsafe { libc::getuid() } + 1;
+    let line = format!("   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {other}        0 11 1 0000000000000000 100 0 0 10 0\n");
+    put(&app.proc_dir.path().join("net/tcp"), &format!("head\n{line}"));
+    let refused = bare().get(app.url("/hello")).header("host", &host).send().await.unwrap();
+    assert_eq!(refused.status(), 403);
+    assert_eq!(*seen.lock().unwrap(), ["/api/launch:secret", "/hello:secret"], "nothing more reached the port");
+}
+
+#[tokio::test]
+async fn a_port_nobody_listens_on_any_more_says_the_tool_is_not_running() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let port = datadeck_noting_tokens(seen.clone()).await;
+    let account = tempfile::tempdir().unwrap();
+    put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "secret", "port": port, "pid": 1}).to_string());
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let signed = app.login().await;
+    running(&app, "datadeck", port);
+    let host = open(&app, &signed, port).await;
+    assert_eq!(bare().get(app.url("/hello")).header("host", &host).send().await.unwrap().status(), 200);
+
+    // datadeck restarts: for a moment nothing listens on its port, while the kept list still names it.
+    put(&app.proc_dir.path().join("net/tcp"), "head\n");
+    let gap = bare().get(app.url("/hello")).header("host", &host).send().await.unwrap();
+    assert_eq!(gap.status(), 404);
+    assert_eq!(gap.text().await.unwrap(), "이 포트에는 돌고 있는 도구가 없습니다.");
+    assert_eq!(*seen.lock().unwrap(), ["/api/launch:secret", "/hello:secret"], "nothing more reached the port");
+    // It listens again and the same name works.
+    running(&app, "datadeck", port);
+    assert_eq!(bare().get(app.url("/hello")).header("host", &host).send().await.unwrap().status(), 200);
+}
+
+#[tokio::test]
+async fn the_users_own_relay_name_is_made_as_it_always_was() {
+    use labdeck::auth::Clock;
+    let tool = tool().await;
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", tool);
+    let host = open(&app, &signed, tool).await;
+    // The names already kept in frames and windows go on working: the pass of a port of the
+    // user's own is still made of the device's sign-in and the port alone.
+    let devices = app.state.store.devices(app.clock.now()).unwrap();
+    assert_eq!(devices.len(), 1);
+    let secret = app.state.store.device_secret(devices[0].id).unwrap().unwrap();
+    let pass = &labdeck::auth::sha256_hex(&format!("labdeck relay {secret} {tool}"))[..32];
+    assert_eq!(host, format!("p{tool}-{pass}.labdeck.localhost:{}", app.port));
+}
+
+#[tokio::test]
+async fn a_name_made_for_another_accounts_port_does_not_reach_the_users_datadeck_that_took_the_port() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let port = datadeck_noting_tokens(seen.clone()).await;
+    let account = tempfile::tempdir().unwrap();
+    put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "OWNERSECRET", "port": port, "pid": 1}).to_string());
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let signed = app.login().await;
+    let (me, other) = (unsafe { libc::getuid() }, unsafe { libc::getuid() } + 1);
+    let proc_dir = app.proc_dir.path();
+    let line = |uid: u32| format!("head\n   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {uid}        0 12 1 0000000000000000 100 0 0 10 0\n");
+
+    // Another account's program named datadeck answers its list on the port, so the Reviews
+    // screen lists it as shared, and a name is handed out for it.
+    put(&proc_dir.join("901/stat"), "901 (datadeck) S 1 901 901 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n");
+    put(&proc_dir.join("901/status"), &format!("Name:\tdatadeck\nUid:\t{other}\t{other}\t{other}\t{other}\n"));
+    put(&proc_dir.join("net/tcp"), &line(other));
+    let listed: Value = signed.get(app.url("/api/reviews")).send().await.unwrap().json().await.unwrap();
+    assert!(listed.as_array().unwrap().iter().any(|review| review["port"] == port && !review["owner"].is_null()), "{listed}");
+    let shared = open(&app, &signed, port).await;
+    assert_eq!(bare().get(app.url("/hello")).header("host", &shared).send().await.unwrap().status(), 200);
+
+    // They let the port go and the user's own datadeck takes it, past the time the list of
+    // running tools is kept.
+    std::fs::remove_dir_all(proc_dir.join("901")).unwrap();
+    put(&proc_dir.join("900/stat"), "900 (datadeck) S 1 900 900 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n");
+    put(&proc_dir.join("900/status"), &format!("Name:\tdatadeck\nUid:\t{me}\t{me}\t{me}\t{me}\n"));
+    std::fs::create_dir_all(proc_dir.join("900/fd")).unwrap();
+    std::os::unix::fs::symlink("socket:[12]", proc_dir.join("900/fd/3")).unwrap();
+    put(&proc_dir.join("net/tcp"), &line(me));
+    app.clock.advance(6);
+
+    // A client holding the old name, with no cookie and no Origin, gets nowhere.
+    let refused = bare().post(app.url("/mcp")).header("host", &shared).header("content-type", "application/json").body("{}").send().await.unwrap();
+    assert_eq!(refused.status(), 401);
+    assert_eq!(refused.text().await.unwrap(), "labdeck에서 다시 열어 주세요.");
+    assert_eq!(bare().get(app.url("/hello")).header("host", &shared).send().await.unwrap().status(), 401);
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "the user's datadeck was sent no token for the old name");
+
+    // The user's own name for the port, asked now, reaches it with the token.
+    let own = open(&app, &signed, port).await;
+    assert_ne!(own, shared);
+    assert_eq!(bare().get(app.url("/hello")).header("host", &own).send().await.unwrap().status(), 200);
+    assert_eq!(*seen.lock().unwrap(), ["/api/launch:OWNERSECRET", "/hello:OWNERSECRET"]);
+}
+
+/// A made-up tool with a sign-in (as datadeck's) that answers each of its pages with the policy
+/// the request asks for, and with `X-Frame-Options`.
+async fn signing_tool() -> (u16, tempfile::TempDir) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let launch = move || async move { Json(json!({"url": format!("http://localhost:{port}/?token=secret"), "home": format!("http://localhost:{port}")})) };
+    let page = |axum::extract::Query(asked): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+        ([("content-security-policy", asked["csp"].clone()), ("x-frame-options", "DENY".to_string())], "page")
+    };
+    let router = Router::new().route("/api/launch", post(launch)).route("/page", get(page));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let account = tempfile::tempdir().unwrap();
+    put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "secret", "port": port, "pid": 1}).to_string());
+    (port, account)
+}
+
+/// The policy and `X-Frame-Options` of the tool's page as they come through the relay.
+async fn framing(app: &TestApp, host: &str, csp: &str) -> (String, Option<String>) {
+    let got = bare().get(app.url("/page")).query(&[("csp", csp)]).header("host", host).send().await.unwrap();
+    assert_eq!(got.status(), 200);
+    let text = |name: &str| got.headers().get(name).map(|value| value.to_str().unwrap().to_string());
+    (text("content-security-policy").unwrap(), text("x-frame-options"))
+}
+
+#[tokio::test]
+async fn a_tool_that_lets_labdeck_frame_it_lets_labdeck_at_any_port_of_the_device() {
+    let (tool, account) = signing_tool().await;
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let signed = app.login().await;
+    running(&app, "datadeck", tool);
+    let host = open(&app, &signed, tool).await;
+    let any = "http://localhost:* http://127.0.0.1:* http://labdeck.localhost:*";
+
+    for name in ["localhost", "127.0.0.1", "labdeck.localhost"] {
+        let csp = format!("default-src 'self'; frame-ancestors https://a.example http://{name}:{}; img-src data:", app.port);
+        let wider = format!("default-src 'self'; frame-ancestors https://a.example http://{name}:{} {any}; img-src data:", app.port);
+        assert_eq!(framing(&app, &host, &csp).await, (wider, None), "{name}");
+    }
+    // A tool that does not let labdeck's own origin frame it keeps what it says.
+    for csp in ["frame-ancestors 'none'".to_string(), "frame-ancestors 'self' http://localhost:1".to_string(), format!("default-src http://localhost:{}", app.port), format!("frame-ancestors http://elsewhere.example:{}", app.port)] {
+        assert_eq!(framing(&app, &host, &csp).await, (csp.clone(), Some("DENY".to_string())));
+    }
+}
+
+#[tokio::test]
+async fn a_tool_without_a_sign_in_keeps_its_policy() {
+    let (tool, _account) = signing_tool().await;
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", tool);
+    let host = open(&app, &signed, tool).await;
+    let csp = format!("frame-ancestors http://localhost:{}", app.port);
+    assert_eq!(framing(&app, &host, &csp).await, (csp.clone(), Some("DENY".to_string())));
 }

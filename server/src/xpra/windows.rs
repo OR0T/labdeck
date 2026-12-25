@@ -1,0 +1,178 @@
+//! The windows on a session's display, read from its X server.
+//!
+//! One connection for each session waits until the list of windows or a title changes. Asking
+//! `xpra info` instead takes half a second of a processor each time, for every session.
+
+use std::io::{Error, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+use serde::Serialize;
+use x11rb::connection::Connection;
+use x11rb::protocol::res::{self, ConnectionExt as _};
+use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, EventMask, Window as Id};
+use x11rb::protocol::Event;
+use x11rb::rust_connection::{DefaultStream, RustConnection};
+
+use super::Session;
+
+/// How often a watched session is looked at to see whether it still runs.
+const LOOK: Duration = Duration::from_secs(1);
+/// Several changes that come together are told once.
+const SETTLE: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Window {
+    /// xpra's number for the window, which its page knows it by.
+    pub wid: u32,
+    pub title: String,
+    pub class_name: String,
+    pub pid: Option<u32>,
+}
+
+x11rb::atom_manager! {
+    Atoms: AtomsCookie {
+        _NET_CLIENT_LIST,
+        _NET_WM_NAME,
+        _XPRA_WID,
+        WM_PROTOCOLS,
+        WM_DELETE_WINDOW,
+    }
+}
+
+struct Screen {
+    connection: RustConnection,
+    root: Id,
+    atoms: Atoms,
+}
+
+/// The cookie in an Xauthority file, whose fields each have their length before them.
+fn cookie(file: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(file)?;
+    let mut family = [0; 2];
+    file.read_exact(&mut family)?;
+    let mut last = Vec::new();
+    for _ in ["address", "number", "name", "data"] {
+        let mut length = [0; 2];
+        file.read_exact(&mut length)?;
+        last = vec![0; u16::from_be_bytes(length) as usize];
+        file.read_exact(&mut last)?;
+    }
+    Ok(last)
+}
+
+type Answer<T> = Result<T, Box<dyn std::error::Error>>;
+
+impl Screen {
+    fn open(session: &Session) -> Answer<Screen> {
+        let number = session.number().ok_or("no display")?;
+        let stream = UnixStream::connect(format!("/tmp/.X11-unix/X{number}"))?;
+        // Once a display has ended, anybody may take its number.
+        crate::desk_tool::peer(&stream).ok_or("the display is of another account")?;
+        let stream = DefaultStream::from_unix_stream(stream)?.0;
+        let connection = RustConnection::connect_to_stream_with_auth_info(stream, 0, b"MIT-MAGIC-COOKIE-1".to_vec(), cookie(&session.xauthority)?)?;
+        let root = connection.setup().roots[0].root;
+        let atoms = Atoms::new(&connection)?.reply()?;
+        Ok(Screen { connection, root, atoms })
+    }
+
+    fn property(&self, window: Id, name: u32) -> Answer<Vec<u8>> {
+        Ok(self.connection.get_property(false, window, name, AtomEnum::ANY, 0, 4096)?.reply()?.value)
+    }
+
+    fn numbers(&self, window: Id, name: u32) -> Answer<Vec<u32>> {
+        Ok(self.property(window, name)?.chunks_exact(4).map(|four| u32::from_ne_bytes([four[0], four[1], four[2], four[3]])).collect())
+    }
+
+    fn window(&self, id: Id) -> Answer<Window> {
+        let wid = *self.numbers(id, self.atoms._XPRA_WID)?.first().ok_or("no number yet")?;
+        let mut title = self.property(id, self.atoms._NET_WM_NAME)?;
+        if title.is_empty() {
+            title = self.property(id, AtomEnum::WM_NAME.into())?;
+        }
+        let class = self.property(id, AtomEnum::WM_CLASS.into())?;
+        let asked = res::ClientIdSpec { client: id, mask: res::ClientIdMask::LOCAL_CLIENT_PID };
+        let pids = self.connection.res_query_client_ids(&[asked])?.reply()?.ids;
+        Ok(Window {
+            wid,
+            title: String::from_utf8_lossy(&title).into_owned(),
+            class_name: String::from_utf8_lossy(class.split(|b| *b == 0).find(|part| !part.is_empty()).unwrap_or_default()).into_owned(),
+            pid: pids.first().and_then(|id| id.value.first()).copied().filter(|pid| *pid > 0),
+        })
+    }
+
+    /// The programs' windows with their X ids; their changes are told from now on. One that closes
+    /// while it is read is left out.
+    fn windows(&self) -> Answer<Vec<(Id, Window)>> {
+        let changes = ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE);
+        self.connection.change_window_attributes(self.root, &changes)?;
+        let mut found = Vec::new();
+        for id in self.numbers(self.root, self.atoms._NET_CLIENT_LIST)? {
+            self.connection.change_window_attributes(id, &changes)?;
+            if let Ok(window) = self.window(id) {
+                found.push((id, window));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Waits for a change of the list or of a title. False when the session is gone.
+    fn changed(&self, session: &Session) -> Answer<bool> {
+        let told = [self.atoms._NET_CLIENT_LIST, self.atoms._NET_WM_NAME, self.atoms._XPRA_WID, AtomEnum::WM_NAME.into()];
+        while session.runs() {
+            let mut changed = false;
+            while let Some(event) = self.connection.poll_for_event()? {
+                changed |= matches!(event, Event::PropertyNotify(event) if told.contains(&event.atom));
+            }
+            if changed {
+                return Ok(true);
+            }
+            let mut wait = libc::pollfd { fd: self.connection.stream().as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: one entry, owned here.
+            if unsafe { libc::poll(&mut wait, 1, LOOK.as_millis() as libc::c_int) } < 0 && Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                return Err(Error::last_os_error().into());
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Tells the session's windows now and whenever they change, until its xpra is gone. Blocks.
+pub fn watch(session: &Session, mut tell: impl FnMut(Vec<Window>)) {
+    let mut last = None;
+    while session.runs() {
+        let read = Screen::open(session).and_then(|screen| loop {
+            let windows: Vec<Window> = screen.windows()?.into_iter().map(|(_, window)| window).collect();
+            if last.as_ref() != Some(&windows) {
+                tell(windows.clone());
+                last = Some(windows);
+            }
+            if !screen.changed(session)? {
+                return Ok(());
+            }
+            std::thread::sleep(SETTLE);
+        });
+        if read.is_err() {
+            std::thread::sleep(LOOK);
+        }
+    }
+}
+
+/// Asks the program to close a window, as the cross on its frame does; one that does not know the
+/// question is cut off. False when there is no such window. Blocks.
+pub fn close(session: &Session, wid: u32) -> bool {
+    let asked = || -> Answer<bool> {
+        let screen = Screen::open(session)?;
+        let Some((id, _)) = screen.windows()?.into_iter().find(|(_, window)| window.wid == wid) else { return Ok(false) };
+        if screen.numbers(id, screen.atoms.WM_PROTOCOLS)?.contains(&screen.atoms.WM_DELETE_WINDOW) {
+            let message = ClientMessageEvent::new(32, id, screen.atoms.WM_PROTOCOLS, [screen.atoms.WM_DELETE_WINDOW, x11rb::CURRENT_TIME, 0, 0, 0]);
+            screen.connection.send_event(false, id, EventMask::NO_EVENT, message)?.check()?;
+        } else {
+            screen.connection.kill_client(id)?.check()?;
+        }
+        Ok(true)
+    };
+    asked().unwrap_or(false)
+}

@@ -16,6 +16,9 @@ pub struct Session {
     pub name: String,
     pub activity: i64,
     pub windows: Vec<Window>,
+    /// The workspace of the Programs screen whose terminal session this is, or nothing.
+    #[serde(skip)]
+    pub workspace: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -50,6 +53,12 @@ pub struct Pane {
     /// Used to find what runs in the pane; never sent to the browser.
     #[serde(skip)]
     pub pid: u32,
+    /// In a workspace: `terminal` or `agent`.
+    #[serde(skip)]
+    pub part: String,
+    /// In a workspace: the `DISPLAY` its shell was started with.
+    #[serde(skip)]
+    pub display: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -64,11 +73,12 @@ pub struct Agent {
 
 // A separator that cannot appear in a tmux name; tmux prints it unchanged.
 const SEP: char = '\x1f';
-const FIELDS: [&str; 22] = [
+const FIELDS: [&str; 25] = [
     "session_id", "session_name", "session_activity", "window_id", "window_index", "window_name",
     "window_active", "window_activity", "pane_id", "pane_index", "pane_current_command",
     "pane_current_path", "pane_pid", "pane_width", "pane_height", "pane_active", "pane_dead",
     "pane_left", "pane_top", "window_width", "window_height", "window_zoomed_flag",
+    "@labdeck_workspace", "@labdeck_part", "@labdeck_display",
 ];
 
 pub fn format() -> String {
@@ -111,6 +121,8 @@ pub fn parse(text: &str) -> Snapshot {
             active: f[15] == "1",
             dead: f[16] == "1",
             agent: None,
+            part: f[23].to_string(),
+            display: f[24].to_string(),
         };
         if sessions.last().is_none_or(|s| s.id != session_id) {
             sessions.push(Session {
@@ -118,6 +130,7 @@ pub fn parse(text: &str) -> Snapshot {
                 name: f[1].to_string(),
                 activity: f[2].parse().unwrap_or(0),
                 windows: Vec::new(),
+                workspace: f[22].to_string(),
             });
         }
         let session = sessions.last_mut().expect("just pushed");

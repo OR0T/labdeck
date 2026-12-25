@@ -86,6 +86,15 @@ pub fn running(claude_dir: &Path, proc_dir: &Path, parent: u32, pid: u32, cwd: &
     transcript
 }
 
+/// The session's file while Claude Code waits for an answer.
+pub fn set_waiting(claude_dir: &Path, pid: u32, cwd: &str, session: &str, waiting_for: &str) {
+    set_status(claude_dir, pid, cwd, session, "waiting");
+    let file = claude_dir.join("sessions").join(format!("{pid}.json"));
+    let mut body: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    body["waitingFor"] = json!(waiting_for);
+    std::fs::write(file, body.to_string()).unwrap();
+}
+
 pub fn set_status(claude_dir: &Path, pid: u32, cwd: &str, session: &str, status: &str) {
     let start = 700_000 + pid as u64;
     std::fs::create_dir_all(claude_dir.join("sessions")).unwrap();

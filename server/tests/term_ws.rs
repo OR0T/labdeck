@@ -176,7 +176,8 @@ async fn fit_mode_leaves_other_windows_at_their_size() {
     assert_eq!(window_size(&tmux, "big:one"), "50x20");
     assert_eq!(window_size(&tmux, "big:two"), "120x40");
     drop(ws);
-    eventually("control client leaves", Duration::from_secs(2), || control_clients(&tmux) == 0).await;
+    eventually("the page left", Duration::from_secs(2), || app.state.terminals.viewers() == 0).await;
+    eventually("the sizing client went; the session's reader stays", Duration::from_secs(2), || control_clients(&tmux) == 1).await;
     assert_eq!(window_size(&tmux, "big:two"), "120x40");
 }
 
@@ -288,7 +289,8 @@ async fn user_zoom_is_left_alone() {
     let mut ws = open(&app, &pane_of(&tmux, "base:"), "fit").await;
     next_text(&mut ws, "reset", Duration::from_secs(2)).await;
     drop(ws);
-    eventually("control client leaves", Duration::from_secs(2), || control_clients(&tmux) == 0).await;
+    eventually("the page left", Duration::from_secs(2), || app.state.terminals.viewers() == 0).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(zoomed(&tmux, "base:"), "1");
 }
 
@@ -322,16 +324,19 @@ async fn two_sockets_on_one_session_share_one_control_process() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(control_clients(&tmux), 1, "still needed by the other socket");
     drop(b);
-    eventually("control client leaves", Duration::from_secs(2), || control_clients(&tmux) == 0).await;
+    eventually("both pages left", Duration::from_secs(2), || app.state.terminals.viewers() == 0).await;
+    // The session is read on for the next page, by the same client.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(control_clients(&tmux), 1);
 }
 
 #[tokio::test]
-async fn rapid_open_close_leaves_no_processes() {
+async fn rapid_open_close_leaves_one_reader_and_no_zoom() {
     let tmux = TestTmux::start();
     tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
     let app = app_on(&tmux).await;
     let pane = pane_of(&tmux, "base:");
-    let cookie = app.cookie().await;
+    let cookie = app.session().await;
     for n in 0..20 {
         let (ws, _) = tokio_tungstenite::connect_async(app.ws_request(&term_path(&pane, "fit"), Some(&cookie))).await.unwrap();
         if n % 2 == 0 {
@@ -339,12 +344,12 @@ async fn rapid_open_close_leaves_no_processes() {
         }
         drop(ws);
     }
-    eventually("no control clients and no zoom left", Duration::from_secs(3), || {
-        control_clients(&tmux) == 0 && zoomed(&tmux, "base:") == "0"
+    eventually("no pages and no zoom left", Duration::from_secs(3), || {
+        app.state.terminals.viewers() == 0 && zoomed(&tmux, "base:") == "0"
     })
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(control_clients(&tmux), 0);
+    assert_eq!(control_clients(&tmux), 1, "one reader for the session, however many pages came and went");
     assert_eq!(zoomed(&tmux, "base:"), "0");
 }
 
@@ -405,7 +410,7 @@ async fn unauthenticated_upgrade_is_401() {
 async fn foreign_origin_upgrade_is_403() {
     let tmux = TestTmux::start();
     let app = app_on(&tmux).await;
-    let cookie = app.cookie().await;
+    let cookie = app.session().await;
     let mut request = app.ws_request(&term_path("%0", "native"), Some(&cookie));
     request.headers_mut().insert("origin", "http://evil.example".parse().unwrap());
     let result = tokio_tungstenite::connect_async(request).await;
@@ -416,7 +421,7 @@ async fn foreign_origin_upgrade_is_403() {
 async fn malformed_pane_or_mode_is_400() {
     let tmux = TestTmux::start();
     let app = app_on(&tmux).await;
-    let cookie = app.cookie().await;
+    let cookie = app.session().await;
     for path in ["/ws/term?pane=0&mode=fit", "/ws/term?pane=%250&mode=huge", "/ws/term?mode=fit", "/ws/term?pane=%250;kill-server&mode=fit"] {
         let result = tokio_tungstenite::connect_async(app.ws_request(path, Some(&cookie))).await;
         assert!(format!("{result:?}").contains("400"), "{path}: {result:?}");
@@ -467,4 +472,90 @@ async fn tile_mode_sizes_the_window_and_keeps_its_split() {
     assert!(half(&next_text(&mut first, "reset", Duration::from_secs(3)).await, 81));
     assert!(half(&next_text(&mut second, "reset", Duration::from_secs(3)).await, 81));
     assert_eq!(zoomed(&tmux, "base:"), "0");
+}
+
+/// Prints, in the pane, a picture as Claude Code sends it from inside tmux (kitty graphics,
+/// wrapped for passthrough) followed by a line of text.
+fn print_picture(tmux: &TestTmux, pane: &str, mark: &str) {
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIg4j8DAB7wA/1vQZA5AAAAAElFTkSuQmCC";
+    let command = format!(
+        "printf '\\033Ptmux;\\033\\033_Ga=T,U=1,q=2,f=100,i=42,c=3,r=2;{PNG}\\033\\033\\134\\033\\134'; echo {mark}-$((1+1))"
+    );
+    tmux.run(&["send-keys", "-t", pane, &command, "Enter"]);
+}
+
+#[tokio::test]
+async fn a_picture_reaches_the_page_on_its_own_and_comes_back_after_a_redraw() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "fit").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    print_picture(&tmux, &pane, "PICTURE");
+    let seen = read_until(&mut ws, "PICTURE-2", Duration::from_secs(3)).await;
+    let image = seen.texts.iter().find(|t| t["type"] == "image").unwrap_or_else(|| panic!("no image frame in {:?}", seen.texts));
+    assert_eq!((image["id"].as_u64(), image["cols"].as_u64(), image["rows"].as_u64()), (Some(42), Some(3), Some(2)));
+    assert!(image["png"].as_str().unwrap().starts_with("iVBORw0KGgo"));
+    // Its size in pixels, which the page counts against what it draws at once.
+    assert_eq!((image["width"].as_u64(), image["height"].as_u64()), (Some(2), Some(2)));
+    let data = String::from_utf8_lossy(&seen.bytes).to_string();
+    // The typed command line echoes the text of the command, but not the command itself.
+    assert!(!data.contains("\x1b_G") && !data.contains("\x1bPtmux;"), "the command is not written to the terminal: {data:?}");
+
+    // A screen drawn again names the pane's pictures; this socket has the bytes already, so
+    // only the size comes again.
+    ws.send(Message::Text(json!({"type": "resize", "cols": 60, "rows": 20}).to_string().into())).await.unwrap();
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    assert_eq!(next_text(&mut ws, "images", Duration::from_secs(2)).await["ids"], json!([42]));
+    let mut after = Vec::new();
+    while let Ok(Some(Ok(Message::Text(text)))) = tokio::time::timeout(Duration::from_millis(300), ws.next()).await {
+        after.push(serde_json::from_str::<Value>(&text).unwrap());
+    }
+    assert!(after.iter().all(|frame| frame["type"] != "image"), "the bytes again: {after:?}");
+    assert!(after.iter().any(|frame| frame["type"] == "image-place" && frame["id"] == 42), "{after:?}");
+
+    // A viewer that comes later gets it as well.
+    let mut late = open(&app, &pane, "native").await;
+    next_text(&mut late, "reset", Duration::from_secs(2)).await;
+    assert_eq!(next_text(&mut late, "image", Duration::from_secs(2)).await["id"], 42);
+}
+
+#[tokio::test]
+async fn a_picture_is_still_there_for_a_viewer_who_left_and_came_back() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    print_picture(&tmux, &pane, "SHOWN");
+    read_until(&mut ws, "SHOWN-2", Duration::from_secs(3)).await;
+    // The page reloads: its only viewer goes; the session's reader stays.
+    drop(ws);
+    eventually("the page left", Duration::from_secs(3), || app.state.terminals.viewers() == 0).await;
+    assert_eq!(control_clients(&tmux), 1);
+    let mut again = open(&app, &pane, "native").await;
+    next_text(&mut again, "reset", Duration::from_secs(2)).await;
+    assert_eq!(next_text(&mut again, "image", Duration::from_secs(2)).await["id"], 42);
+}
+
+#[tokio::test]
+async fn placements_send_the_size_and_never_the_picture_again() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    print_picture(&tmux, &pane, "FIRST");
+    read_until(&mut ws, "FIRST-2", Duration::from_secs(3)).await;
+    // A thousand placements of a few bytes each.
+    let command = "i=0; while [ $i -lt 1000 ]; do printf '\\033_Ga=p,U=1,i=42,c=4,r=3\\033\\134'; i=$((i+1)); done; echo PLACED-$((1+1))";
+    tmux.run(&["send-keys", "-t", &pane, command, "Enter"]);
+    let seen = read_until(&mut ws, "PLACED-2", Duration::from_secs(10)).await;
+    let pictures = seen.texts.iter().filter(|t| t["type"] == "image").count();
+    let places: Vec<&Value> = seen.texts.iter().filter(|t| t["type"] == "image-place").collect();
+    assert_eq!(pictures, 0, "the picture's bytes went once, before");
+    assert!(!places.is_empty() && places.len() <= 1000, "{} placement frames", places.len());
+    assert!(places.iter().all(|p| p.to_string().len() < 100 && p["cols"] == 4 && p["rows"] == 3));
+    let text: usize = seen.texts.iter().map(|t| t.to_string().len()).sum();
+    assert!(text < 100_000, "{text} bytes of frames");
 }

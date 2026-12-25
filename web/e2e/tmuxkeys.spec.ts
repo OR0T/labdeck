@@ -117,41 +117,86 @@ test("from one pane, a split shows the whole window, and a new window is followe
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-pane", made);
 });
 
-test("the cursor blinks in the pane the keys go to, and only there", async ({ lab, signedIn: page }) => {
-  const { left, right } = await split(lab, page);
-  const cursor = (pane: string) => tile(page, pane).locator(".xterm-cursor");
-  const blinks = (pane: string) => cursor(pane).evaluate((element) => getComputedStyle(element).animationName !== "none");
-  await expect.poll(() => blinks(left)).toBe(true);
-  await expect(cursor(left)).toHaveClass(/xterm-cursor-block/);
-  await expect.poll(() => blinks(right)).toBe(false);
-  await expect(cursor(right)).toHaveClass(/xterm-cursor-outline/);
+/** The cursor of a pane as its terminal has it: "block", "none" (a block blinked off) or "outline". */
+const cursorOf = (page: Page, pane: string) =>
+  tile(page, pane).locator(".term-host").evaluate((host) => (host as HTMLElement & { labdeckView(): { cursor: string } }).labdeckView().cursor);
 
-  // Picked with tmux's own keys, the blinking goes along.
-  await page.keyboard.press("Control+b");
-  await page.keyboard.press("q");
-  await expect(page.getByTestId("pane-number")).toHaveCount(2);
-  await page.keyboard.press("1");
-  await expect.poll(() => blinks(right)).toBe(true);
-  await expect(cursor(left)).toHaveClass(/xterm-cursor-outline/);
-  await expect.poll(() => blinks(left)).toBe(false);
+/**
+ * Whether a pane's cursor blinks. The DOM renderer's blinks by CSS; WebGL draws the cursor itself,
+ * and it is seen going off and on again within a blink and a half.
+ */
+async function blinks(page: Page, pane: string): Promise<boolean> {
+  const host = tile(page, pane).locator(".term-host");
+  if ((await host.getAttribute("data-renderer")) === "dom") {
+    // Found and read in one go: a cursor drawn anew in between leaves one that is off the page.
+    let name: string | null = null;
+    await expect.poll(async () => (name = await host.evaluate((host) => { const cursor = host.querySelector(".xterm-cursor"); return cursor && getComputedStyle(cursor).animationName; }))).toBeTruthy();
+    return name !== "none";
+  }
+  const seen = new Set<string>();
+  for (let n = 0; n < 14; n++) {
+    seen.add(await cursorOf(page, pane));
+    await page.waitForTimeout(100);
+  }
+  return seen.has("block") && seen.has("none");
+}
 
-  // Typing in the line below does not take the pane's place away.
-  await page.getByLabel("명령 입력").click();
-  await expect.poll(() => blinks(right)).toBe(true);
+/** "block" for the solid cursor of the pane with the keys, whether lit or blinked off. */
+const shape = async (page: Page, pane: string) => ((await cursorOf(page, pane)) === "outline" ? "outline" : "block");
 
-  // A pane shown alone is the one the keys go to.
-  await page.goto(`${lab.url}/s/main?view=term`);
-  await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
-  await expect.poll(() => page.locator(".xterm-cursor").evaluate((element) => getComputedStyle(element).animationName !== "none")).toBe(true);
-});
+for (const each of ["dom", "webgl"] as const) {
+  test.describe(`${each} renderer`, () => {
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript((each) => localStorage.setItem("labdeck.terminal-renderer", each), each);
+    });
 
-test("the cursor stays still for someone who asked for less motion", async ({ lab, signedIn: page }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const { left } = await split(lab, page);
-  await expect(tile(page, left).locator(".xterm-cursor")).toHaveClass(/xterm-cursor-block/);
-  // The cursor is drawn anew now and then; it is read once it is there.
-  await expect.poll(() => tile(page, left).locator(".xterm-cursor").evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
-});
+    test("the cursor blinks in the pane the keys go to, and only there", async ({ lab, signedIn: page }) => {
+      const { left, right } = await split(lab, page);
+      await expect(tile(page, left).locator(".term-host")).toHaveAttribute("data-renderer", each);
+      await expect.poll(() => blinks(page, left)).toBe(true);
+      expect(await shape(page, left)).toBe("block");
+      await expect.poll(() => blinks(page, right)).toBe(false);
+      expect(await shape(page, right)).toBe("outline");
+
+      // Picked with tmux's own keys, the blinking goes along.
+      await page.keyboard.press("Control+b");
+      await page.keyboard.press("q");
+      await expect(page.getByTestId("pane-number")).toHaveCount(2);
+      await page.keyboard.press("1");
+      await expect.poll(() => blinks(page, right)).toBe(true);
+      expect(await shape(page, left)).toBe("outline");
+      await expect.poll(() => blinks(page, left)).toBe(false);
+
+      // Typing in the line below does not take the pane's place away.
+      await page.getByLabel("명령 입력").click();
+      await expect.poll(() => blinks(page, right)).toBe(true);
+
+      // A pane shown alone is the one the keys go to.
+      await page.goto(`${lab.url}/s/main?view=term`);
+      await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
+      const host = page.locator(".term-host");
+      if (each === "dom") {
+        await expect.poll(() => host.locator(".xterm-cursor").evaluate((element) => getComputedStyle(element).animationName !== "none")).toBe(true);
+      } else {
+        const seen = new Set<string>();
+        for (let n = 0; n < 14; n++) {
+          seen.add(await host.evaluate((host) => (host as HTMLElement & { labdeckView(): { cursor: string } }).labdeckView().cursor));
+          await page.waitForTimeout(100);
+        }
+        expect([...seen].sort()).toEqual(["block", "none"]);
+      }
+    });
+
+    test("the cursor stays still for someone who asked for less motion", async ({ lab, signedIn: page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const { left } = await split(lab, page);
+      await expect(tile(page, left).locator(".term-host")).toHaveAttribute("data-renderer", each);
+      expect(await shape(page, left)).toBe("block");
+      // The cursor is drawn anew now and then; it is read once it is there.
+      expect(await blinks(page, left)).toBe(false);
+    });
+  });
+}
 
 test("the line between two panes is dragged, and tmux gives the panes those sizes", async ({ lab, signedIn: page }) => {
   const { left, right } = await split(lab, page);

@@ -12,6 +12,10 @@ const Papers = lazy(() => import("../papers/Papers"));
 const Reader = lazy(() => import("../papers/Reader"));
 const OpenInReader = lazy(() => import("../papers/Papers").then((m) => ({ default: m.OpenInReader })));
 const FileView = lazy(() => import("../files/FileView"));
+const Programs = lazy(() => import("../programs/Programs"));
+const ProgramView = lazy(() => import("../programs/ProgramView"));
+const WorkspaceView = lazy(() => import("../programs/WorkspaceView"));
+const Agents = lazy(() => import("../agents/Agents"));
 const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
 
 /** Every screen of the app, for whatever frames them: a shell, or a window of the desktop. */
@@ -30,6 +34,10 @@ export function screenRoutes(onSignedOut: () => void): ReactNode {
       <Route path="papers" element={<Papers />} />
       <Route path="papers/view" element={<Reader />} />
       <Route path="papers/open" element={<OpenInReader />} />
+      <Route path="programs" element={<Programs />} />
+      <Route path="programs/w/:id" element={<WorkspaceView />} />
+      <Route path="programs/view" element={<ProgramView />} />
+      <Route path="agents" element={<Agents />} />
       <Route path="settings" element={<Settings onSignedOut={onSignedOut} />} />
       <Route path="*" element={<Navigate to="/sessions" replace />} />
     </>

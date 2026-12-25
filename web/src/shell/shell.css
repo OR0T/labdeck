@@ -17,8 +17,8 @@
 /* Phone: a pill that floats above the content. */
 .tabbar {
   position: fixed;
-  left: max(16px, env(safe-area-inset-left, 0px));
-  right: max(16px, env(safe-area-inset-right, 0px));
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   display: flex;
   background: var(--raised);
@@ -41,7 +41,10 @@
   justify-content: center;
   gap: 3px;
   padding: 6px 0 5px;
-  font-size: 11px;
+  /* Eight names of up to four letters, on one line each on a phone of 360 px. */
+  font-size: 10.5px;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
   border-radius: 18px;
 }
 .tabbar .app-mark {

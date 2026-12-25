@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Locator, Page } from "@playwright/test";
-import { expect, test, type Lab } from "./fixtures";
+import { expect, keyHeader, test, type Lab } from "./fixtures";
 
 // The desktop is for screens with room for windows; a phone keeps one screen at a time.
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 900, "wide screens only");
@@ -94,7 +94,7 @@ test("the bare address is the wallpaper alone, which Settings chooses or takes f
   await expect(space).toHaveAttribute("data-wallpaper", "image");
   await expect(settings.getByRole("combobox", { name: "배경화면" })).toHaveValue("image");
   expect(await space.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain("/api/wallpaper");
-  const picture = await page.request.get(`${lab.url}/api/wallpaper`);
+  const picture = await page.request.get(`${lab.url}/api/wallpaper`, { headers: await keyHeader(page) });
   expect([picture.status(), picture.headers()["content-type"]]).toEqual([200, "image/png"]);
   // Not a picture: said so, and the wallpaper stays.
   await settings.locator('input[type="file"]').setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a picture") });
@@ -104,7 +104,7 @@ test("the bare address is the wallpaper alone, which Settings chooses or takes f
 
 test("applications open in windows, and the one touched last is in front", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
-  for (const name of ["터미널", "파일", "서버", "페이지", "논문", "설정"]) await expect(dock(page).getByRole("button", { name })).toBeVisible();
+  for (const name of ["터미널", "파일", "서버", "페이지", "논문", "프로그램", "에이전트", "설정"]) await expect(dock(page).getByRole("button", { name })).toBeVisible();
   // It starts with what the address asks for.
   await expect(windows(page)).toHaveCount(1);
   await expect(win(page, "터미널")).toHaveAttribute("data-front", "true");
@@ -220,12 +220,19 @@ test("a window is moved, resized, filled, put away and closed", async ({ lab, si
   await fill(page);
   await expect(today).toHaveAttribute("data-full", "true");
   await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(area.width));
+  // Full window hides its title bar; hovering the top edge slides it down for a double click.
+  await page.mouse.move(area.x + area.width / 2, area.y + 2);
+  await expect(today).toHaveAttribute("data-bar-shown", "true");
+  await expect.poll(() => today.locator(".win-bar").evaluate((el) => el.getAnimations().length)).toBe(0);
   await today.locator(".win-title").dblclick();
   await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(sized.width));
   // The edge over the bar lies on the top of it, and is part of it for a double click.
   const edged = await box(today);
   await page.mouse.dblclick(edged.x + edged.width / 2, edged.y + 3);
   await expect(today).toHaveAttribute("data-full", "true");
+  await page.mouse.move(area.x + area.width / 2, area.y + 2);
+  await expect(today).toHaveAttribute("data-bar-shown", "true");
+  await expect.poll(() => today.locator(".win-bar").evaluate((el) => el.getAnimations().length)).toBe(0);
   await today.locator(".win-title").dblclick();
   await expect.poll(async () => Math.round((await today.boundingBox())!.width)).toBe(Math.round(sized.width));
 
@@ -545,7 +552,7 @@ test("the windows are the account's: another device finds them as they were left
   await dock(page).getByRole("button", { name: "서버" }).click();
   await expect(windows(page)).toHaveCount(2);
   const left = await box(win(page, "서버"));
-  await expect.poll(async () => (await (await page.request.get(`${lab.url}/api/desk`)).json()).desk?.windows.length).toBe(2);
+  await expect.poll(async () => (await (await page.request.get(`${lab.url}/api/desk`, { headers: await keyHeader(page) })).json()).desk?.windows.length).toBe(2);
 
   const context = await browser.newContext({ viewport: page.viewportSize()! });
   const other = await context.newPage();
@@ -673,8 +680,9 @@ test("all windows at once manage the desktops: a window dropped on one goes ther
   await expect(strip.locator(".space-card")).toHaveCount(3);
   await expect(win(page, "서버")).toBeHidden();
   await expect(area).toHaveAttribute("data-overview", "true");
-  // The new desktop's picture holds the window; chosen, the desktop is shown and the windows are put back.
-  await expect(strip.locator('[data-space-card="1"] .space-mini i')).toHaveCount(1);
+  // The new desktop's picture holds the live window; chosen, the desktop is shown and the windows are put back.
+  await expect(page.locator('.win[data-in-card="1"]')).toHaveCount(1);
+  await expect(strip.locator('[data-space-card="1"] [data-space-preview]')).toHaveCount(1);
   await strip.getByRole("button", { name: "데스크톱 2", exact: true }).click();
   await expect(area).not.toHaveAttribute("data-overview", "true");
   await expect(win(page, "서버")).toBeVisible();
@@ -728,7 +736,7 @@ test("the Dock has the applications only; a document is found from 페이지 or 
     lab.review(100, "tex-mcp", (server.address() as AddressInfo).port);
     lab.review(200, "html-mcp", (pages.address() as AddressInfo).port);
     await desktop(lab, page);
-    await expect(dock(page).getByRole("button")).toHaveCount(6);
+    await expect(dock(page).getByRole("button")).toHaveCount(8);
     await expect(dock(page).getByRole("button", { name: /fusion/ })).toHaveCount(0);
     // Each is told with its tool, as the same paper can be under both.
     await page.keyboard.press("Control+Alt+KeyK");
@@ -825,7 +833,7 @@ test("a wide screen is a desktop from the start, and the side menu can be had in
 
 test("every icon of the Dock says what it is", async ({ lab, signedIn: page }) => {
   await desktop(lab, page);
-  for (const name of ["터미널", "파일", "서버", "페이지", "논문", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["터미널", "파일", "서버", "페이지", "논문", "프로그램", "에이전트", "설정"]) await expect(dock(page).getByRole("button", { name }).getByText(name, { exact: true })).toBeVisible();
 });
 
 test("the Dock at the bottom has no row of its own: it waits below the windows, a finger calls it out by the name in the menu bar and a mouse at the bottom line", async ({ lab, signedIn: page, browser }) => {
@@ -1278,4 +1286,189 @@ test("the menu bar tells how busy the server is, and opens its screen", async ({
   await expect(lines).toContainText(/\/ \d+% · .* 남음/);
   await page.getByRole("menuitem", { name: "서버에서 보기" }).click();
   await expect(win(page, "서버")).toHaveAttribute("data-front", "true");
+});
+
+test("the server screen in a window fills the window's body, its panels at least 330px wide", async ({ lab, signedIn: page }) => {
+  lab.cpu(100, 100, 800);
+  lab.proc("meminfo", `MemTotal: ${8 * 1024 * 1024} kB\nMemAvailable: ${2 * 1024 * 1024} kB\n`);
+  lab.proc("loadavg", "1.50 2.25 3.00 1/200 4242\n");
+  lab.gpus("0, GPU-aaa, NVIDIA GeForce RTX 2080 Ti, 37, 1024, 11264, 61\n");
+  await desktop(lab, page, "/machine");
+  const server = win(page, "서버");
+  await expect(server.getByRole("region", { name: "사용량" })).toBeVisible();
+  await fill(page);
+  for (const width of [1400, 960]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect
+      .poll(() =>
+        server.evaluate((element) => {
+          const body = element.querySelector<HTMLElement>(".win-body")!.getBoundingClientRect().width;
+          const shown = element.querySelector<HTMLElement>(".tool.machine")!.getBoundingClientRect().width;
+          const panels = [...element.querySelectorAll<HTMLElement>(".machine-grid > *")].map((one) => one.getBoundingClientRect().width);
+          return { fills: Math.abs(shown - body) <= 1, narrowest: Math.round(Math.min(...panels)) >= 330 };
+        }),
+        { message: `${width}` },
+      )
+      .toEqual({ fills: true, narrowest: true });
+  }
+});
+
+test.describe("with a mouse alone", () => {
+  test.use({ hasTouch: false });
+
+  test("the title bar of a full window comes down above the tabs, waiting or pinned, and not over them", async ({ lab, signedIn: page }) => {
+    await desktop(lab, page, "/s/main?view=term");
+    const termWin = win(page, "main");
+    const area = (await page.locator(".desk-area").boundingBox())!;
+    const x = area.x + area.width / 2;
+    await expect(termWin.getByTestId("terminal")).toHaveAttribute("data-rows", /\d+/);
+    await page.mouse.move(x, area.y + area.height / 2);
+    await fill(page);
+    await page.waitForTimeout(400);
+    const rows = await termWin.getByTestId("terminal").getAttribute("data-rows");
+    const tab = termWin.locator(".session-tabs .session-tab").first();
+    const settled = () => expect.poll(() => termWin.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition).length)).toBe(0);
+    for (const pinned of [false, true]) {
+      await page.mouse.move(x, area.y + 2);
+      await expect(termWin).toHaveAttribute("data-bar-shown", "true");
+      await settled();
+      const bar = (await termWin.locator(".win-bar").boundingBox())!;
+      const at = (await tab.boundingBox())!;
+      expect(at.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+      const middle = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+      expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".session-tab") !== null, middle)).toBe(true);
+      // From the bar to the tab: both stay while the pointer is on the tabs.
+      await page.mouse.move(middle.x, bar.y + 16);
+      await page.mouse.move(middle.x, middle.y, { steps: 4 });
+      await page.waitForTimeout(700);
+      await expect(termWin).toHaveAttribute("data-bar-shown", "true");
+      if (!pinned) await termWin.locator(".tabs-pin").click();
+      await page.mouse.move(x, area.y + area.height / 2);
+      await expect(termWin).toHaveAttribute("data-bar-shown", "false");
+      await settled();
+      if (!pinned) await page.waitForTimeout(300);
+      else expect((await tab.boundingBox())!.y).toBeLessThan(area.y + 32);
+    }
+    expect(Number(await termWin.getByTestId("terminal").getAttribute("data-rows"))).toBeLessThanOrEqual(Number(rows));
+  });
+});
+
+test("a full window hides its title bar, reveals it on top-edge hover without reflowing the terminal, and hides it again", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page, "/s/main?view=term");
+  const termWin = win(page, "main");
+  const term = termWin.getByTestId("terminal");
+  await expect(term).toHaveAttribute("data-rows", /\d+/);
+
+  // Non-full window is unchanged: body sits under the 32px bar.
+  await expect(termWin).toHaveAttribute("data-full", "false");
+  const nonFullWin = await box(termWin);
+  const nonFullBar = (await termWin.locator(".win-bar").boundingBox())!;
+  const nonFullBody = (await termWin.locator(".win-body").boundingBox())!;
+  expect(Math.round(nonFullBody.y - nonFullWin.y)).toBeGreaterThanOrEqual(30);
+  expect(Math.round(nonFullBar.height)).toBe(32);
+
+  // Move pointer away from top edge and make the window full.
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await fill(page);
+  await expect(termWin).toHaveAttribute("data-full", "true");
+  await expect(termWin).toHaveAttribute("data-bar-shown", "false");
+  await expect.poll(() => termWin.evaluate((el) => el.getAnimations().length)).toBe(0);
+
+  // Content fills the whole window height; labdeck's menu bar and the terminal's own row stay visible.
+  const fullWin = await box(termWin);
+  const fullBody = (await termWin.locator(".win-body").boundingBox())!;
+  expect(Math.round(fullBody.y)).toBe(Math.round(fullWin.y));
+  expect(Math.round(fullBody.height)).toBe(Math.round(fullWin.height));
+  await expect(bar(page)).toBeVisible();
+  await expect(termWin.locator(".session-head, .session-tabs, .pane-rows").first()).toBeVisible();
+
+  // Wait for terminal fit after becoming full, then record its rows and cols.
+  await page.waitForTimeout(300);
+  const rowsBefore = await term.getAttribute("data-rows");
+  const colsBefore = await term.getAttribute("data-cols");
+
+  // Brief brush across the top edge (< 150 ms) does not reveal the bar.
+  await page.mouse.move(area.x + area.width / 2, area.y + 2);
+  await page.waitForTimeout(50);
+  await page.mouse.move(area.x + area.width / 2, area.y + 200);
+  await page.waitForTimeout(200);
+  await expect(termWin).toHaveAttribute("data-bar-shown", "false");
+
+  // Resting at the top edge slides the bar down over the content without resizing the body or terminal.
+  await page.mouse.move(area.x + area.width / 2, area.y + 2);
+  await expect(termWin).toHaveAttribute("data-bar-shown", "true");
+  await expect.poll(() => termWin.locator(".win-bar").evaluate((el) => el.getAnimations().length)).toBe(0);
+  const shownBar = (await termWin.locator(".win-bar").boundingBox())!;
+  expect(Math.round(shownBar.y)).toBe(Math.round(area.y));
+  const bodyWhileShown = (await termWin.locator(".win-body").boundingBox())!;
+  expect(Math.round(bodyWhileShown.height)).toBe(Math.round(fullBody.height));
+  await page.waitForTimeout(250);
+  expect(await term.getAttribute("data-rows")).toBe(rowsBefore);
+  expect(await term.getAttribute("data-cols")).toBe(colsBefore);
+
+  // Moving the pointer into the bar keeps it open; leaving slides it away again without reflowing.
+  await page.mouse.move(shownBar.x + shownBar.width / 2, shownBar.y + shownBar.height / 2);
+  await page.waitForTimeout(500);
+  await expect(termWin).toHaveAttribute("data-bar-shown", "true");
+  await page.mouse.move(area.x + area.width / 2, area.y + 250);
+  await expect(termWin).toHaveAttribute("data-bar-shown", "false");
+  await page.waitForTimeout(250);
+  expect(await term.getAttribute("data-rows")).toBe(rowsBefore);
+  expect(await term.getAttribute("data-cols")).toBe(colsBefore);
+});
+
+test("on touch, tapping the top handle or pulling down from the top edge shows a full window's bar for 3 s", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page);
+  const today = win(page, "터미널");
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await fill(page);
+  await expect(today).toHaveAttribute("data-full", "true");
+  await expect(today).toHaveAttribute("data-bar-shown", "false");
+  await box(today);
+
+  // Tap on the slim top handle shows the bar for 3 s.
+  const handle = (await today.locator(".win-bar-handle").boundingBox())!;
+  await fingerBy(page, handle.x + handle.width / 2, handle.y + handle.height / 2, 0, 0, 4);
+  await expect(today).toHaveAttribute("data-bar-shown", "true");
+  await page.waitForTimeout(1500);
+  await expect(today).toHaveAttribute("data-bar-shown", "true");
+  await expect(today).toHaveAttribute("data-bar-shown", "false", { timeout: 3000 });
+
+  // Short drag down from the top edge also shows the bar for 3 s.
+  await fingerBy(page, area.x + area.width / 2, area.y + 3, 0, 32, 4);
+  await expect(today).toHaveAttribute("data-bar-shown", "true");
+  await expect(today).toHaveAttribute("data-bar-shown", "false", { timeout: 4500 });
+});
+
+test("keyboard users can reach and operate a full window's hidden bar buttons, and reduced motion is honoured", async ({ lab, signedIn: page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await desktop(lab, page);
+  const today = win(page, "터미널");
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await fill(page);
+  await expect(today).toHaveAttribute("data-full", "true");
+  await expect(today).toHaveAttribute("data-bar-shown", "false");
+
+  // Reduced motion turns off the bar's slide transition.
+  const duration = await today.locator(".win-bar").evaluate((el) => getComputedStyle(el).transitionDuration);
+  expect(duration).toBe("0s");
+
+  // Focusing a button inside the hidden bar slides it in and keeps it open until focus leaves.
+  const closeBtn = today.locator(".win-lights .close");
+  await closeBtn.focus();
+  await expect(today).toHaveAttribute("data-bar-shown", "true");
+  await page.waitForTimeout(600);
+  await expect(today).toHaveAttribute("data-bar-shown", "true");
+  await closeBtn.evaluate((el) => (el as HTMLElement).blur());
+  await expect(today).toHaveAttribute("data-bar-shown", "false");
+
+  // Focusing the full button and activating with Enter exits full mode.
+  const fullBtn = today.locator(".win-lights .full");
+  await fullBtn.focus();
+  await expect(today).toHaveAttribute("data-bar-shown", "true");
+  await page.keyboard.press("Enter");
+  await expect(today).toHaveAttribute("data-full", "false");
 });

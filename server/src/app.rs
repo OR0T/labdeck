@@ -28,7 +28,10 @@ pub struct AppState {
     pub terminals: Arc<Registry>,
     pub claude: Arc<Claude>,
     pub machine: Arc<crate::machine::Sampler>,
+    pub homes: Arc<crate::machine::homes::Homes>,
     pub reviews: Arc<crate::reviews::Projects>,
+    pub xpra: Arc<crate::xpra::Xpra>,
+    pub workspaces: Arc<crate::workspaces::Workspaces>,
     pub tools: Arc<Vec<crate::tools::Tool>>,
     pub relay: Arc<crate::relay::Relay>,
     pub usage: Arc<crate::usage::Agy>,
@@ -39,8 +42,16 @@ pub struct AppState {
     pub ports: Arc<crate::ports::Ports>,
     /// Held while a paper is on its way to the reader tool: one at a time.
     pub sending: Arc<tokio::sync::Mutex<()>>,
-    /// Held while a choice is checked against the screen and sent: one tap at a time.
+    /// Held while a choice is checked against the screen and sent, or a message is pasted and
+    /// submitted: one at a time.
     pub answering: Arc<tokio::sync::Mutex<()>>,
+    /// The downloads devices have asked for, each good once.
+    pub tickets: Arc<crate::api::files::Tickets>,
+    /// The layouts that are open, so that panning does not read them again.
+    pub gds: Arc<crate::api::files::GdsCache>,
+    /// The port, when another program holds it on ::1: a browser that takes `localhost` to be
+    /// ::1 reaches that program, and the owner is told to use 127.0.0.1.
+    pub ipv6_held: Arc<std::sync::OnceLock<u16>>,
     /// Bumped whenever a device is signed out, so its open sockets find out at once.
     pub sign_outs: tokio::sync::watch::Sender<u64>,
 }
@@ -56,10 +67,14 @@ impl AppState {
         let _ = std::fs::remove_file(crate::outside::note(&config.state_dir));
         let store = Store::open(&config.state_dir).map_err(|e| format!("cannot open the database: {e}"))?;
         let tmux = Tmux { bin: config.tmux.clone(), socket: config.tmux_socket.clone() };
+        let hub = Arc::new(Hub::default());
         Ok(AppState {
+            workspaces: Arc::new(crate::workspaces::Workspaces::load(&config, &hub)),
             claude: Arc::new(Claude::default()),
             machine: Arc::default(),
+            homes: Arc::default(),
             reviews: Arc::default(),
+            xpra: Arc::default(),
             relay: Arc::default(),
             usage: Arc::default(),
             outside: Arc::default(),
@@ -67,11 +82,14 @@ impl AppState {
             ports: Arc::default(),
             sending: Arc::default(),
             answering: Arc::default(),
+            tickets: Arc::default(),
+            gds: Arc::default(),
+            ipv6_held: Arc::default(),
             tools: Arc::new(crate::tools::load(&config.tools_dir)),
             sign_outs: tokio::sync::watch::Sender::new(0),
             terminals: Arc::new(Registry::new(tmux.clone())),
             tmux,
-            hub: Arc::new(Hub::default()),
+            hub,
             config: Arc::new(config),
             instance,
             store: Arc::new(store),
@@ -82,9 +100,31 @@ impl AppState {
     }
 }
 
+/// What came of listening on the IPv6 loopback address as well as on 127.0.0.1.
+pub enum V6 {
+    Bound(tokio::net::TcpListener),
+    /// Another program holds the port there.
+    Held,
+    /// The machine has no such address.
+    Missing,
+}
+
+/// Listens on `address` (::1), where a browser may take `localhost` to be. Whatever answers there
+/// has labdeck's origin, with the page's key in its storage.
+pub async fn listen_v6(address: std::net::Ipv6Addr, port: u16) -> V6 {
+    match tokio::net::TcpListener::bind((address, port)).await {
+        Ok(listener) => V6::Bound(listener),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => V6::Held,
+        Err(_) => V6::Missing,
+    }
+}
+
 /// Starts the tasks that run for the life of the server. Call once, inside the runtime.
 pub fn start_background(state: &AppState) {
     tokio::spawn(events::poll(state.clone()));
+    tokio::spawn(events::programs(state.clone()));
+    crate::workspaces::resume(state);
+    tokio::spawn(api::outside::reopen(state.clone()));
     if let Some(site) = api::papers::sets_up_sunlight(state) {
         tokio::spawn(crate::sunlight::keep_up(state.config.account.clone(), state.config.port, site));
     }
@@ -95,6 +135,7 @@ pub fn start_background(state: &AppState) {
 pub fn build(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .merge(api::agents::routes())
         .merge(api::auth::routes())
         .merge(api::commands::routes())
         .merge(api::files::routes())
@@ -103,6 +144,7 @@ pub fn build(state: AppState) -> Router {
         .merge(api::desk::routes())
         .merge(api::pods::routes())
         .merge(api::papers::routes())
+        .merge(api::programs::routes())
         .merge(api::reviews::routes())
         .merge(crate::relay::routes())
         .merge(api::tmux::routes())

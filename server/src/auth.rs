@@ -9,7 +9,7 @@ use argon2::Argon2;
 use axum::extract::FromRequestParts;
 use axum::http::header::{COOKIE, USER_AGENT};
 use axum::http::request::Parts;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method, Uri};
 use base64::Engine;
 use rand::Rng;
 use sha2::{Digest, Sha256};
@@ -19,6 +19,10 @@ use crate::error::ApiError;
 use crate::store::Store;
 
 pub const COOKIE_NAME: &str = "labdeck_session";
+/// The header the page sends its device key in. A browser sends a `localhost` cookie to every
+/// port of `localhost`, so a program on another port is handed the cookie; the key is kept in
+/// the page's storage, which is its origin's alone, port and all. A device is the two together.
+pub const KEY_HEADER: &str = "x-labdeck-key";
 pub const SETUP_CODE_SECONDS: i64 = 10 * 60;
 pub const REMEMBER_SECONDS: i64 = 365 * 24 * 3600;
 pub const SESSION_SECONDS: i64 = 12 * 3600;
@@ -80,6 +84,13 @@ pub fn hash_password(password: &str) -> String {
 
 pub fn verify_password(password: &str, stored: &str) -> bool {
     PasswordHash::new(stored).is_ok_and(|hash| Argon2::default().verify_password(password.as_bytes(), &hash).is_ok())
+}
+
+/// What a device is found by: its cookie and its key. The dot is in neither, so no two other
+/// halves make the same text. The mark in front tells it from a hash of a cookie alone, which
+/// the store does not keep (see `Store::open`).
+pub fn session_hash(token: &str, key: &str) -> String {
+    format!("{}{}", crate::store::KEYED, sha256_hex(&format!("{token}.{key}")))
 }
 
 pub fn new_token() -> String {
@@ -204,9 +215,28 @@ pub struct Device {
     pub label: String,
 }
 
-pub fn device_from_headers(state: &AppState, headers: &HeaderMap) -> Option<Device> {
+/// Whether the browser asks for this address itself, where no header can be added: a
+/// WebSocket, a picture, a video, a file's content shown in the app. Only asked for, never
+/// changed. A download is a page of its own, whose address the browser keeps: it goes by a
+/// ticket instead (see `api::files`).
+fn asked_by_address(method: &Method, uri: &Uri) -> bool {
+    let path = uri.path();
+    let image = path.strip_prefix("/api/panes/").is_some_and(|rest| rest.ends_with("/conversation/image"));
+    let download = uri.query().is_some_and(|query| query.split('&').any(|pair| pair == "download" || pair.starts_with("download=")));
+    *method == Method::GET && (matches!(path, "/ws/term" | "/ws/events" | "/api/wallpaper" | "/api/files/office/media") || image || (path == "/api/files/content" && !download))
+}
+
+/// The key the request carries: in its header, or in the address where a header cannot be added.
+fn key_of<'a>(headers: &'a HeaderMap, method: &Method, uri: &'a Uri) -> Option<&'a str> {
+    let header = headers.get(KEY_HEADER).and_then(|v| v.to_str().ok());
+    let query = || uri.query().filter(|_| asked_by_address(method, uri))?.split('&').find_map(|pair| pair.strip_prefix("key="));
+    header.or_else(query).filter(|key| !key.is_empty())
+}
+
+pub fn device_from_request(state: &AppState, headers: &HeaderMap, method: &Method, uri: &Uri) -> Option<Device> {
     let now = state.clock.now();
-    let row = cookies_named(headers, COOKIE_NAME).find_map(|token| state.store.device_by_token(&sha256_hex(token), now).ok().flatten())?;
+    let key = key_of(headers, method, uri)?;
+    let row = cookies_named(headers, COOKIE_NAME).find_map(|token| state.store.device_by_token(&session_hash(token, key), now).ok().flatten())?;
     // Writing on every request would be wasteful; a minute is fine for "last seen".
     if now - row.seen >= 60 {
         let _ = state.store.touch_device(row.id, now);
@@ -235,6 +265,6 @@ impl FromRequestParts<AppState> for Authed {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        device_from_headers(state, &parts.headers).map(Authed).ok_or_else(ApiError::unauthorized)
+        device_from_request(state, &parts.headers, &parts.method, &parts.uri).map(Authed).ok_or_else(ApiError::unauthorized)
     }
 }

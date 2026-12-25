@@ -1,5 +1,7 @@
 // Talking to the labdeck server.
 
+import { readPref, writePref } from "./prefs";
+
 export type AgentState = "question" | "permission" | "done" | "working";
 
 export interface Agent {
@@ -123,6 +125,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly conflicts?: string[],
   ) {
     super(message);
   }
@@ -130,6 +133,23 @@ export class ApiError extends Error {
 
 /** Fired when the server says this browser is not signed in (any more). */
 export const UNAUTHORIZED = "labdeck:unauthorized";
+
+/** The header the device key goes in. The cookie reaches every port of `localhost`, and a
+ *  program on another port could use it; the key is kept in this origin's storage, which no
+ *  other port can read, and the server takes the two together only. */
+const KEY_HEADER = "x-labdeck-key";
+/** The key while storage cannot keep it (a private window): it lasts until the page is left. */
+let held = "";
+
+function deviceKey(): string {
+  return readPref("device-key", held);
+}
+
+/** `url` with the device key, for what cannot carry a header: an image, a link, a socket. */
+export const keyed = (url: string) => `${url}${url.includes("?") ? "&" : "?"}key=${encodeURIComponent(deviceKey())}`;
+
+/** The headers every request to the server carries, and `more`. */
+export const withKey = (more: Record<string, string> = {}) => ({ ...more, [KEY_HEADER]: deviceKey() });
 
 // Wrong passwords also answer 401 on these, and that is not "signed out".
 const PASSWORD_PATHS = ["/api/auth/login", "/api/auth/setup", "/api/auth/password", "/api/auth/totp/confirm", "/api/auth/totp/off"];
@@ -141,11 +161,17 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
       method,
       credentials: "same-origin",
       keepalive,
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      headers: withKey(body === undefined ? {} : { "content-type": "application/json" }),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "offline", "서버에 닿지 않습니다. 연결을 확인해 주세요.");
+  }
+  // A sign-in answers with the key of the new device.
+  const given = response.headers.get(KEY_HEADER);
+  if (given) {
+    held = given;
+    writePref("device-key", given);
   }
   if (response.status === 401 && !PASSWORD_PATHS.includes(path)) {
     window.dispatchEvent(new Event(UNAUTHORIZED));
@@ -153,14 +179,16 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
   if (!response.ok) {
     let code = "error";
     let message = `요청이 실패했습니다 (${response.status}).`;
+    let conflicts: string[] | undefined;
     try {
       const data = await response.json();
       code = data.error ?? code;
       message = data.message ?? message;
+      if (Array.isArray(data.conflicts)) conflicts = data.conflicts.map(String);
     } catch {
       // not a JSON body; keep the generic message
     }
-    throw new ApiError(response.status, code, message);
+    throw new ApiError(response.status, code, message, conflicts);
   }
   if (response.status === 204) return undefined as T;
   const text = await response.text();

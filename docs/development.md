@@ -4,6 +4,7 @@
 
 ```bash
 scripts/build.sh                            # build the web app, then the release binary
+node scripts/notices.mjs                    # after a dependency changes: the third-party notices a release carries
 cargo test -p labdeck                       # server tests (uses a private tmux socket)
 cd web && npx vitest run                    # web unit tests
 cd web && npx playwright install chromium   # install Playwright Chromium once

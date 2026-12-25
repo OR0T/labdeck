@@ -1,6 +1,6 @@
 [package]
 name = "labdeck"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 repository = "https://github.com/OR0T/labdeck"
@@ -13,6 +13,8 @@ name = "labdeck"
 path = "src/main.rs"
 
 [dependencies]
+gdsview = { path = "../crates/gdsview" }
+flate2 = "1"
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive", "env"] }
@@ -37,9 +39,18 @@ hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 hmac = "0.12"
 sha1 = "0.10"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+# Office files: the zip and XML readers (both MIT), deflate only.
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+quick-xml = "0.42.0"
+# EMF and WMF pictures (Apache-2.0).
+betteroffice-metafile = { version = "=0.7.1", features = ["svg"] }
+# The windows of X11 programs, for an agent: the X protocol itself, without libxcb (MIT), and PNG.
+x11rb = { version = "0.13.2", default-features = false, features = ["composite", "damage", "res", "xtest"] }
+png = "0.18.1"
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "stream"] }
 tempfile = "3"
 tokio-tungstenite = "0.29"
+proptest = "1"
 futures-util = "0.3"

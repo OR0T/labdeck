@@ -480,3 +480,37 @@ async fn sunlight_left_to_the_user_is_not_set_up_for_frames() {
     assert_eq!(opened["after_restart"], json!([]));
     assert!(!home.path().join(".local/share/sunlight/config.ini").exists());
 }
+
+#[tokio::test]
+async fn a_reader_whose_port_another_account_also_listens_on_is_sent_no_secret() {
+    let home = tempfile::tempdir().unwrap();
+    put(&home.path().join(".local/share/sunlight/data/session.json"), br#"{"token": "secret"}"#);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let noted = seen.clone();
+    let reader = serve(Router::new().route(
+        "/api/launch-code",
+        post(move |headers: axum::http::HeaderMap| {
+            let noted = noted.clone();
+            async move {
+                noted.lock().unwrap().extend(headers.iter().filter(|(_, value)| value.as_bytes() == b"secret").map(|(name, _)| name.to_string()));
+                Json(json!({"url": "http://s1.localhost:9/?code=x", "home": "http://s1.localhost:9/"}))
+            }
+        }),
+    ))
+    .await;
+    let account = home.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = account).await;
+    let client = app.login().await;
+    running(&app, "sunlight-server", reader);
+    let any6 = "00000000000000000000000000000000";
+    let other = unsafe { libc::getuid() } + 1;
+    put(&app.proc_dir.path().join("net/tcp6"), format!("head\n   0: {any6}:{reader:04X} {any6}:0000 0A 00000000:00000000 00:00000000 00000000  {other}        0 12 1 0000000000000000 100 0 0 10 0\n").as_bytes());
+    let refused = client.post(app.url("/api/papers/reader/launch")).json(&json!({"port": reader, "path": "/"})).send().await.unwrap();
+    assert_eq!(refused.status(), 502);
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+
+    put(&app.proc_dir.path().join("net/tcp6"), b"head\n");
+    let opened = client.post(app.url("/api/papers/reader/launch")).json(&json!({"port": reader, "path": "/"})).send().await.unwrap();
+    assert_eq!(opened.status(), 200);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}

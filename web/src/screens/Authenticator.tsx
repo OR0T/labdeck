@@ -58,7 +58,7 @@ export function Authenticator() {
   );
   return (
     <>
-      <p className="group-label" id="totp-label">
+      <p className="group-label" id="totp-label" data-part="totp">
         {t.title}
       </p>
       <div className="group settings-form" role="group" aria-labelledby="totp-label">
@@ -145,7 +145,7 @@ export function Outside() {
   const open = door.state === "on" || door.state === "starting";
   return (
     <>
-      <p className="group-label" id="outside-label">
+      <p className="group-label" id="outside-label" data-part="outside">
         {o.title}
       </p>
       <div className="group settings-form" role="group" aria-labelledby="outside-label">

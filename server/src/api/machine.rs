@@ -14,12 +14,21 @@ use crate::machine;
 const ALIVE_LIMIT: usize = 50;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/machine", get(sample)).route("/api/machine/alive", post(alive)).route("/api/usage", get(usage))
+    Router::new().route("/api/machine", get(sample)).route("/api/machine/alive", post(alive)).route("/api/machine/homes", get(homes).post(homes_anew)).route("/api/usage", get(usage))
 }
 
 async fn sample(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {
     let sample = state.machine.sample(&state).await;
     Json(serde_json::to_value(&*sample).unwrap_or(Value::Null))
+}
+
+/// How much every account's home takes up. Looking is what starts the count, once a day.
+async fn homes(State(state): State<AppState>, Authed(_): Authed) -> Json<machine::homes::Shown> {
+    Json(state.homes.shown(&state, false))
+}
+
+async fn homes_anew(State(state): State<AppState>, Authed(_): Authed) -> Json<machine::homes::Shown> {
+    Json(state.homes.shown(&state, true))
 }
 
 /// How much of the user's AI subscriptions is used.

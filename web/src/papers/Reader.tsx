@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, ApiError } from "../api";
+import { api, ApiError, keyed } from "../api";
 import { baseName, contentUrl } from "../files/format";
 import { InkLayer } from "../ink/layer";
 import type { Notes } from "../ink/model";
@@ -141,7 +141,7 @@ export default function Reader() {
           {notice}
         </div>
       )}
-      {status !== "loading" && <PdfPages url={contentUrl(path)} zoom={zoom} onZoom={setZoom} overlay={overlay} onError={() => setError(t.cannotOpen)} />}
+      {status !== "loading" && <PdfPages url={keyed(contentUrl(path))} zoom={zoom} onZoom={setZoom} overlay={overlay} onError={() => setError(t.cannotOpen)} />}
       {asking && (
         <Dialog title={t.sendTitle} onClose={() => !sending && setAsking(false)}>
           <p>{t.sendAsk}</p>

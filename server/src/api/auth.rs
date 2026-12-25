@@ -1,6 +1,6 @@
 use axum::extract::{Path, State};
 use axum::http::header::SET_COOKIE;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
@@ -59,15 +59,16 @@ fn session_cookie(token: &str, remember: bool, secure: bool) -> String {
     cookie
 }
 
-/// Creates a device session and answers 204 with its cookie.
+/// Creates a device session and answers 204 with its cookie, and its key for the page to keep.
 fn sign_in(state: &AppState, headers: &HeaderMap, remember: bool) -> Result<Response, ApiError> {
-    let token = auth::new_token();
+    let (token, key) = (auth::new_token(), auth::new_token());
     let ttl = if remember { auth::REMEMBER_SECONDS } else { auth::SESSION_SECONDS };
     state
         .store
-        .add_device(&auth::sha256_hex(&token), &auth::device_label(headers), state.clock.now(), ttl)
+        .add_device(&auth::session_hash(&token, &key), &auth::device_label(headers), state.clock.now(), ttl)
         .map_err(db)?;
-    Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, session_cookie(&token, remember, crate::guard::outside(state, headers)))]).into_response())
+    let cookie = session_cookie(&token, remember, crate::guard::outside(state, headers));
+    Ok((StatusCode::NO_CONTENT, [(SET_COOKIE, cookie), (HeaderName::from_static(auth::KEY_HEADER), key)]).into_response())
 }
 
 /// Argon2 takes about 19 MB per operation, so hashes and checks run one at a time.
@@ -85,12 +86,16 @@ async fn verify(password: String, stored: String) -> bool {
     tokio::task::spawn_blocking(move || auth::verify_password(&password, &stored)).await.unwrap_or(false)
 }
 
-async fn state(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, ApiError> {
+async fn state(State(state): State<AppState>, headers: HeaderMap, method: Method, uri: Uri) -> Result<Json<Value>, ApiError> {
     let configured = state.store.meta("password_hash").map_err(db)?.is_some();
-    let authed = auth::device_from_headers(&state, &headers).is_some();
+    let authed = auth::device_from_request(&state, &headers, &method, &uri).is_some();
     let totp = state.store.meta(TOTP).map_err(db)?.is_some();
+    let held = state.ipv6_held.get().copied();
     if !authed {
         let mut answer = json!({"configured": configured, "authed": false});
+        if let Some(port) = held {
+            answer["ipv6_held"] = json!(port);
+        }
         // Outside the sign-in page asks for the app's code, or says that none can be given yet.
         if crate::guard::outside(&state, &headers) {
             answer["code"] = json!(if totp { "asked" } else { "unset" });
@@ -98,7 +103,11 @@ async fn state(State(state): State<AppState>, headers: HeaderMap) -> Result<Json
         return Ok(Json(answer));
     }
     let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    Ok(Json(json!({"configured": configured, "authed": true, "host": host.trim(), "totp": totp, "public_host": state.config.public_host})))
+    let mut answer = json!({"configured": configured, "authed": true, "host": host.trim(), "totp": totp, "public_host": state.config.public_host});
+    if let Some(port) = held {
+        answer["ipv6_held"] = json!(port);
+    }
+    Ok(Json(answer))
 }
 
 #[derive(Deserialize)]
@@ -254,8 +263,8 @@ async fn totp_off(State(state): State<AppState>, Authed(_): Authed, headers: Hea
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
-    if let Some(device) = auth::device_from_headers(&state, &headers) {
+async fn logout(State(state): State<AppState>, headers: HeaderMap, method: Method, uri: Uri) -> Result<Response, ApiError> {
+    if let Some(device) = auth::device_from_request(&state, &headers, &method, &uri) {
         state.store.delete_device(device.id).map_err(db)?;
         state.sign_outs.send_modify(|n| *n += 1);
     }

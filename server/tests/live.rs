@@ -3,7 +3,7 @@ mod common;
 use std::time::Duration;
 
 use common::tmux::TestTmux;
-use common::{spawn_app_with, TestApp, Ws};
+use common::{spawn_app_with, Session, TestApp, Ws};
 use futures_util::StreamExt;
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::Message;
@@ -19,8 +19,8 @@ async fn app_on(tmux: &TestTmux, ping: Duration) -> TestApp {
     app
 }
 
-async fn open(app: &TestApp, path: &str, cookie: &str) -> Ws {
-    tokio_tungstenite::connect_async(app.ws_request(path, Some(cookie))).await.unwrap().0
+async fn open(app: &TestApp, path: &str, session: &Session) -> Ws {
+    tokio_tungstenite::connect_async(app.ws_request(path, Some(session))).await.unwrap().0
 }
 
 fn paths(tmux: &TestTmux) -> [String; 2] {
@@ -63,10 +63,10 @@ async fn signing_a_device_out_closes_its_sockets_at_once() {
     let tmux = TestTmux::start();
     let app = app_on(&tmux, Duration::from_secs(15)).await;
     for path in paths(&tmux) {
-        let cookie = app.cookie().await;
+        let cookie = app.session().await;
         let mut ws = open(&app, &path, &cookie).await;
-        let mut other = open(&app, &path, &app.cookie().await).await;
-        let logout = common::client().post(app.url("/api/auth/logout")).header("cookie", &cookie).send().await.unwrap();
+        let mut other = open(&app, &path, &app.session().await).await;
+        let logout = cookie.on(common::client().post(app.url("/api/auth/logout"))).send().await.unwrap();
         assert_eq!(logout.status(), 204);
         assert_eq!(ended(&mut ws, Duration::from_secs(1)).await, Some(4401), "{path}");
         assert_eq!(ended(&mut other, Duration::from_millis(300)).await, None, "{path}: another device stays connected");
@@ -79,7 +79,7 @@ async fn signing_every_device_out_closes_every_socket() {
     let app = app_on(&tmux, Duration::from_secs(15)).await;
     for path in paths(&tmux) {
         let client = app.login_again().await;
-        let mut ws = open(&app, &path, &app.cookie().await).await;
+        let mut ws = open(&app, &path, &app.session().await).await;
         let all = client.delete(app.url("/api/auth/devices/all")).send().await.unwrap();
         assert_eq!(all.status(), 204, "{path}");
         assert_eq!(ended(&mut ws, Duration::from_secs(1)).await, Some(4401), "{path}");
@@ -91,7 +91,7 @@ async fn open_sockets_get_a_ping_frame_every_period() {
     let tmux = TestTmux::start();
     let app = app_on(&tmux, Duration::from_millis(100)).await;
     for path in paths(&tmux) {
-        let mut ws = open(&app, &path, &app.cookie().await).await;
+        let mut ws = open(&app, &path, &app.session().await).await;
         let seen = pings(&mut ws, Duration::from_millis(1050)).await;
         assert!((7..=11).contains(&seen), "{path}: {seen} pings in a second, and it stayed open");
     }
@@ -102,7 +102,7 @@ async fn a_socket_that_stops_answering_is_dropped() {
     let tmux = TestTmux::start();
     let app = app_on(&tmux, Duration::from_millis(100)).await;
     for path in paths(&tmux) {
-        let mut ws = open(&app, &path, &app.cookie().await).await;
+        let mut ws = open(&app, &path, &app.session().await).await;
         assert_eq!(pings(&mut ws, Duration::from_millis(250)).await.min(1), 1, "{path}");
         // Not reading means not answering: the client library sends pongs only while it is polled.
         tokio::time::sleep(Duration::from_millis(700)).await;
@@ -114,14 +114,14 @@ async fn a_socket_that_stops_answering_is_dropped() {
 async fn an_open_socket_counts_as_using_the_session() {
     let tmux = TestTmux::start();
     let app = app_on(&tmux, Duration::from_millis(100)).await;
-    let cookie = app.cookie().await; // without "remember": ends after twelve idle hours
+    let cookie = app.session().await; // without "remember": ends after twelve idle hours
     let mut ws = open(&app, "/ws/events", &cookie).await;
     for _ in 0..3 {
         app.clock.advance(8 * 3600);
         assert!(pings(&mut ws, Duration::from_millis(350)).await > 0);
     }
     let state: Value =
-        common::client().get(app.url("/api/auth/state")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
+        cookie.on(common::client().get(app.url("/api/auth/state"))).send().await.unwrap().json().await.unwrap();
     assert_eq!(state["authed"], true);
 }
 
@@ -132,7 +132,7 @@ async fn a_ping_from_the_page_is_answered_at_once() {
     // The server's own pings are far off, so what comes back is the answer.
     let app = app_on(&tmux, Duration::from_secs(15)).await;
     for path in paths(&tmux) {
-        let mut ws = open(&app, &path, &app.cookie().await).await;
+        let mut ws = open(&app, &path, &app.session().await).await;
         ws.send(Message::Text(r#"{"type":"ping"}"#.into())).await.unwrap();
         let answered = tokio::time::timeout(Duration::from_secs(1), async {
             while let Some(Ok(frame)) = ws.next().await {

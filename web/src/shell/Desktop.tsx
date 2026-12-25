@@ -1,9 +1,9 @@
 import { warm } from "../reviews/warm";
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
-import { api } from "../api";
+import { api, keyed } from "../api";
 import { useEvents } from "../events-context";
-import { baseName, fileSize } from "../files/format";
+import { fileSize } from "../files/format";
 import { HostContext } from "../host";
 import { percent, used } from "../machine/format";
 import { useLoad, useUsage } from "../machine/usage";
@@ -18,26 +18,32 @@ import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
 import { Dialog } from "../ui/Dialog";
 import { chosenDockSide, dockKept, keepDock, onDock, withMouse } from "./dock";
+import { BAR_TOUCH_PULL_PX, FullBar } from "./fullBar";
 import { useFullScreen } from "./fullScreen";
 import { useWide } from "./useWide";
 import { arrive, DURATION, leave } from "./motion";
+import { Away, Front, Seen } from "./seen";
 import { Search, type Found } from "./Search";
+import { SpaceBar } from "./SpaceBar";
+import { titleOf, useMountedWindows } from "./spacePreview";
+import { cardWindowGeometry, dragShiftFor, stripMetrics, type CardWindowGeometry } from "./spaces";
+import { SpacesStrip } from "./SpacesStrip";
+import { type RowDrag } from "./useRowReorder";
 import * as desk from "./windows";
 import { chosenWallpaper, onWallpaper, wallpaperVersion } from "./wallpaper";
 import { appOf, type App, type Area, type Desk, type Spot, type Win } from "./windows";
 import "../session/session.css";
 import "./desktop.css";
 import "./shell.css";
+import "./spaces.css";
 
 const t = strings.desktop;
-const HOME: Record<App, string> = { terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", settings: "/settings" };
+const HOME: Record<App, string> = { terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", programs: "/programs", agents: "/agents", settings: "/settings" };
 const APPS = Object.keys(HOME) as App[];
 /** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
 /** How far the pointer goes before a window in a zone, or filling the space, is taken out of it:
  *  less is a click, and a double click fills it or gives it back its size. */
 const LIFT = 5;
-/** How high the strip of desktops is while all windows are shown at once. */
-const STRIP = 132;
 /** How near the Dock's edge the pointer can be last seen as it goes out of the page, for the Dock
  *  to come out: a quick hand is last seen some way before the edge. */
 const LEAVE_NEAR = 48;
@@ -49,26 +55,10 @@ const TOOLS_EVERY_MS = 10_000;
 const HANDLES: desk.Handle[] = ["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"];
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
-/** Hidden windows (minimized or on another desktop) sleep after this long to free WebView memory. */
-const SLEEP_MS = 30_000;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
 const KEYS = { new: "KeyN", close: "KeyW", minimise: "KeyM", full: "KeyF", left: "ArrowLeft", right: "ArrowRight", all: "ArrowUp", search: "KeyK" } as const;
 type Act = keyof typeof KEYS;
 const shown = (code: string) => `⌃⌥${code.startsWith("Key") ? code.slice(3) : ({ ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑" })[code]}`;
-
-/** What a window is called: the thing it shows, or its application. */
-function titleOf(path: string): string {
-  const [place, query = ""] = path.split("?");
-  const session = /^\/s\/([^/]+)/.exec(place)?.[1];
-  if (session) return decodeURIComponent(session);
-  const file = new URLSearchParams(query).get("path");
-  if (file && (place === "/files/view" || place === "/papers/view")) return baseName(file);
-  const review = place === "/reviews/open" && new URLSearchParams(query).get("name");
-  // HTML or TeX goes with it, as the same paper can be under both.
-  const mark = new URLSearchParams(query).get("mark");
-  if (review) return mark ? `${review} · ${mark}` : review;
-  return t.apps[appOf(path)];
-}
 
 const iconOf = (app: App) => document.querySelector(`.dock [data-dock="${app}"]`);
 
@@ -112,27 +102,72 @@ interface FrameProps {
   settle: (zone: desk.Zone) => desk.Zone;
   /** On the desktop shown. */
   here: boolean;
+  /** Whether this window's content is currently mounted. */
+  mounted: boolean;
+  /** While overview is open: live preview placement inside another desktop's card. */
+  card?: { space: number; geo: CardWindowGeometry; offsetX: number; dragging: boolean; zIndex: number };
   /** While all windows are shown at once: the window dropped on a desktop of the strip, or on its plus. */
   onMoveTo: (space: number | "new") => void;
+  /** Wholly under other windows. */
+  under: boolean;
+  /** Told the window that is on its way out, and no longer hides those under it. */
+  onLeaving: (id: number | undefined) => void;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, here, onMoveTo, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, here, mounted, card, onMoveTo, under, onLeaving, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
+  const barEl = useRef<HTMLElement>(null);
   const app = appOf(win.path);
   const title = titleOf(win.path);
   const shown = !win.min;
   const visible = (shown && here) || Boolean(spot);
-  const [mounted, setMounted] = useState(visible);
+  const inCard = Boolean(card && !spot);
+  // A window of which nothing shows is not laid out or drawn; what it holds stays as it is. One
+  // that still has the keyboard is left alone until the keyboard goes elsewhere, as hiding it
+  // would take the keyboard from it.
+  const [hide, setHide] = useState(false);
+  useEffect(() => {
+    const own = frame.current;
+    if (!under || !own) return setHide(false);
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const look = () => setHide(!own.contains(document.activeElement));
+    // Where the keyboard went is known only after it has gone.
+    const left = () => (later = setTimeout(look));
+    look();
+    own.addEventListener("focusout", left);
+    return () => {
+      clearTimeout(later);
+      own.removeEventListener("focusout", left);
+    };
+  }, [under]);
+  const unseen = under && hide && !spot && !inCard;
+  // A full window hides its title bar until the pointer rests at the top edge, touch reveals it,
+  // or a button / menu / drag inside it holds it open.
+  const [barShown, setBarShown] = useState(false);
+  const pointerOverBar = useRef(false);
+  const barPointerDown = useRef(false);
+  const fullBar = useRef<FullBar | null>(null);
+  if (!fullBar.current) fullBar.current = new FullBar(setBarShown);
 
   useEffect(() => {
-    if (visible) {
-      setMounted(true);
+    const ctrl = fullBar.current!;
+    if (!win.full || spot || inCard) {
+      ctrl.reset();
       return;
     }
-    const timer = setTimeout(() => setMounted(false), SLEEP_MS);
-    return () => clearTimeout(timer);
-  }, [visible]);
+    ctrl.enterFull(pointerOverBar.current);
+  }, [win.full, Boolean(spot), inCard]);
+  useEffect(() => () => fullBar.current?.reset(), []);
+  useEffect(() => {
+    if (!win.full || spot || inCard || !barEl.current) return;
+    const el = barEl.current;
+    const syncMenu = () => fullBar.current?.setMenuOpen(Boolean(el.querySelector('[aria-expanded="true"]')));
+    syncMenu();
+    const observer = new MutationObserver(syncMenu);
+    observer.observe(el, { attributes: true, subtree: true, attributeFilter: ["aria-expanded"] });
+    return () => observer.disconnect();
+  }, [win.full, Boolean(spot), inCard]);
 
   // Out of its icon when it opens and when it comes back from the Dock.
   useLayoutEffect(() => {
@@ -187,6 +222,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
       event,
       (dx, dy, x, y) => {
         if (!dragged && Math.hypot(dx, dy) < LIFT) return;
+        if (!dragged) fullBar.current?.setDragging(true);
         dragged = true;
         frame.current?.setAttribute("data-dragging", "true");
         const at = inSpace(x, y);
@@ -208,8 +244,10 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
       },
       (end) => {
         frame.current?.removeAttribute("data-dragging");
+        fullBar.current?.setDragging(false);
         onZone(null);
         const to = end && zone;
+        if (to === "full") pointerOverBar.current = true;
         if (to) change((now) => desk.snap(now, win.id, to, area));
       },
     );
@@ -245,7 +283,13 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
     section.addEventListener("pointercancel", onEnd);
   };
   /** Into its icon in the Dock, and then `then`. */
-  const away = (then: (now: Desk) => Desk) => leave(frame.current, iconOf(app), () => change(then));
+  const away = (then: (now: Desk) => Desk) => {
+    onLeaving(win.id);
+    leave(frame.current, iconOf(app), () => {
+      onLeaving(undefined);
+      change(then);
+    });
+  };
   const resize = (event: ReactPointerEvent, handle: desk.Handle) => {
     const start = { x: win.x, y: win.y, w: win.w, h: win.h };
     drag(
@@ -258,25 +302,114 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
     );
   };
 
+  const edgeTouchDown = (event: ReactPointerEvent) => {
+    if (event.pointerType === "mouse") return;
+    const [x0, y0, id] = [event.clientX, event.clientY, event.pointerId];
+    const onHandle = (event.target as Element).closest(".win-bar-handle") !== null;
+    let pulled = false;
+    let movedFar = false;
+    const onMove = (moved: PointerEvent) => {
+      if (moved.pointerId !== id) return;
+      const dx = moved.clientX - x0;
+      const dy = moved.clientY - y0;
+      if (Math.hypot(dx, dy) >= LIFT) movedFar = true;
+      if (dy >= BAR_TOUCH_PULL_PX && dy > Math.abs(dx)) {
+        pulled = true;
+        fullBar.current?.revealForTouch();
+        done();
+      }
+    };
+    const onUp = (ended: PointerEvent) => {
+      if (ended.pointerId !== id) return;
+      if (!pulled && onHandle && !movedFar) fullBar.current?.revealForTouch();
+      done();
+    };
+    const done = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", done);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", done);
+  };
+
   return (
     <section
       ref={frame}
       className="win"
-      role="dialog"
-      aria-label={title}
+      role={inCard ? undefined : "dialog"}
+      aria-label={inCard ? undefined : title}
+      aria-hidden={inCard || undefined}
       data-testid="window"
+      data-win-id={win.id}
       data-front={isFront}
       data-full={win.full}
-      hidden={(!shown || !here) && !spot}
+      data-under={under || undefined}
+      data-covered={unseen || undefined}
+      data-in-card={inCard ? card!.space : undefined}
+      data-card-dragging={inCard && card!.dragging ? "true" : undefined}
+      data-bar-shown={win.full && !spot && !inCard ? barShown : undefined}
+      hidden={!visible && !inCard}
       style={{
         ...(win.full ? { left: 0, top: 0, width: area.w, height: area.h } : { left: win.x, top: win.y, width: win.w, height: win.h }),
         ...(spot && { left: spot.x, top: spot.y, transform: `scale(${spot.scale})` }),
-        zIndex: order,
+        ...(inCard && {
+          left: card!.geo.left,
+          top: card!.geo.top,
+          transform: `translate3d(${card!.offsetX}px, 0, 0) scale(${card!.geo.scale})`,
+          clipPath: card!.geo.clipPath,
+        }),
+        zIndex: inCard ? card!.zIndex : order,
       }}
-      onPointerDownCapture={() => !spot && !isFront && change((now) => desk.front(now, win.id))}
+      onPointerDownCapture={() => !spot && !inCard && !isFront && change((now) => desk.front(now, win.id))}
       onPointerDown={carry}
     >
-      <header className="win-bar" onPointerDown={move} onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}>
+      {win.full && !spot && (
+        <div
+          className="win-bar-edge"
+          onPointerEnter={(event) => event.pointerType === "mouse" && fullBar.current?.edgeEnter()}
+          onPointerLeave={(event) => event.pointerType === "mouse" && fullBar.current?.edgeLeave()}
+          onPointerDown={edgeTouchDown}
+        >
+          <button
+            type="button"
+            className="win-bar-handle"
+            tabIndex={-1}
+            aria-label={t.showTitleBar}
+            title={t.showTitleBar}
+            onClick={() => fullBar.current?.revealForTouch()}
+          />
+        </div>
+      )}
+      <header
+        ref={barEl}
+        className="win-bar"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "mouse") return;
+          pointerOverBar.current = true;
+          if (win.full && !spot) fullBar.current?.barEnter();
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "mouse") return;
+          pointerOverBar.current = false;
+          if (win.full && !spot) fullBar.current?.barLeave(event.relatedTarget instanceof HTMLIFrameElement);
+        }}
+        onPointerDownCapture={() => {
+          barPointerDown.current = true;
+          setTimeout(() => (barPointerDown.current = false), 0);
+        }}
+        onFocus={(event) => {
+          if (!win.full || spot) return;
+          const keyboard = !barPointerDown.current || (event.target instanceof Element && event.target.matches(":focus-visible"));
+          if (keyboard) fullBar.current?.setFocused(true);
+        }}
+        onBlur={(event) => {
+          if (!barEl.current?.contains(event.relatedTarget as Node | null)) fullBar.current?.setFocused(false);
+        }}
+        onPointerDown={move}
+        onDoubleClick={() => change((now) => desk.toggleFull(now, win.id))}
+      >
         {/* Close, put away and fill, at the left of the bar as on a Mac. */}
         <div className="win-lights" onDoubleClick={(event) => event.stopPropagation()}>
           {/* Each sign drawn on the middle of its light: a typed ×, − or + sits by its font's
@@ -299,8 +432,22 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
         </div>
         <div className="win-title ellipsis">{title}</div>
       </header>
-      <div className="win-body shell-main">
-        {(visible || mounted) && children}
+      <div
+        className="win-body shell-main"
+        // On its way from the bar to a tab under it, the pointer keeps both where they are.
+        onPointerOver={(event) => {
+          if (event.pointerType === "mouse" && win.full && !spot && fullBar.current?.shown && (event.target as Element).closest(".session-tabs")) fullBar.current.barEnter();
+        }}
+        onPointerOut={(event) => {
+          const tabs = (event.target as Element).closest(".session-tabs");
+          if (event.pointerType === "mouse" && win.full && !spot && tabs && !tabs.contains(event.relatedTarget as Node | null)) fullBar.current?.barLeave();
+        }}
+      >
+        <Away.Provider value={!visible && !inCard}>
+          <Front.Provider value={isFront && shown && here && !spot}>
+            <Seen.Provider value={(visible || inCard) && !unseen}>{(visible || mounted) && children}</Seen.Provider>
+          </Front.Provider>
+        </Away.Provider>
       </div>
       {spot && (
         // Its name under it and a cross over its corner, at their own size whatever its scale.
@@ -342,6 +489,22 @@ function Clock() {
     return () => clearInterval(timer);
   }, []);
   return <time className="num">{now.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })}</time>;
+}
+
+/** The windows wholly under others, from a moment after they came to be: a window on its way in
+ *  leaves them in view until it is there, and one that is uncovered is drawn at once. */
+export function useCovered(state: Desk, area: Area | null, overview: boolean, leaving: number | undefined): (id: number) => boolean {
+  const now = area && !overview ? [...desk.covered(state, area, leaving)] : [];
+  const key = now.join();
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    // One uncovered for a moment waits again, so it is drawn while anything still moves over it.
+    setSettled((before) => before.split(",").filter((id) => key.split(",").includes(id)).join());
+    const timer = setTimeout(() => setSettled(key), DURATION.window + 50);
+    return () => clearTimeout(timer);
+  }, [key]);
+  const were = settled.split(",");
+  return (id) => now.includes(id) && were.includes(String(id));
 }
 
 /** The whole screen as a desktop: a menu bar, windows, and a Dock of applications. */
@@ -447,8 +610,15 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   // All windows at once. They slide to their places and back, and only then.
   const [overview, setOverview] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [spaceDrag, setSpaceDrag] = useState<RowDrag | null>(null);
+  const [stripScroll, setStripScroll] = useState(0);
+  const [announcement, setAnnouncement] = useState("");
   const showAll = (on: boolean) => {
     setOverview(on);
+    if (!on) {
+      setSpaceDrag(null);
+      setStripScroll(0);
+    }
     setMoving(true);
   };
   useEffect(() => {
@@ -458,16 +628,30 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   }, [moving, overview]);
   useEffect(() => {
     if (!overview) return;
-    const key = (event: KeyboardEvent) => event.key === "Escape" && showAll(false);
+    const key = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && showAll(false);
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [overview]);
   const current = desk.shownSpace(state);
   const spaces = desk.spacesOf(state);
+  const mountedIds = useMountedWindows(state.windows, current, overview);
+  const [leaving, setLeaving] = useState<number>();
+  const under = useCovered(state, area, overview, leaving);
   /** What a desktop is called: the name it was given, else its number. */
   const spaceName = (index: number) => spaces[index] || t.space(index + 1);
+  const moveSpace = (from: number, to: number) => {
+    if (from === to || from < 0 || from >= spaces.length || to < 0 || to >= spaces.length) return;
+    const label = spaceName(from);
+    change((now) => desk.moveSpace(now, from, to));
+    setAnnouncement(t.spaceMoved(label, to + 1, spaces.length));
+  };
+  const moveSpaceRef = useRef(moveSpace);
+  moveSpaceRef.current = moveSpace;
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const metrics = overview && area ? stripMetrics(area, spaces.length) : null;
   /** All windows shown at once: those of the desktop shown, under the strip of desktops. */
-  const spots = overview && area ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - STRIP })].map(([id, spot]) => [id, { ...spot, y: spot.y + STRIP }])) : null;
+  const spots = overview && area && metrics ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - metrics.stripH })].map(([id, spot]) => [id, { ...spot, y: spot.y + metrics.stripH }])) : null;
   /** The desktop whose name is being changed. */
   const [naming, setNaming] = useState<{ space: number; name: string } | null>(null);
   /** The application whose windows are listed over its icon by a press of a finger, which has no
@@ -590,7 +774,13 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     if (what === "new") return change((now) => desk.open(now, HOME[frontApp ?? "terminal"], area));
     if (!top) return;
     const { id } = top;
-    const away = (then: (now: Desk) => Desk) => leave(document.querySelector('.win[data-front="true"]'), iconOf(appOf(top.path)), () => change(then));
+    const away = (then: (now: Desk) => Desk) => {
+      setLeaving(id);
+      leave(document.querySelector('.win[data-front="true"]'), iconOf(appOf(top.path)), () => {
+        setLeaving(undefined);
+        change(then);
+      });
+    };
     if (what === "close") away((now) => desk.close(now, id));
     else if (what === "minimise") away((now) => desk.minimise(now, id));
     else if (what === "full") change((now) => desk.toggleFull(now, id));
@@ -600,7 +790,15 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   acting.current = act;
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey) return;
+      if (!event.ctrlKey || !event.altKey || event.metaKey) return;
+      if (event.shiftKey) {
+        if (event.code === "ArrowLeft" || event.code === "ArrowRight") {
+          event.preventDefault();
+          event.stopPropagation();
+          moveSpaceRef.current(currentRef.current, currentRef.current + (event.code === "ArrowLeft" ? -1 : 1));
+        }
+        return;
+      }
       // A number shows that desktop.
       const number = /^Digit([1-9])$/.exec(event.code);
       if (number) {
@@ -626,9 +824,11 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     entry("new", t.newWindow),
     ...(top ? [entry("close", t.closeWindow), entry("minimise", t.minimise, true), entry("full", t.full), entry("left", t.left), entry("right", t.right)] : []),
     entry("all", t.all, true),
-    // The desktops: another, a name, taking this one away, and where the window in front goes.
+    // The desktops: another, a name, reordering, taking this one away, and where the window in front goes.
     { label: t.addSpace, rule: true, run: () => change(desk.addSpace) },
     { label: `${t.nameSpace}…`, run: () => setNaming({ space: current, name: spaces[current] }) },
+    ...(current > 0 ? [{ label: t.moveSpaceLeft, keys: "⌃⌥⇧←", run: () => moveSpace(current, current - 1) }] : []),
+    ...(current < spaces.length - 1 ? [{ label: t.moveSpaceRight, keys: "⌃⌥⇧→", run: () => moveSpace(current, current + 1) }] : []),
     ...(spaces.length > 1 ? [{ label: t.removeSpace, run: () => change((now) => desk.removeSpace(now, current)) }] : []),
     ...(top && spaces.length > 1
       ? [
@@ -693,25 +893,15 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       {strings.appName}
     </button>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
-    {/* The desktops, each by its name; a double click names it. */}
-    <span className="menubar-spaces" role="group" aria-label={t.spaces}>
-      {spaces.map((_, index) => (
-        <button
-          key={index}
-          className="menu-name"
-          aria-pressed={index === current}
-          aria-label={spaces[index] ? `${t.space(index + 1)}: ${spaces[index]}` : t.space(index + 1)}
-          title={`${spaceName(index)} ⌃⌥${index + 1}`}
-          onClick={() => change((now) => desk.showSpace(now, index))}
-          onDoubleClick={() => setNaming({ space: index, name: spaces[index] })}
-        >
-          {spaces[index] || index + 1}
-        </button>
-      ))}
-      <button className="menu-name bar-icon" aria-label={t.addSpace} title={t.addSpace} onClick={() => change(desk.addSpace)}>
-        +
-      </button>
-    </span>
+    <SpaceBar
+      spaces={spaces}
+      current={current}
+      spaceName={spaceName}
+      onSelect={(index) => change((now) => desk.showSpace(now, index))}
+      onRename={(index) => setNaming({ space: index, name: spaces[index] })}
+      onAdd={() => change(desk.addSpace)}
+      onMove={moveSpace}
+    />
     <span className="spacer" />
     {load && <Menu {...menuOf(loadName)} entries={loadEntries} side="right" />}
     {tools.length > 0 && <Menu {...menuOf(t.usage(Math.round(fullest)))} entries={usageEntries} side="right" />}
@@ -750,7 +940,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     <div className="desk" data-dock={dockSide} data-dock-out={dockOut}>
       {bar}
       {/* The wallpaper, behind the windows and the Dock's strip. */}
-      <div className="desk-wall" aria-hidden="true" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined} />
+      <div className="desk-wall" aria-hidden="true" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("${keyed(`/api/wallpaper?v=${wallpaper.version}`)}")` } : undefined} />
       <div
         className="desk-area"
         ref={space}
@@ -763,63 +953,61 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           loaded &&
           // Always in the order they were opened: a window moved in the page while it is being
           // pressed loses the click. Which is over which is told by `order` alone.
-          [...state.windows].sort((one, other) => one.id - other.id).map((win) => (
-            <Frame key={win.id} win={win} order={state.windows.indexOf(win) + 1} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} here={desk.spaceOf(win) === current} onMoveTo={(to) => change((now) => {
-              const there = to === "new" ? desk.addSpace(now, false) : now;
-              return desk.moveToSpace(there, win.id, to === "new" ? desk.spacesOf(there).length - 1 : to);
-            })} onPick={() => {
+          [...state.windows].sort((one, other) => one.id - other.id).map((win) => {
+            const order = state.windows.indexOf(win) + 1;
+            const winSpace = desk.spaceOf(win);
+            const mounted = mountedIds.has(win.id);
+            const inCard = Boolean(overview && metrics && !win.min && winSpace !== current && mounted);
+            const draggingCard = inCard && spaceDrag?.from === winSpace;
+            const cardOffset = inCard && spaceDrag ? (draggingCard ? spaceDrag.dx : dragShiftFor(winSpace, spaceDrag.from, spaceDrag.to, spaceDrag.step)) : 0;
+            const card = inCard
+              ? {
+                  space: winSpace,
+                  geo: cardWindowGeometry(win, winSpace, area, metrics!, 0, stripScroll),
+                  offsetX: cardOffset,
+                  dragging: draggingCard,
+                  zIndex: (draggingCard ? state.windows.length + 500 : state.windows.length + 10) + order,
+                }
+              : undefined;
+            return (
+              <Frame key={win.id} win={win} order={order} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} here={winSpace === current} mounted={mounted} card={card} under={under(win.id)} onLeaving={setLeaving} onMoveTo={(to) => change((now) => {
+                const there = to === "new" ? desk.addSpace(now, false) : now;
+                return desk.moveToSpace(there, win.id, to === "new" ? desk.spacesOf(there).length - 1 : to);
+              })} onPick={() => {
+                showAll(false);
+                change((now) => desk.front(now, win.id));
+              }}>
+                <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))}>
+                  {/* A screen whose code is still on its way leaves its own window empty: caught any
+                      further out, the wait would take the whole desktop away for that moment. */}
+                  <Suspense fallback={null}>
+                    <Routes>{screenRoutes(onSignedOut)}</Routes>
+                  </Suspense>
+                </Place>
+              </Frame>
+            );
+          })}
+        {spots && area && metrics && (
+          <SpacesStrip
+            spaces={spaces}
+            windows={state.windows}
+            current={current}
+            area={area}
+            metrics={metrics}
+            mountedIds={mountedIds}
+            wallpaper={wallpaper}
+            spaceName={spaceName}
+            onSelect={(index) => {
+              change((now) => desk.showSpace(now, index));
               showAll(false);
-              change((now) => desk.front(now, win.id));
-            }}>
-              <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))}>
-                {/* A screen whose code is still on its way leaves its own window empty: caught any
-                    further out, the wait would take the whole desktop away for that moment. */}
-                <Suspense fallback={null}>
-                  <Routes>{screenRoutes(onSignedOut)}</Routes>
-                </Suspense>
-              </Place>
-            </Frame>
-          ))}
-        {spots && area && (
-          // The desktops, as Mission Control has them: each a small picture of its windows on the
-          // wallpaper, chosen by a press; a window dropped on one goes there, and on the plus to a new one.
-          <div className="spaces-strip" role="group" aria-label={t.spaces} style={{ height: STRIP, zIndex: state.windows.length + 2 }}>
-            {spaces.map((_, index) => (
-              <div key={index} className="space-card" data-space-card={index} data-current={index === current}>
-                <button
-                  className="space-pick"
-                  aria-label={spaces[index] ? `${t.space(index + 1)}: ${spaces[index]}` : t.space(index + 1)}
-                  onClick={() => {
-                    change((now) => desk.showSpace(now, index));
-                    showAll(false);
-                  }}
-                >
-                  <span className="space-mini" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("/api/wallpaper?v=${wallpaper.version}")` } : undefined}>
-                    {state.windows
-                      .filter((win) => desk.spaceOf(win) === index && !win.min)
-                      .map((win) => {
-                        const rect = win.full ? { x: 0, y: 0, w: area.w, h: area.h } : win;
-                        return <i key={win.id} style={{ left: `${(rect.x / area.w) * 100}%`, top: `${(rect.y / area.h) * 100}%`, width: `${(rect.w / area.w) * 100}%`, height: `${(rect.h / area.h) * 100}%` }} />;
-                      })}
-                  </span>
-                </button>
-                <span className="space-label ellipsis" onDoubleClick={() => setNaming({ space: index, name: spaces[index] })}>
-                  {spaceName(index)}
-                </span>
-                {spaces.length > 1 && (
-                  <button className="space-remove" aria-label={`${t.removeSpace}: ${spaceName(index)}`} title={t.removeSpace} onClick={() => change((now) => desk.removeSpace(now, index))}>
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
-            <div className="space-card" data-space-card="new">
-              <button className="space-pick space-add" aria-label={t.addSpace} title={t.addSpace} onClick={() => change((now) => desk.addSpace(now, false))}>
-                +
-              </button>
-              <span className="space-label">{t.addSpace}</span>
-            </div>
-          </div>
+            }}
+            onRename={(index) => setNaming({ space: index, name: spaces[index] })}
+            onRemove={(index) => change((now) => desk.removeSpace(now, index))}
+            onAdd={() => change((now) => desk.addSpace(now, false))}
+            onMove={moveSpace}
+            onDragChange={setSpaceDrag}
+            onScrollChange={setStripScroll}
+          />
         )}
         {zone && area && (
           // Over the other windows and under the one being dragged, which is in front.
@@ -895,6 +1083,9 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
           );
         })}
       </nav>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
       {naming && (
         <Dialog title={t.nameSpace} onClose={() => setNaming(null)}>
           <form

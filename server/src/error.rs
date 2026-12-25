@@ -9,11 +9,12 @@ pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
+    pub conflicts: Option<Vec<String>>,
 }
 
 impl ApiError {
     pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Self { status, code, message: message.into() }
+        Self { status, code, message: message.into(), conflicts: None }
     }
     pub fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, code, message)
@@ -23,6 +24,9 @@ impl ApiError {
     }
     pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, code, message)
+    }
+    pub fn conflict_with(code: &'static str, message: impl Into<String>, conflicts: Vec<String>) -> Self {
+        Self { status: StatusCode::CONFLICT, code, message: message.into(), conflicts: Some(conflicts) }
     }
     pub fn unauthorized() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "unauthorized", "로그인이 필요합니다.")
@@ -34,7 +38,11 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(json!({"error": self.code, "message": self.message}))).into_response()
+        let mut body = json!({"error": self.code, "message": self.message});
+        if let Some(conflicts) = self.conflicts {
+            body["conflicts"] = json!(conflicts);
+        }
+        (self.status, Json(body)).into_response()
     }
 }
 

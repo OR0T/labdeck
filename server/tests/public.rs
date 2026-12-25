@@ -70,9 +70,12 @@ async fn a_cookie_given_outside_travels_over_https_only() {
     let cookie = response.headers()[SET_COOKIE].to_str().unwrap().to_string();
     assert!(cookie.contains("; Secure"), "{cookie}");
     // The same device session works under the name it was given for.
-    let pair = cookie.split(';').next().unwrap().to_string();
-    let me = app.client.get(app.url("/api/auth/state")).header(HOST, NAME).header("cookie", pair).send().await.unwrap();
+    let session = common::Session::from(&response);
+    let me = session.on(app.client.get(app.url("/api/auth/state"))).header(HOST, NAME).send().await.unwrap();
     assert_eq!(me.json::<serde_json::Value>().await.unwrap()["authed"], true);
+    // Outside too the cookie alone is nothing.
+    let cookie_only = app.client.get(app.url("/api/auth/state")).header(HOST, NAME).header("cookie", &session.cookie).send().await.unwrap();
+    assert_eq!(cookie_only.json::<serde_json::Value>().await.unwrap()["authed"], false);
 
     let local = sign_in(&app, &format!("localhost:{}", app.port), PASSWORD).send().await.unwrap();
     assert!(!local.headers()[SET_COOKIE].to_str().unwrap().contains("Secure"));

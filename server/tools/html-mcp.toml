@@ -12,6 +12,8 @@ name = "main_file"
 layout = "layout"
 folder = "project_dir"
 keep = 300
+# One tab in labdeck for the project; html-mcp's own tabs are its artifacts, a level under it.
+whole = true
 
 [count]
 path = "/artifacts/{id}/comments?status=open"

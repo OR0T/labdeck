@@ -155,7 +155,7 @@ describe("pictures and artifacts", () => {
         <ToolItem item={item} />
       </PaneContext.Provider>,
     );
-    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/panes/%253/conversation/image?at=10&block=0&part=1");
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/panes/%253/conversation/image?at=10&block=0&part=1&key=");
     expect(container.querySelector(".tool-body")).toBeNull();
   });
 
@@ -165,7 +165,7 @@ describe("pictures and artifacts", () => {
         <PictureItem image={{ at: 99, block: 2 }} />
       </PaneContext.Provider>,
     );
-    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/panes/%253/conversation/image?at=99&block=2");
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/panes/%253/conversation/image?at=99&block=2&key=");
   });
 
   it("a published artifact is a link that opens outside the app", () => {

@@ -271,6 +271,10 @@
     padding-top: var(--tabs-edge);
     --tabs-edge: 6px;
   }
+  /* Its own layers (a terminal's canvas for links is at 2) stay under the tabs that come down. */
+  .tabs-by-edge > .session-body {
+    isolation: isolate;
+  }
   .tabs-by-edge > .session-tabs {
     position: absolute;
     inset: 0 0 auto;
@@ -280,6 +284,7 @@
   }
   .tabs-by-edge > .session-tabs:hover,
   .tabs-by-edge > .session-tabs:has(:focus-visible),
+  .win[data-bar-shown="true"] .tabs-by-edge > .session-tabs,
   .win:not([data-dragging]):has(> .win-bar:hover) .tabs-by-edge > .session-tabs {
     clip-path: inset(0 0 -12px 0);
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent);

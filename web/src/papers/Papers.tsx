@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { fileSize } from "../files/format";
-import { openPath } from "../reviews/Reviews";
+import { openPath, START_TRIES } from "../reviews/Reviews";
 import { strings } from "../strings";
 import { ago } from "../time";
+import { Tool } from "../ui/Tool";
 import { crumbs, listing, search } from "./library";
 import "../screens/screens.css";
 import "../files/files.css";
@@ -37,9 +38,6 @@ export interface Library {
 
 export const readerPath = (path: string) => `/papers/view?path=${encodeURIComponent(path)}`;
 const inReaderPath = (path: string) => `/papers/open?path=${encodeURIComponent(path)}`;
-/** How long a started Sunlight is waited for, a second at a time. */
-const START_TRIES = 20;
-
 /** Opens a paper Sunlight already has, there; in labdeck's reader if that does not work. */
 export function OpenInReader() {
   const [params] = useSearchParams();
@@ -121,17 +119,20 @@ export default function Papers() {
   };
 
   return (
-    <div className="page papers files">
-      <header className="page-head">
-        <div>
-          <h1>{t.title}</h1>
-        </div>
-        {library?.reader && (
-          <Link className="btn" to={openPath(library.reader, "Sunlight", "/", "papers")}>
-            {t.openReader}
-          </Link>
-        )}
-      </header>
+    <Tool
+      title={t.title}
+      className="papers files"
+      actions={
+        <>
+          <input className="tool-search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => onSearch(e.target.value)} />
+          {library?.reader && (
+            <Link className="btn" to={openPath(library.reader, "Sunlight", "/", "papers")}>
+              {t.openReader}
+            </Link>
+          )}
+        </>
+      }
+    >
       {starting && !library?.reader && (
         <p className="starting" role="status">
           {library?.preparing === "install" ? t.installing : t.starting}
@@ -142,7 +143,6 @@ export default function Papers() {
           {t.installFailed(library.setup_error)}
         </p>
       )}
-      <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => onSearch(e.target.value)} />
       {!searching && (
         <nav className="crumbs" aria-label={t.where}>
           <span>
@@ -206,6 +206,6 @@ export default function Papers() {
           })}
         </div>
       )}
-    </div>
+    </Tool>
   );
 }

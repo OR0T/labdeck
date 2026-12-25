@@ -1,17 +1,20 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { putAway } from "../shell/seen";
 import "./dialog.css";
 
 /** A box in the middle of the screen that must be answered or dismissed. */
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const veil = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      // In a window put away or on another desktop, the key is meant for what is shown.
+      if (event.key === "Escape" && !putAway(veil.current)) onClose();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
   return (
-    <div className="veil" onClick={onClose}>
+    <div ref={veil} className="veil" onClick={onClose}>
       <div className="dialog" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <h2>{title}</h2>
         {children}

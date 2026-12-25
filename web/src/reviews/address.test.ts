@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { relayBase, relays, reviewUrl, shortFolder, toolAddress } from "./address";
+import { framed, letsIn, relayBase, relays, reviewUrl, shortFolder, toolAddress } from "./address";
 
 it("addresses a review server by the name the app itself was opened with", () => {
   expect(reviewUrl("localhost", 8774, "/")).toBe("http://localhost:8774/");
@@ -38,4 +38,21 @@ it("opens a tool where the server says it is", () => {
   expect(toolAddress({ name: "p8774-abc" }, "x.trycloudflare.com", "", "/")).toBeNull();
   expect(toolAddress({ state: "on", url: "javascript:alert(1)" }, "x.trycloudflare.com", "", "/")).toBeNull();
   expect(toolAddress({ state: "on", url: "https://some-words.trycloudflare.com" }, "x.trycloudflare.com", "", "@evil.example/")).toBe("https://some-words.trycloudflare.com/");
+});
+
+it("tells a page of the html-mcp family that it is inside labdeck, and leaves any other as it is", () => {
+  expect(framed("http://p1-ab.labdeck.localhost:8770/", true)).toBe("http://p1-ab.labdeck.localhost:8770/?embedded=1");
+  expect(framed("http://localhost:7391/?artifact=my%20slides", true)).toBe("http://localhost:7391/?artifact=my+slides&embedded=1");
+  expect(framed("https://x.trycloudflare.com/#top", true)).toBe("https://x.trycloudflare.com/?embedded=1#top");
+  expect(framed("http://localhost:7391/", false)).toBe("http://localhost:7391/");
+});
+
+it("counts the app as let in whatever its port on this machine, and exactly outside", () => {
+  const frames = ["http://labdeck.localhost:8770", "https://deck.example.com"];
+  expect(["http://localhost:8771", "http://127.0.0.1:8770", "http://labdeck.localhost:8800"].map((origin) => letsIn(frames, origin))).toEqual([true, true, true]);
+  expect(letsIn(["http://localhost:*"], "http://localhost:8771")).toBe(true);
+  expect(letsIn(["http://elsewhere.example:8770", "https://localhost:8770"], "http://localhost:8771")).toBe(false);
+  expect(letsIn(undefined, "http://localhost:8770")).toBe(false);
+  expect(letsIn(frames, "https://deck.example.com")).toBe(true);
+  expect(letsIn(frames, "https://deck.example.com:8443")).toBe(false);
 });

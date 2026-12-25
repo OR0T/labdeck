@@ -12,7 +12,6 @@
     statusCard: document.getElementById("status-card"),
     statusTitle: document.getElementById("status-title"),
     statusMeta: document.getElementById("status-meta"),
-    sunlightNotice: document.getElementById("sunlight-notice"),
     errorBox: document.getElementById("error-box"),
     btnReconnect: document.getElementById("btn-reconnect"),
     btnDisconnect: document.getElementById("btn-disconnect"),
@@ -49,8 +48,7 @@
     const showStatus =
       isSettings ||
       t.status !== "idle" ||
-      Boolean(t.last_error) ||
-      Boolean(t.sunlight_notice);
+      Boolean(t.last_error);
     el.statusCard.classList.toggle("hidden", !showStatus);
 
     el.statusTitle.textContent =
@@ -61,13 +59,6 @@
     if (t.host) metaParts.push(`ssh ${t.host}`);
     if (t.local_port) metaParts.push(`localhost:${t.local_port} → 127.0.0.1:${t.remote_port}`);
     el.statusMeta.textContent = metaParts.join(" · ");
-
-    if (t.sunlight_notice) {
-      el.sunlightNotice.textContent = t.sunlight_notice;
-      el.sunlightNotice.classList.remove("hidden");
-    } else {
-      el.sunlightNotice.classList.add("hidden");
-    }
 
     if (t.last_error) {
       el.errorBox.textContent = t.last_error;

@@ -59,7 +59,7 @@ fn whole(value: &Value) -> Option<i64> {
 }
 
 /// Seconds since 1970 of `2027-01-15T08:00:00…`, taken as UTC.
-fn iso(text: &str) -> Option<i64> {
+pub(crate) fn iso(text: &str) -> Option<i64> {
     let part = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
     let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
     let (hour, minute, second) = (part(11, 13)?, part(14, 16)?, part(17, 19)?);

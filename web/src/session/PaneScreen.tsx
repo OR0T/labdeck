@@ -1,16 +1,20 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal as Xterm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/700.css";
-import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
-import { terminalFontSize } from "../prefs";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
+import { readPref, terminalFontSize } from "../prefs";
 import { strings } from "../strings";
 import { terminalColours, terminalFont, THEME_CHANGED } from "../theme";
 import { api } from "../api";
+import { useAway, useFront, useSeen } from "../shell/seen";
 import { bytes } from "./keys";
-import { termSocket, type TermMode } from "./termSocket";
+import { Concealer, Pictures, placements } from "./pictures";
+import { termSocket, type TermMode, type TermSocket } from "./termSocket";
+import { addTaker, settleKeyboard, typesUnasked } from "./keyboard";
 import { wireTyping } from "./typing";
 import "./terminal.css";
 
@@ -34,6 +38,14 @@ async function justCopied(): Promise<string> {
 const t = strings.terminal;
 const RESIZE_WAIT_MS = 150;
 const FONT_WAIT_MS = 1500;
+/** Half a blink of the cursor, as the CSS has it (terminal.css). */
+const CURSOR_BLINK_MS = 550;
+/** A terminal unseen this long gives its GPU context back: a quick look elsewhere costs nothing. */
+const UNSEEN_WAIT_MS = 5000;
+/** A terminal in a window put away or on another desktop this long closes its connection, so a
+ *  tmux client elsewhere has its size and panes back. `labdeck.terminal-away-ms` in the
+ *  browser's storage sets another wait. */
+const AWAY_WAIT_MS = 30_000;
 
 /** What the keys below a terminal need from the screen they type into. */
 export interface PaneHandle {
@@ -68,6 +80,150 @@ interface Props {
   onCell?: (width: number, height: number) => void;
 }
 
+/** What this needs of the emulator's own drawing, which it offers no other way to reach. */
+interface Drawing {
+  _isPaused: boolean;
+  _needsFullRefresh: boolean;
+  _needsSelectionRefresh: boolean;
+  _selectionState: { start: unknown; end: unknown; columnSelectMode: boolean };
+  handleSelectionChanged(start: unknown, end: unknown, columnSelectMode: boolean): void;
+  _handleIntersectionChange?(entry: { isIntersecting: boolean }): void;
+}
+
+/**
+ * The emulator stops drawing while nothing shows it, except for the selection: it is told of one,
+ * empty or not, as lines scroll away, and the DOM renderer then draws the whole screen again for
+ * each. While it is paused the selection is only noted, and drawn with the rest when it is seen.
+ * The answer draws it at once when its window says it is seen: the emulator would hear of it from
+ * the browser only after a frame had shown the old screen.
+ */
+function selectionWaits(term: Xterm): () => void {
+  const drawing = (term as unknown as { _core?: { _renderService?: Drawing } })._core?._renderService;
+  if (!drawing?.handleSelectionChanged || !drawing._selectionState) return () => undefined;
+  const draw = drawing.handleSelectionChanged.bind(drawing);
+  drawing.handleSelectionChanged = (start, end, columnSelectMode) => {
+    if (!drawing._isPaused) return draw(start, end, columnSelectMode);
+    Object.assign(drawing._selectionState, { start, end, columnSelectMode });
+    drawing._needsSelectionRefresh = true;
+    drawing._needsFullRefresh = true;
+  };
+  return () => {
+    if (drawing._isPaused) drawing._handleIntersectionChange?.({ isIntersecting: true });
+  };
+}
+
+/** Renderer names that mean WebGL is drawn on the processor, or that hide what draws it. */
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render|^webkit webgl$|^mozilla$/i;
+
+/** What draws WebGL2 here, asked once: "gpu", "software" (on the processor, or nothing says), or none. */
+let probed: "gpu" | "software" | null | undefined;
+function webgl2(): "gpu" | "software" | null {
+  if (probed !== undefined) return probed;
+  try {
+    // A browser that would draw on the processor gives no context that has to be fast.
+    const fast = document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+    const gl = fast ?? document.createElement("canvas").getContext("webgl2");
+    if (!gl) return (probed = null);
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return (probed = fast && name && !SOFTWARE.test(name) ? "gpu" : "software");
+  } catch {
+    return (probed = null);
+  }
+}
+
+/** The renderer asked for in the browser's storage: "dom", "webgl", or anything else for the default. */
+function askedRenderer(): string {
+  try {
+    return (localStorage.getItem("labdeck.terminal-renderer") ?? "").replace(/^"(.*)"$/, "$1");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Draws the terminal with WebGL where the browser has a GPU for it, which keeps a screen of many
+ * colours and a fast scroll smooth; with the DOM renderer otherwise (WebGL on the processor is
+ * slower than the DOM, and a browser that does not say what draws it is taken to draw on the
+ * processor), and from the moment the GPU context is lost (a phone or an iPad under memory
+ * pressure drops it), without stopping. `labdeck.terminal-renderer` in the browser's storage can
+ * ask for `dom` or `webgl` whatever the GPU. The host says which one draws (`data-renderer`).
+ */
+function drawOnGpu(term: Xterm, host: HTMLElement, woken: () => void): { dispose(): void } {
+  let addon: WebglAddon | null = null;
+  const dom = () => {
+    addon?.dispose();
+    addon = null;
+    host.dataset.renderer = "dom";
+  };
+  /** The canvases the addon made, whose context is its own. */
+  let canvases: HTMLCanvasElement[] = [];
+  // A pane that goes gives its context back at once: browsers keep only so many.
+  const release = () => {
+    if (!addon) return;
+    for (const canvas of canvases) (canvas.getContext("webgl2") as WebGL2RenderingContext | null)?.getExtension("WEBGL_lose_context")?.loseContext();
+    canvases = [];
+    dom();
+  };
+  host.dataset.renderer = "dom";
+  const asked = askedRenderer();
+  const drawn = asked === "dom" ? null : webgl2();
+  if (!drawn || (drawn === "software" && asked !== "webgl")) return { dispose: dom };
+  /** The GPU took a context back, or gave none: it is not asked again. */
+  let refused = false;
+  const take = () => {
+    try {
+      const gpu = new WebglAddon();
+      gpu.onContextLoss(() => {
+        refused = true;
+        dom();
+      });
+      const before = new Set(term.element?.querySelectorAll("canvas"));
+      term.loadAddon(gpu);
+      canvases = [...(term.element?.querySelectorAll("canvas") ?? [])].filter((canvas) => !before.has(canvas));
+      addon = gpu;
+      host.dataset.renderer = "webgl";
+    } catch {
+      refused = true;
+      dom();
+    }
+  };
+  take();
+  // A terminal that nothing shows (its window put away, on another desktop or under another, or
+  // the tab hidden) gives its context and canvases back after a while, and takes them again when
+  // it is seen. The emulator goes on taking in the output, and does not draw while unseen.
+  let inView = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const look = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (inView && !document.hidden) {
+      if (!addon && !refused) {
+        take();
+        woken();
+      }
+    } else if (addon) timer = setTimeout(release, UNSEEN_WAIT_MS);
+  };
+  const watch =
+    typeof IntersectionObserver === "undefined"
+      ? null
+      : new IntersectionObserver((entries) => {
+          inView = entries[entries.length - 1].isIntersecting;
+          look();
+        });
+  watch?.observe(host);
+  document.addEventListener("visibilitychange", look);
+  return {
+    dispose() {
+      clearTimeout(timer);
+      watch?.disconnect();
+      document.removeEventListener("visibilitychange", look);
+      release();
+    },
+  };
+}
+
 /** One tmux pane's screen, live, with the keyboard when it is clicked. */
 export function PaneScreen(props: Props) {
   const { pane, mode } = props;
@@ -78,7 +234,25 @@ export function PaneScreen(props: Props) {
   const leads = Boolean(props.fitTo);
   const current = useRef<((on: boolean) => void) | null>(null);
   const isCurrent = props.current ?? true;
-  useEffect(() => current.current?.(isCurrent), [isCurrent]);
+  const isFront = useFront();
+  const front = useRef(isFront);
+  front.current = isFront;
+  useEffect(() => {
+    if (!typesUnasked()) current.current?.(isCurrent);
+    settleKeyboard();
+  }, [isCurrent, isFront]);
+  const seen = useSeen();
+  const drawNow = useRef<() => void>(() => undefined);
+  useLayoutEffect(() => {
+    if (seen) drawNow.current();
+  }, [seen]);
+  const socket = useRef<TermSocket | null>(null);
+  const away = useAway();
+  useEffect(() => {
+    if (!away) return socket.current?.resume();
+    const later = setTimeout(() => socket.current?.pause(), readPref("terminal-away-ms", AWAY_WAIT_MS));
+    return () => clearTimeout(later);
+  }, [away, pane, mode, leads]);
   useImperativeHandle(props.handle, () => ({
     send: (text) => handle.current?.send(text),
     flush: () => handle.current?.flush(),
@@ -90,9 +264,11 @@ export function PaneScreen(props: Props) {
     let cancelled = false;
     let teardown = () => {};
     const fontSize = terminalFontSize();
-    // The cell width is measured once, when the terminal opens, so the font must be there first.
+    // The cell width is measured once, when the terminal opens, so the font must be there first,
+    // bold too: WebGL draws each glyph once and keeps it.
+    const faces = [`${fontSize}px "JetBrains Mono"`, `bold ${fontSize}px "JetBrains Mono"`];
     const fonts = document.fonts
-      ? Promise.race([document.fonts.load(`${fontSize}px "JetBrains Mono"`), new Promise((done) => setTimeout(done, FONT_WAIT_MS))])
+      ? Promise.race([Promise.all(faces.map((face) => document.fonts.load(face))), new Promise((done) => setTimeout(done, FONT_WAIT_MS))])
       : Promise.resolve();
     fonts.catch(() => {}).then(() => {
       if (!cancelled) teardown = start(host.current!, fontSize);
@@ -120,6 +296,32 @@ export function PaneScreen(props: Props) {
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.open(element);
+    drawNow.current = selectionWaits(term);
+    // Drawn with WebGL again, its cursor blinks again.
+    let isOn = now.current.current ?? true;
+    const gpu = drawOnGpu(term, element, () => current.current?.(isOn));
+    // A face that comes after the first glyphs were drawn: WebGL keeps glyphs drawn in a stand-in
+    // face until it is told to draw them again. The DOM lays its text out again by itself.
+    // Only the terminal's own faces count (a PDF brings many of its own), once a frame at most.
+    let atlasClears = 0;
+    let clearing = 0;
+    const fontsCame = (event: Event) => {
+      const faces = (event as FontFaceSetLoadEvent).fontfaces ?? [];
+      if (element.dataset.renderer !== "webgl" || clearing || !faces.some((face) => face.family.replace(/"/g, "") === "JetBrains Mono")) return;
+      clearing = requestAnimationFrame(() => {
+        clearing = 0;
+        atlasClears++;
+        term.clearTextureAtlas();
+      });
+    };
+    document.fonts?.addEventListener("loadingdone", fontsCame);
+    // What the screen shows, whichever renderer draws it: read by the end-to-end tests.
+    const viewed = element as HTMLElement & { labdeckView?: () => unknown };
+    viewed.labdeckView = () => {
+      const buffer = term.buffer.active;
+      const rows = Array.from({ length: term.rows }, (_, y) => buffer.getLine(buffer.viewportY + y)?.translateToString(true) ?? "");
+      return { rows, fontSize: term.options.fontSize ?? 0, selection: term.getSelection(), cursor: term.options.cursorInactiveStyle, atlasClears };
+    };
     // Typing on the terminal goes to a field of our own, placed at the cursor so a syllable
     // being composed shows where it will land. The emulator's hidden field splits Hangul
     // into jamo on iPad, so it is never given the keyboard.
@@ -156,12 +358,42 @@ export function PaneScreen(props: Props) {
     const moved = term.onCursorMove(place);
     const filled = () => capture.classList.toggle("filled", capture.value !== "");
     // The cursor is solid and blinks in the pane the keys go to, and is an outline elsewhere.
-    // The emulator itself never has the keyboard, so it draws its "inactive" cursor always.
+    // The emulator itself never has the keyboard, so it draws its "inactive" cursor always, and
+    // its own blinking, which needs the keyboard, never starts. The DOM renderer's cursor blinks
+    // by CSS (terminal.css); WebGL draws the cursor itself, so it is blinked here.
+    const still = matchMedia("(prefers-reduced-motion: reduce)");
+    let blink: ReturnType<typeof setInterval> | undefined;
+    let lit = true;
+    const stopBlink = () => {
+      clearInterval(blink);
+      blink = undefined;
+    };
     const mark = (on: boolean) => {
+      isOn = on;
+      stopBlink();
+      lit = true;
       term.options.cursorInactiveStyle = on ? "block" : "outline";
       element.classList.toggle("current", on);
+      if (!on || still.matches || element.dataset.renderer !== "webgl") return;
+      blink = setInterval(() => {
+        // Back to the DOM (the GPU was taken back): CSS blinks it from now on.
+        if (element.dataset.renderer !== "webgl") {
+          stopBlink();
+          term.options.cursorInactiveStyle = "block";
+          return;
+        }
+        lit = !lit;
+        term.options.cursorInactiveStyle = lit ? "block" : "none";
+      }, CURSOR_BLINK_MS);
     };
-    mark(now.current.current ?? true);
+    // A cursor that moves is shown at once, as a terminal shows it.
+    const relit = term.onCursorMove(() => {
+      if (blink && !lit) {
+        lit = true;
+        term.options.cursorInactiveStyle = "block";
+      }
+    });
+    mark(isOn);
     current.current = mark;
     const onFocus = () => now.current.onActive?.();
     // A click, not a drag: selecting text or scrolling does not ask for the keyboard.
@@ -173,8 +405,12 @@ export function PaneScreen(props: Props) {
     capture.addEventListener("compositionend", filled);
     capture.addEventListener("focus", onFocus);
     element.addEventListener("click", toCapture);
-    // With a mouse there is a keyboard: typing works without a click first.
-    if (mode !== "tile" && matchMedia("(pointer: fine)").matches && !document.activeElement?.matches("input, textarea")) toCapture();
+    const dropTaker = addTaker({
+      field: capture,
+      wanted: () => front.current && (now.current.current ?? true),
+      take: toCapture,
+      lead: (on) => on !== isOn && mark(on),
+    });
     now.current.onClosed?.(false);
     now.current.onSize?.(null);
 
@@ -194,6 +430,34 @@ export function PaneScreen(props: Props) {
       const each = cell();
       if (each) now.current.onCell?.(each.w, each.h);
     };
+
+    // Pictures lie over the cells of their placeholders, drawn again after the emulator draws.
+    const layer = document.createElement("div");
+    layer.className = "term-pictures";
+    term.element!.append(layer);
+    // A frame over a picture the page does not have comes a moment later, so it is drawn again then.
+    const pictures = new Pictures(
+      layer,
+      () => picturesLater(),
+      () => link.redraw(),
+    );
+    let picturesFrame = 0;
+    const drawPictures = () => {
+      picturesFrame = 0;
+      const screen = term.element?.querySelector<HTMLElement>(".xterm-screen");
+      const each = cell();
+      if (!screen || !each) return;
+      layer.style.left = `${screen.offsetLeft}px`;
+      layer.style.top = `${screen.offsetTop}px`;
+      layer.style.width = `${screen.clientWidth}px`;
+      layer.style.height = `${screen.clientHeight}px`;
+      pictures.draw(placements(term), each);
+    };
+    const picturesLater = () => {
+      if (!picturesFrame && pictures.wanted()) picturesFrame = requestAnimationFrame(drawPictures);
+    };
+    const rendered = term.onRender(picturesLater);
+    let concealer = new Concealer();
 
     // Output is gathered and written once per frame, so a burst costs one layout.
     let waiting: Uint8Array[] = [];
@@ -215,6 +479,7 @@ export function PaneScreen(props: Props) {
     const link = termSocket(pane, mode, wanted, {
       onReset(cols, rows) {
         waiting = [];
+        concealer = new Concealer();
         if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
         term.reset();
         // The emulator draws a cursor only once its own field has had the keyboard, which
@@ -225,14 +490,35 @@ export function PaneScreen(props: Props) {
         tellCell();
       },
       onData(data) {
-        waiting.push(data);
+        waiting.push(concealer.feed(data));
+        if (concealer.seen) pictures.saw();
         // A hidden tab gets no animation frames; write at once so nothing piles up.
         if (document.hidden) flush();
         else if (!frame) frame = requestAnimationFrame(flush);
       },
+      onPicture(picture) {
+        pictures.add(picture);
+        picturesLater();
+      },
+      onPicturePlace(id, cols, rows) {
+        pictures.place(id, cols, rows);
+        picturesLater();
+      },
+      onPictureGone(id) {
+        pictures.remove(id);
+        picturesLater();
+      },
+      onPictures(ids) {
+        pictures.keep(ids);
+        picturesLater();
+      },
       onClosed: () => now.current.onClosed?.(true),
-      onConnection() {},
+      onConnection(up) {
+        // A new connection sends every picture's bytes again.
+        if (up) pictures.clear();
+      },
     });
+    socket.current = link;
     handle.current = {
       send: say,
       flush: () => typing.flush(),
@@ -349,7 +635,12 @@ export function PaneScreen(props: Props) {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         const next = wanted();
-        if (!next || !Number.isFinite(next.cols) || `${next.cols}x${next.rows}` === sent) return;
+        if (!next || !Number.isFinite(next.cols)) {
+          // Not laid out. Another device may size the pane meanwhile, so what was sent no longer holds.
+          sent = "";
+          return;
+        }
+        if (`${next.cols}x${next.rows}` === sent) return;
         if (next.cols === term.cols && next.rows === term.rows) return;
         sent = `${next.cols}x${next.rows}`;
         link.resize(next.cols, next.rows);
@@ -365,6 +656,15 @@ export function PaneScreen(props: Props) {
       window.removeEventListener(THEME_CHANGED, recolour);
       if (timer) clearTimeout(timer);
       if (frame) cancelAnimationFrame(frame);
+      if (picturesFrame) cancelAnimationFrame(picturesFrame);
+      pictures.clear();
+      rendered.dispose();
+      stopBlink();
+      relit.dispose();
+      document.fonts?.removeEventListener("loadingdone", fontsCame);
+      cancelAnimationFrame(clearing);
+      delete viewed.labdeckView;
+      gpu.dispose();
       typed.dispose();
       binary.dispose();
       moved.dispose();
@@ -375,9 +675,12 @@ export function PaneScreen(props: Props) {
       element.removeEventListener("touchmove", onTouchMove);
       element.removeEventListener("touchend", onTouchEnd);
       element.removeEventListener("touchcancel", onTouchEnd);
+      dropTaker();
       typing.dispose();
       handle.current = null;
       current.current = null;
+      drawNow.current = () => undefined;
+      socket.current = null;
       link.close();
       element.removeEventListener("pointerdown", onDown, { capture: true });
       element.removeEventListener("pointerup", onUp, { capture: true });

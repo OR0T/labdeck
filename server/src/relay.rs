@@ -10,15 +10,17 @@
 //! not always send a frame its cookies (Safari did not), while the name is part of every
 //! address the tool's page asks for. The pass is made from the device's sign-in and the port,
 //! so it stays the same while the device is signed in (what the tool keeps in the browser
-//! under that origin is kept) and ends with the sign-in. The tools themselves have no sign-in.
+//! under that origin is kept) and ends with the sign-in. It is made from the cookie and the
+//! page's key together, so a program on another port that is sent the cookie cannot work it
+//! out. The tools themselves have no sign-in.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, TRANSFER_ENCODING, UPGRADE};
-use axum::http::{HeaderValue, Method, StatusCode, Uri};
+use axum::http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, TRANSFER_ENCODING, UPGRADE, X_FRAME_OPTIONS};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -32,9 +34,12 @@ use serde_json::{json, Value};
 use crate::app::AppState;
 use crate::assets;
 use crate::auth::{self, Authed};
+use crate::doors::Behind;
 use crate::error::{ApiError, Body as JsonBody};
+use crate::sockets::Held;
 use crate::tools::Tool;
-use crate::{ports, reviews};
+use crate::workspaces::page::Heard;
+use crate::{ports, reviews, workspaces};
 
 /// Hex characters of a pass.
 const PASS_LEN: usize = 32;
@@ -51,15 +56,23 @@ const PAGE_LIMIT: usize = 4 * 1024 * 1024;
 const SCHEME_SCRIPT: &[u8] = br#"<script src="/__labdeck/scheme.js"></script>"#;
 /// Put after it: the script that keeps the tool's localStorage in labdeck (see storage.js).
 const STORAGE_SCRIPT: &[u8] = br#"<script src="/__labdeck/storage.js"></script>"#;
+/// Put in xpra's HTML5 client head: Retina scaling, labdeck theme, keyboard/IME, iPad touch, and
+/// parent window bridge.
+const XPRA_BRIDGE_SCRIPT: &[u8] = br#"<script src="/__labdeck/xpra-bridge.js"></script>"#;
 /// The most labdeck keeps of one tool's localStorage, written out as JSON.
 const STORAGE_LIMIT: usize = 512 * 1024;
 
 /// When the running tools were looked up, and which tool listens on which port.
 type Ports = Option<(i64, Vec<(usize, u16)>)>;
 
+/// The device each pass, port and port's owner was made for.
+type Names = HashMap<(String, u16, Option<u32>), i64>;
+
 pub struct Relay {
-    /// Passes seen so far: pass and port to the device they were made for.
-    names: Mutex<HashMap<(String, u16), i64>>,
+    /// Passes seen so far: pass, port and whose the port was to the device they were made for.
+    names: Mutex<Names>,
+    /// The device and the workspace each pass for a display was made for.
+    screens: Mutex<HashMap<String, (i64, String)>>,
     ports: Mutex<Ports>,
     /// For a tool with a sign-in: the host name its pages are served under, by port, and when
     /// it was asked. It changes whenever the tool starts again.
@@ -73,6 +86,7 @@ impl Default for Relay {
     fn default() -> Self {
         Relay {
             names: Mutex::default(),
+            screens: Mutex::default(),
             ports: Mutex::default(),
             sites: Mutex::default(),
             storage: tokio::sync::Mutex::default(),
@@ -90,21 +104,23 @@ async fn running(state: &AppState) -> Vec<(usize, u16)> {
     tokio::task::spawn_blocking(move || reviews::find(&config, &tools)).await.unwrap_or_default()
 }
 
-/// The tool of the user's that listens on the port, asked at most every few seconds.
-async fn tool_at(state: &AppState, port: u16) -> Option<usize> {
+/// The tool that listens on the port, asked at most every few seconds, and whose the port is:
+/// the user's own (None), or the account (uid) of a page of another account's that the Reviews
+/// screen listed as shared with the user, which is sent none of the user's secrets.
+async fn tool_at(state: &AppState, port: u16) -> Option<(usize, Option<u32>)> {
     let now = state.clock.now();
-    let at = |ports: &[(usize, u16)]| ports.iter().find(|(_, listening)| *listening == port).map(|(tool, _)| *tool);
+    let at = |ports: &[(usize, u16)]| ports.iter().find(|(_, listening)| *listening == port).map(|(tool, _)| (*tool, None));
+    let shared = || state.reviews.shared_at(port, now).map(|(tool, owner)| (tool, Some(owner)));
     {
         let kept = state.relay.ports.lock().unwrap();
         if let Some((_, ports)) = kept.as_ref().filter(|(at, _)| now - at < PORTS_KEPT) {
-            return at(ports).or_else(|| state.reviews.shared_at(port, now));
+            return at(ports).or_else(shared);
         }
     }
     let ports = running(state).await;
     let found = at(&ports);
     *state.relay.ports.lock().unwrap() = Some((now, ports));
-    // A page of another account's that the Reviews screen listed as shared with the user.
-    found.or_else(|| state.reviews.shared_at(port, now))
+    found.or_else(shared)
 }
 
 #[derive(Deserialize)]
@@ -115,10 +131,17 @@ struct Wanted {
     ahead: bool,
 }
 
-/// The pass of a device for one tool.
-fn pass(state: &AppState, device: i64, port: u16) -> Option<String> {
+/// The pass of a device for one tool, on a port of the user's own (`owner` None) or of another
+/// account's page. A port of the user's own keeps the pass it always had, so the names kept in
+/// frames and windows go on working. A page of another account's has that account in its pass
+/// too: once the port is someone else's, the user's included, its name no longer lets anything through.
+fn pass(state: &AppState, device: i64, port: u16, owner: Option<u32>) -> Option<String> {
     let secret = state.store.device_secret(device).ok()??;
-    let mut pass = auth::sha256_hex(&format!("labdeck relay {secret} {port}"));
+    let made = match owner {
+        None => format!("labdeck relay {secret} {port}"),
+        Some(owner) => format!("labdeck relay {secret} {port} shared {owner}"),
+    };
+    let mut pass = auth::sha256_hex(&made);
     pass.truncate(PASS_LEN);
     Some(pass)
 }
@@ -126,15 +149,17 @@ fn pass(state: &AppState, device: i64, port: u16) -> Option<String> {
 /// The name under which this device reaches one tool through the relay.
 async fn open(State(state): State<AppState>, Authed(device): Authed, headers: axum::http::HeaderMap, JsonBody(wanted): JsonBody<Wanted>) -> Result<Response, ApiError> {
     let mine = running(&state).await.iter().any(|(_, port)| *port == wanted.port);
-    if !mine && state.reviews.shared_at(wanted.port, state.clock.now()).is_none() {
-        return Err(ApiError::not_found("이 포트에는 돌고 있는 도구가 없습니다."));
-    }
+    let owner = match state.reviews.shared_at(wanted.port, state.clock.now()) {
+        _ if mine => None,
+        Some((_, owner)) => Some(owner),
+        None => return Err(ApiError::not_found("이 포트에는 돌고 있는 도구가 없습니다.")),
+    };
     // A tool that accepts nothing would only show an error inside the frame.
     let answers = tokio::time::timeout(std::time::Duration::from_secs(1), tokio::net::TcpStream::connect(("127.0.0.1", wanted.port))).await;
     if !matches!(answers, Ok(Ok(_))) {
         return Err(ApiError::not_found("이 포트의 도구가 응답하지 않습니다."));
     }
-    let pass = pass(&state, device.id, wanted.port).ok_or_else(ApiError::unauthorized)?;
+    let pass = pass(&state, device.id, wanted.port, owner).ok_or_else(ApiError::unauthorized)?;
     let name = format!("p{}-{pass}", wanted.port);
     if !crate::guard::outside(&state, &headers) {
         return Ok(Json(json!({"name": name})).into_response());
@@ -151,7 +176,7 @@ async fn open(State(state): State<AppState>, Authed(device): Authed, headers: ax
         return Err(ApiError::new(StatusCode::CONFLICT, "no_cloudflared", "서버에 cloudflared가 없어 밖에서는 이 도구를 열 수 없습니다."));
     };
     let host = format!("{name}.labdeck.localhost:{}", state.config.port);
-    match crate::doors::Doors::open(&state, program, device.id, wanted.port, &host) {
+    match crate::doors::Doors::open(&state, program, device.id, Behind::Port(wanted.port), &host) {
         crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"})).into_response()),
         crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url})).into_response()),
         crate::doors::Opened::No => Err(ApiError::new(StatusCode::CONFLICT, "no_tunnel", "도구를 밖에서 여는 터널을 시작하지 못했습니다. 열어 둔 도구를 닫고 다시 해 보세요.")),
@@ -168,21 +193,89 @@ fn at_port(state: &AppState, device: i64, headers: &axum::http::HeaderMap, name:
     Some(([(SET_COOKIE, ports::cookie(port, name))], Json(json!({"state": "on", "url": format!("https://{public}:{port}")}))).into_response())
 }
 
-/// The device a pass belongs to, if it is signed in. Asked without counting as use of any
-/// other device, and worked out again after a restart, so an open tool keeps working.
-fn holder(state: &AppState, pass: &str, port: u16) -> Option<i64> {
+/// The device a pass belongs to, if it is signed in, for the port as it is held now (see
+/// `pass`). Asked without counting as use of any other device, and worked out again after a
+/// restart, so an open tool keeps working.
+fn holder(state: &AppState, pass: &str, port: u16, owner: Option<u32>) -> Option<i64> {
     let now = state.clock.now();
-    let key = (pass.to_string(), port);
+    let key = (pass.to_string(), port, owner);
     let known = state.relay.names.lock().unwrap().get(&key).copied();
     let device = known.or_else(|| {
         let devices = state.store.devices(now).ok()?;
-        let device = devices.iter().find(|device| self::pass(state, device.id, port).as_deref() == Some(pass))?.id;
+        let device = devices.iter().find(|device| self::pass(state, device.id, port, owner).as_deref() == Some(pass))?.id;
         let mut names = state.relay.names.lock().unwrap();
         names.retain(|_, known| matches!(state.store.device_seen(*known, now), Ok(Some(_))));
         names.insert(key, device);
         Some(device)
     })?;
     auth::device_signed_in(state, device).then_some(device)
+}
+
+/// The pass of a device for the display of one workspace. The old shared session keeps the pass it
+/// always had, so a page that has it open goes on working.
+fn screen_pass(state: &AppState, device: i64, workspace: &str) -> Option<String> {
+    let secret = state.store.device_secret(device).ok()??;
+    let made = match workspace {
+        workspaces::OLD => format!("labdeck relay {secret} xpra"),
+        _ => format!("labdeck relay {secret} xpra {workspace}"),
+    };
+    let mut pass = auth::sha256_hex(&made);
+    pass.truncate(PASS_LEN);
+    Some(pass)
+}
+
+/// The relay name (or outside address) under which this signed-in device reaches the
+/// HTML5 client of a workspace's display.
+pub fn open_screen(state: &AppState, device: i64, workspace: &str, headers: &axum::http::HeaderMap) -> Result<Response, ApiError> {
+    let pass = screen_pass(state, device, workspace).ok_or_else(ApiError::unauthorized)?;
+    let name = format!("xpra-{pass}");
+    if !crate::guard::outside(state, headers) {
+        return Ok(Json(json!({"name": name})).into_response());
+    }
+    if let Some(opened) = at_port(state, device, headers, &name) {
+        return Ok(opened);
+    }
+    let Some(program) = &state.config.cloudflared else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "no_cloudflared",
+            "서버에 cloudflared가 없어 밖에서는 프로그램 화면을 열 수 없습니다.",
+        ));
+    };
+    let host = format!("{name}.labdeck.localhost:{}", state.config.port);
+    match crate::doors::Doors::open(state, program, device, Behind::Screen(workspace.to_string()), &host) {
+        crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"})).into_response()),
+        crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url})).into_response()),
+        crate::doors::Opened::No => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "no_tunnel",
+            "프로그램 화면을 밖에서 여는 터널을 시작하지 못했습니다. 열어 둔 도구를 닫고 다시 해 보세요.",
+        )),
+    }
+}
+
+/// The device and the workspace a display's pass belongs to, if the one is still signed in and the
+/// other not closed.
+fn screen_holder(state: &AppState, pass: &str) -> Option<(i64, String)> {
+    let now = state.clock.now();
+    let ids = state.workspaces.ids();
+    let known = state.relay.screens.lock().unwrap().get(pass).cloned();
+    let (device, id) = known.or_else(|| {
+        let devices = state.store.devices(now).ok()?;
+        let made_for = |device: i64| ids.iter().find(|id| screen_pass(state, device, id).as_deref() == Some(pass)).cloned();
+        let found = devices.iter().find_map(|device| Some((device.id, made_for(device.id)?)))?;
+        let mut screens = state.relay.screens.lock().unwrap();
+        screens.retain(|_, (device, id)| ids.contains(id) && matches!(state.store.device_seen(*device, now), Ok(Some(_))));
+        screens.insert(pass.to_string(), found.clone());
+        Some(found)
+    })?;
+    (ids.contains(&id) && auth::device_signed_in(state, device)).then_some((device, id))
+}
+
+/// The xpra pass, if the request came under `xpra-<pass>.labdeck.localhost:<own>`.
+fn xpra_name(host: Option<&str>, own: u16) -> Option<&str> {
+    let pass = host?.strip_suffix(&format!(".labdeck.localhost:{own}"))?.strip_prefix("xpra-")?;
+    (pass.len() == PASS_LEN && pass.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(pass)
 }
 
 /// The tool's port and the pass, if the request came under a relay name of this server.
@@ -225,6 +318,9 @@ pub async fn route(State(state): State<AppState>, request: Request, next: Next) 
     if let Some(port) = ports::asked(&state.config, host.as_deref()) {
         return serve_at_port(state, port, request).await;
     }
+    if let Some(pass) = xpra_name(host.as_deref(), state.config.port).map(str::to_string) {
+        return serve_xpra(state, &pass, host.unwrap_or_default(), None, request).await;
+    }
     let named = tool_name(host.as_deref(), state.config.port).map(|(port, pass)| (port, pass.to_string()));
     match named {
         Some((port, pass)) => serve(state, port, &pass, host.unwrap_or_default(), None, request).await,
@@ -237,8 +333,14 @@ async fn serve_at_port(state: AppState, at: u16, request: Request) -> Response {
     let origin = format!("https://{}:{at}", state.config.public_host.as_deref().unwrap_or_default());
     for name in ports::names(request.headers(), at) {
         let host = format!("{name}.labdeck.localhost:{}", state.config.port);
-        if let Some((port, pass)) = tool_name(Some(&host), state.config.port).map(|(port, pass)| (port, pass.to_string())) {
-            if let Some(device) = holder(&state, &pass, port) {
+        if let Some(pass) = xpra_name(Some(&host), state.config.port).map(str::to_string) {
+            if let Some((device, _)) = screen_holder(&state, &pass) {
+                state.ports.used(device, at, &name);
+                return serve_xpra(state, &pass, host, Some(origin), request).await;
+            }
+        } else if let Some((port, pass)) = tool_name(Some(&host), state.config.port).map(|(port, pass)| (port, pass.to_string())) {
+            let owner = tool_at(&state, port).await.and_then(|(_, owner)| owner);
+            if let Some(device) = holder(&state, &pass, port, owner) {
                 state.ports.used(device, at, &name);
                 return serve(state, port, &pass, host, Some(origin), request).await;
             }
@@ -247,19 +349,226 @@ async fn serve_at_port(state: AppState, at: u16, request: Request) -> Response {
     refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.")
 }
 
-async fn serve(state: AppState, port: u16, pass: &str, host: String, public: Option<String>, request: Request) -> Response {
-    // A page of another site must not act through the relay.
-    let Some(device) = holder(&state, pass, port) else {
+/// Relay HTTP and WebSocket traffic for the display of a workspace over its xpra's Unix socket.
+async fn serve_xpra(state: AppState, pass: &str, host: String, public: Option<String>, request: Request) -> Response {
+    let Some((device, workspace)) = screen_holder(&state, pass) else {
         return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.");
     };
-    // A page of another site must not act through the relay. Outside, the tool's pages have
-    // the address of its port or its tunnel.
-    let outside = public.or_else(|| state.doors.origin(device, port));
+    let outside = public.or_else(|| state.doors.origin(device, &Behind::Screen(workspace.clone())));
     let origin = request.headers().get(ORIGIN).and_then(|v| v.to_str().ok());
     if origin.is_some_and(|origin| origin != format!("http://{host}") && Some(origin) != outside.as_deref()) || from_elsewhere(&request) {
         return refused(StatusCode::FORBIDDEN, "forbidden");
     }
-    let Some(tool) = tool_at(&state, port).await.map(|tool| &state.tools[tool]) else {
+    if let Some(rest) = request.uri().path().strip_prefix("/__labdeck/") {
+        return match rest {
+            "scheme.js" if request.method() == Method::GET => assets::file("scheme.js").unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found")),
+            // The bridge tells that the owner uses the mouse or the keyboard in the page.
+            "hands" if request.method() == Method::POST => {
+                state.workspaces.used(&workspace);
+                StatusCode::NO_CONTENT.into_response()
+            }
+            "xpra-bridge.js" if request.method() == Method::GET => assets::file("xpra-bridge.js").unwrap_or_else(|| refused(StatusCode::NOT_FOUND, "not found")),
+            _ => refused(StatusCode::NOT_FOUND, "not found"),
+        };
+    }
+    let display = state.workspaces.display(&workspace);
+    let Some((display, session)) = display.and_then(|display| Some((display.clone(), display.session()?))) else {
+        return refused(StatusCode::NOT_FOUND, "이 작업 공간의 화면이 꺼져 있습니다.");
+    };
+    forward_xpra_unix(&state, &display, &workspace, &session.socket, device, &host, outside.as_deref(), request).await
+}
+
+fn added_xpra(page: &[u8]) -> Vec<u8> {
+    let mut page = page.to_vec();
+    if let Some(at) = head_opened(&page) {
+        page.splice(at..at, SCHEME_SCRIPT.iter().chain(XPRA_BRIDGE_SCRIPT).copied());
+    }
+    page
+}
+
+/// The app may frame the viewer from any port of the device itself: where 8770 is taken, the Mac
+/// app has labdeck on another port of the Mac, which the server is not told. A page of another
+/// port there does not know the pass in the viewer's name.
+fn xpra_csp(state: &AppState) -> String {
+    let mut ancestors = String::from("'self' http://localhost:* http://127.0.0.1:* http://labdeck.localhost:*");
+    if let Some(public) = state.config.public_host.as_deref() {
+        ancestors.push_str(&format!(" https://{public}"));
+    }
+    if let Some(outside) = state.outside.name() {
+        ancestors.push_str(&format!(" https://{outside}"));
+    }
+    format!(
+        "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; \
+object-src 'none'; frame-ancestors {ancestors}"
+    )
+}
+
+async fn connect_xpra_unix(sock: &std::path::Path) -> std::io::Result<tokio::net::UnixStream> {
+    let mut last_err = None;
+    for attempt in 0..15 {
+        match tokio::net::UnixStream::connect(sock).await {
+            Ok(stream) => return Ok(stream),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                last_err = Some(err);
+                tokio::time::sleep(std::time::Duration::from_millis(15 + attempt * 5)).await;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::TimedOut, "unix socket busy")))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn forward_xpra_unix(
+    state: &AppState,
+    display: &workspaces::display::Display,
+    workspace: &str,
+    sock: &std::path::Path,
+    device: i64,
+    host: &str,
+    outside: Option<&str>,
+    mut request: Request,
+) -> Response {
+    let is_upgrade = request.headers().contains_key(UPGRADE);
+    // Serialize bursts of static asset fetches against xpra's small Unix socket listen backlog,
+    // while letting upgraded WebSockets run freely without holding a permit.
+    let _permit = if is_upgrade {
+        None
+    } else {
+        display.requests.acquire().await.ok()
+    };
+    let Ok(stream) = connect_xpra_unix(sock).await else {
+        return refused(StatusCode::BAD_GATEWAY, "xpra 세션에 연결하지 못했습니다.");
+    };
+    let Ok((mut sender, conn)) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await else {
+        return refused(StatusCode::BAD_GATEWAY, "xpra 세션과 통신하지 못했습니다.");
+    };
+    tokio::spawn(async move {
+        let _ = conn.with_upgrades().await;
+    });
+
+    let own = format!("http://{host}");
+    let theirs = "http://localhost";
+    let path_and_query = request.uri().path_and_query().map_or("/", |p| p.as_str());
+    let Ok(uri) = path_and_query.parse::<Uri>() else {
+        return refused(StatusCode::BAD_REQUEST, "bad request");
+    };
+    *request.uri_mut() = uri;
+
+    let page = request.method() == Method::GET
+        && request
+            .headers()
+            .get(ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|accept| accept.contains("text/html"));
+    let referer = request
+        .headers()
+        .get(REFERER)
+        .and_then(|v| v.to_str().ok())
+        .map(|referer| referer.replacen(outside.filter(|outside| referer.starts_with(outside)).unwrap_or(&own), theirs, 1));
+    let headers = request.headers_mut();
+    if page {
+        for name in [ACCEPT_ENCODING, IF_NONE_MATCH, IF_MODIFIED_SINCE] {
+            headers.remove(name);
+        }
+    }
+    headers.remove(COOKIE);
+    headers.insert(HOST, HeaderValue::from_static("localhost"));
+    if headers.contains_key(ORIGIN) {
+        headers.insert(ORIGIN, HeaderValue::from_static(theirs));
+    }
+    if let Some(Ok(referer)) = referer.map(|referer| HeaderValue::from_str(&referer)) {
+        headers.insert(REFERER, referer);
+    }
+
+    let ours = request.headers().contains_key(UPGRADE).then(|| hyper::upgrade::on(&mut request));
+    let Ok(Ok(mut response)) = tokio::time::timeout(ANSWER_WAIT, sender.send_request(request)).await else {
+        return refused(StatusCode::BAD_GATEWAY, "xpra가 답하지 않습니다.");
+    };
+    if let (Some(ours), StatusCode::SWITCHING_PROTOCOLS) = (ours, response.status()) {
+        let theirs_up = hyper::upgrade::on(&mut response);
+        let page = state.workspaces.page(workspace);
+        let state = state.clone();
+        tokio::spawn(async move {
+            let (Ok(ours), Ok(theirs_up)) = tokio::join!(ours, theirs_up) else { return };
+            let (mut ours, mut theirs_up) = (Heard::new(TokioIo::new(ours), page.as_ref()), TokioIo::new(theirs_up));
+            let joined = tokio::io::copy_bidirectional(&mut ours, &mut theirs_up);
+            tokio::pin!(joined);
+            let mut sign_outs = state.sign_outs.subscribe();
+            let mut check = tokio::time::interval(SOCKET_CHECK);
+            loop {
+                tokio::select! {
+                    _ = &mut joined => break,
+                    _ = sign_outs.changed() => {}
+                    _ = check.tick() => {}
+                }
+                if !auth::device_signed_in(&state, device) {
+                    break;
+                }
+            }
+        });
+    }
+
+    // Harden xpra's response headers: remove wildcard CORS and apply labdeck's frame-ancestors CSP.
+    response.headers_mut().remove("access-control-allow-origin");
+    response.headers_mut().remove("cross-origin-resource-policy");
+    response.headers_mut().remove(SET_COOKIE);
+    if let Ok(csp) = HeaderValue::from_str(&xpra_csp(state)) {
+        response.headers_mut().insert("content-security-policy", csp);
+    }
+    response.headers_mut().insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    response.headers_mut().insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+
+    let html = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("text/html"));
+    let length = response
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|length| length.parse::<usize>().ok());
+    if !(page && html && response.status() == StatusCode::OK)
+        || response.headers().contains_key(CONTENT_ENCODING)
+        || length.is_some_and(|length| length > PAGE_LIMIT)
+    {
+        return response.map(Body::new);
+    }
+    let (mut head, body) = response.into_parts();
+    let Ok(body) = axum::body::to_bytes(Body::new(body), PAGE_LIMIT).await else {
+        return refused(StatusCode::BAD_GATEWAY, "xpra가 답하지 않습니다.");
+    };
+    let body = added_xpra(&body);
+    head.headers.remove(TRANSFER_ENCODING);
+    head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
+    head.headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Response::from_parts(head, Body::from(body))
+}
+
+async fn serve(state: AppState, port: u16, pass: &str, host: String, public: Option<String>, request: Request) -> Response {
+    // The pass must be the one made for the port as it is held now: a name made while it was
+    // another account's page does not reach the user's own tool that took the port since.
+    let at = tool_at(&state, port).await;
+    let Some(device) = holder(&state, pass, port, at.and_then(|(_, owner)| owner)) else {
+        return refused(StatusCode::UNAUTHORIZED, "labdeck에서 다시 열어 주세요.");
+    };
+    // A page of another site must not act through the relay. Outside, the tool's pages have
+    // the address of its port or its tunnel.
+    let outside = public.or_else(|| state.doors.origin(device, &Behind::Port(port)));
+    let origin = request.headers().get(ORIGIN).and_then(|v| v.to_str().ok());
+    if origin.is_some_and(|origin| origin != format!("http://{host}") && Some(origin) != outside.as_deref()) || from_elsewhere(&request) {
+        return refused(StatusCode::FORBIDDEN, "forbidden");
+    }
+    let Some((tool, own)) = at.map(|(tool, owner)| (&state.tools[tool], owner.is_none())) else {
         return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
     };
     // labdeck's own part of the tool's page: the script that tells it the colour scheme, and
@@ -272,8 +581,41 @@ async fn serve(state: AppState, port: u16, pass: &str, host: String, public: Opt
             _ => refused(StatusCode::NOT_FOUND, "not found"),
         };
     }
-    let signed = signed_in(&state, tool, port).await;
+    // The address that makes a sign-in holds the tool's secret: only labdeck asks it, straight.
+    // Asked as it is or with another case or a trailing slash, which some servers take as the same.
+    let same = |a: &str, b: &str| a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'));
+    if tool.launch.as_ref().is_some_and(|launch| same(request.uri().path(), &launch.path)) {
+        return refused(StatusCode::FORBIDDEN, "forbidden");
+    }
+    let signed = if own {
+        // The list of running tools is kept a few seconds: a tool with a secret could have ended
+        // and another account's program taken its port since. Asked again now, before any secret
+        // goes, and nothing at all is sent to a port that is no longer the user's.
+        if tool.session.is_some() {
+            match held(&state, port).await {
+                Held::Mine => {}
+                // The tool is starting again: the list kept of running tools is out of date too.
+                Held::Nobody => {
+                    *state.relay.ports.lock().unwrap() = None;
+                    return refused(StatusCode::NOT_FOUND, "이 포트에는 돌고 있는 도구가 없습니다.");
+                }
+                Held::Other => return refused(StatusCode::FORBIDDEN, "이 포트에서 듣는 프로그램이 내 것이 아닙니다."),
+            }
+        }
+        signed_in(&state, tool, port).await
+    } else {
+        None
+    };
     forward(&state, port, device, &host, outside.as_deref(), request, signed).await
+}
+
+/// Who holds the port where loopback connections land, for the user, asked now. A question
+/// that could not be asked counts as another account's.
+async fn held(state: &AppState, port: u16) -> Held {
+    let proc_dir = state.config.proc_dir.clone();
+    // SAFETY: getuid has no preconditions.
+    let me = unsafe { libc::getuid() };
+    tokio::task::spawn_blocking(move || crate::sockets::held(&proc_dir, port, me)).await.unwrap_or(Held::Other)
 }
 
 /// How long a tool's own host name is trusted, in seconds.
@@ -293,7 +635,7 @@ async fn signed_in(state: &AppState, tool: &Tool, port: u16) -> Option<(String, 
     let site = match kept {
         Some(site) => site,
         None => {
-            let answer = reviews::post_empty(port, &tool.launch.as_ref()?.path, &secret).await?;
+            let answer = reviews::post_empty(&state.config.proc_dir, port, &tool.launch.as_ref()?.path, &secret).await?;
             let site = crate::tools::at(&answer, home).as_str()?.strip_prefix("http://")?.trim_end_matches('/').to_string();
             if !site.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b)) {
                 return None;
@@ -483,6 +825,10 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     if !quiet {
         response.headers_mut().insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     }
+    // Signed in as the user (a tool with a sign-in, a port of their own), on the machine itself.
+    if signed.is_some() && outside.is_none() {
+        framed_from_any_port(response.headers_mut(), state.config.port);
+    }
     let html = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|kind| kind.starts_with("text/html"));
     let length = response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|length| length.parse::<usize>().ok());
     if !(page && html && response.status() == StatusCode::OK) || response.headers().contains_key(CONTENT_ENCODING) || length.is_some_and(|length| length > PAGE_LIMIT) {
@@ -498,6 +844,41 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
     head.headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     Response::from_parts(head, Body::from(body))
+}
+
+/// Where 8770 is taken, the Mac app has labdeck on another port of the Mac, which the server is
+/// not told (see `xpra_csp`). A policy that lets labdeck's own local origin frame the page lets
+/// the same names at any port; nothing else of it changes. `X-Frame-Options` cannot say that.
+fn framed_from_any_port(headers: &mut HeaderMap, own: u16) {
+    let own = ["localhost", "127.0.0.1", "labdeck.localhost"].map(|name| format!("http://{name}:{own}"));
+    let mut widened = false;
+    let policies: Vec<HeaderValue> = headers
+        .get_all(CONTENT_SECURITY_POLICY)
+        .iter()
+        .map(|value| {
+            let Ok(text) = value.to_str() else { return value.clone() };
+            let policies = text.split(',').map(|policy| {
+                let directives = policy.split(';').map(|directive| {
+                    let mut words = directive.split_ascii_whitespace();
+                    let lets_in = words.next().is_some_and(|name| name.eq_ignore_ascii_case("frame-ancestors")) && words.any(|source| own.iter().any(|own| own == source));
+                    if !lets_in {
+                        return directive.to_string();
+                    }
+                    widened = true;
+                    format!("{directive} http://localhost:* http://127.0.0.1:* http://labdeck.localhost:*")
+                });
+                directives.collect::<Vec<_>>().join(";")
+            });
+            HeaderValue::from_str(&policies.collect::<Vec<_>>().join(",")).unwrap_or_else(|_| value.clone())
+        })
+        .collect();
+    if widened {
+        headers.remove(CONTENT_SECURITY_POLICY);
+        for policy in policies {
+            headers.append(CONTENT_SECURITY_POLICY, policy);
+        }
+        headers.remove(X_FRAME_OPTIONS);
+    }
 }
 
 fn own_cookie(cookie: &str) -> bool {

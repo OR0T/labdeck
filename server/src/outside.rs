@@ -43,6 +43,24 @@ impl Default for Inner {
     }
 }
 
+/// Where the owner's wish for the door is kept: set when it is opened from the page, taken away
+/// when it is closed there. A tunnel that ends, or a server that stops, leaves it as it is, so
+/// the next server opens the door again.
+const WANTED: &str = "outside_wanted";
+
+/// Whether the owner left the door open.
+pub fn wanted(store: &crate::store::Store) -> crate::store::Result<bool> {
+    Ok(store.meta(WANTED)?.is_some())
+}
+
+pub fn want(store: &crate::store::Store, on: bool) -> crate::store::Result<()> {
+    if on {
+        store.set_meta(WANTED, "1")
+    } else {
+        store.delete_meta(WANTED)
+    }
+}
+
 /// The file the open door's address is noted in.
 pub fn note(state_dir: &Path) -> PathBuf {
     state_dir.join("outside-address")
@@ -185,7 +203,22 @@ impl Outside {
 
 #[cfg(test)]
 mod tests {
-    use super::name_in;
+    use super::{name_in, want, wanted};
+    use crate::store::Store;
+
+    #[test]
+    fn the_wish_for_the_door_outlasts_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!wanted(&Store::open(dir.path()).unwrap()).unwrap());
+        want(&Store::open(dir.path()).unwrap(), true).unwrap();
+        assert!(wanted(&Store::open(dir.path()).unwrap()).unwrap());
+        // Asked twice it is the same wish.
+        want(&Store::open(dir.path()).unwrap(), true).unwrap();
+        want(&Store::open(dir.path()).unwrap(), false).unwrap();
+        assert!(!wanted(&Store::open(dir.path()).unwrap()).unwrap());
+        want(&Store::open(dir.path()).unwrap(), false).unwrap();
+        assert!(!wanted(&Store::open(dir.path()).unwrap()).unwrap());
+    }
 
     #[test]
     fn the_name_is_read_from_the_banner_and_from_nothing_else() {

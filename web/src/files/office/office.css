@@ -1,0 +1,572 @@
+/* Office files. Pages, slides and sheets are paper: white with dark ink in every theme, as the
+   PDF pages are, so a document's own colours stay readable. */
+
+.office {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.office-truncated,
+.workbook-note {
+  margin: 0;
+  padding: 6px 14px;
+  background: var(--warn-bg);
+  font-size: 13px;
+}
+
+.office-note {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+}
+
+.office-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 2.4em;
+  padding: 4px 10px;
+  border: 1px dashed #8a939b;
+  border-radius: 6px;
+  color: #56616b;
+  font-size: 13px;
+  text-indent: 0;
+  vertical-align: middle;
+}
+
+/* Documents */
+.office-doc {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  background: var(--well);
+}
+
+.office-page {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  margin: 0 auto 16px;
+  background: #ffffff;
+  color: #111111;
+  color-scheme: light;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 18%);
+}
+
+.office-body {
+  flex: 1;
+}
+
+.office-page p,
+.office-page :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+
+.office-page a {
+  color: #0b57a4;
+}
+
+.office-label {
+  display: inline-block;
+  padding-right: 0.5em;
+  text-indent: 0;
+  white-space: nowrap;
+}
+
+.office-picture {
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+}
+
+.office-eq {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #f1f3f4;
+  font-family: var(--font-term);
+  font-size: 0.9em;
+}
+
+.office-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.office-page table {
+  border-collapse: collapse;
+  min-width: min(100%, 280px);
+}
+
+.office-page :is(td, th) {
+  padding: 2px 6px;
+  border: 1px solid #555;
+  font-weight: inherit;
+  text-align: start;
+  vertical-align: top;
+}
+
+.office-page table.borderless > tbody > tr > :is(td, th) {
+  border: 0;
+}
+
+.office-running {
+  color: #6b7280;
+}
+
+.office-running:is(header) {
+  margin-bottom: 16px;
+}
+
+.office-running:is(footer) {
+  margin-top: 16px;
+}
+
+.office-notes {
+  margin-top: 28px;
+  padding-top: 8px;
+  border-top: 1px solid #bbb;
+  font-size: 0.88em;
+}
+
+.office-note-row {
+  display: flex;
+  gap: 6px;
+}
+
+.office-noteref {
+  padding: 0 3px;
+  text-decoration: none;
+}
+
+/* Slides */
+.slides {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.slides-list {
+  flex: none;
+  width: 184px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  list-style: none;
+}
+
+.slides-list button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--tap);
+  margin-bottom: 6px;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.slides-list button[aria-current="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.slides-list button.hidden .slides-thumb {
+  opacity: 0.45;
+}
+
+.slides-thumb {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--line);
+  pointer-events: none;
+  text-align: start;
+}
+
+.slides-thumb > span {
+  display: block;
+  transform-origin: 0 0;
+}
+
+.slides-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--well);
+}
+
+.slides-stage {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  margin: 10px;
+  overflow: hidden;
+}
+
+/* The stage takes what room is left; its ratio only matters where the column is free to grow. */
+.slides-stage > div {
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 1px 8px rgb(0 0 0 / 22%);
+}
+
+.slides-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 6px;
+}
+
+.slides-hidden {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.slides-notes {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  padding: 8px 16px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.slides-notes h2 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.slides-notes p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+@container (max-width: 600px) {
+  .slides-list {
+    order: 2;
+    display: flex;
+    gap: 4px;
+    width: auto;
+    border-top: 1px solid var(--line);
+    border-right: 0;
+  }
+}
+
+/* A phone held upright: the list goes under the slide, and the slide takes its own shape. */
+@media (max-width: 600px) {
+  .slides {
+    flex-direction: column;
+  }
+
+  .slides-list {
+    order: 2;
+    display: flex;
+    gap: 4px;
+    width: auto;
+    border-top: 1px solid var(--line);
+    border-right: 0;
+  }
+
+  .slides-list button {
+    margin: 0;
+  }
+
+  .slides-stage {
+    flex: none;
+    margin: 6px;
+  }
+
+  .slides-notes {
+    max-height: none;
+  }
+}
+
+.slide {
+  position: relative;
+  overflow: hidden;
+  background-color: #ffffff;
+  color: #000000;
+  color-scheme: light;
+  font-family: var(--font-ui);
+  text-align: start;
+}
+
+.slide-shape,
+.slide-flip,
+.slide-picture,
+.slide-text {
+  position: absolute;
+}
+
+.slide-flip,
+.slide-picture,
+.slide-text {
+  inset: 0;
+}
+
+.slide-picture {
+  overflow: hidden;
+}
+
+.slide-picture img {
+  position: absolute;
+}
+
+.slide-geometry {
+  position: absolute;
+  overflow: visible;
+}
+
+.slide-text {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+  tab-size: 4;
+}
+
+.slide-text p {
+  margin: 0;
+}
+
+.slide-bullet {
+  display: inline-block;
+  text-indent: 0;
+}
+
+.slide-table {
+  position: relative;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.slide-table td {
+  padding: 0;
+}
+
+.slide-table .slide-text {
+  position: static;
+}
+
+.slide-mark,
+.slide-media {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  color: #56616b;
+  font-size: 18px;
+  text-align: center;
+}
+
+.slide-mark {
+  inset: 0;
+  border: 2px dashed #8a939b;
+  background: rgb(241 243 244 / 80%);
+}
+
+.slide-media {
+  right: 4px;
+  bottom: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 85%);
+  font-size: 14px;
+}
+
+/* Sheets */
+.workbook {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workbook-bar {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  align-items: baseline;
+  min-height: 30px;
+  max-height: 84px;
+  padding: 4px 12px;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.workbook-bar output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.workbook-hint {
+  color: var(--muted);
+}
+
+.workbook-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #ffffff;
+  color: #111111;
+  color-scheme: light;
+  font-size: 13px;
+}
+
+.workbook-content {
+  position: relative;
+  isolation: isolate;
+}
+
+.workbook-corner,
+.workbook-top,
+.workbook-left {
+  position: sticky;
+}
+
+.workbook-corner {
+  top: 0;
+  left: 0;
+  z-index: 3;
+}
+
+.workbook-top {
+  top: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.workbook-left {
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.workbook-top :is(.workbook-head, .workbook-cell),
+.workbook-left :is(.workbook-head, .workbook-cell) {
+  pointer-events: auto;
+}
+
+.workbook-layer,
+.workbook-head,
+.workbook-cell,
+.workbook-drawing {
+  position: absolute;
+}
+
+.workbook-head,
+.workbook-cell {
+  box-sizing: border-box;
+  display: flex;
+  overflow: hidden;
+  border-right: 1px solid #dadce0;
+  border-bottom: 1px solid #dadce0;
+}
+
+.workbook-head {
+  align-items: center;
+  justify-content: center;
+  background: #f1f3f4;
+  color: #56616b;
+  font-size: 12px;
+}
+
+.workbook-cell {
+  padding: 1px 4px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+/* A cell over the frozen part, or over its empty neighbours, hides what is under it. */
+.workbook-cell.merged,
+.workbook-corner .workbook-cell,
+.workbook-top .workbook-cell,
+.workbook-left .workbook-cell {
+  background-color: #ffffff;
+}
+
+.no-grid .workbook-cell {
+  border-color: transparent;
+}
+
+.workbook-cell[aria-selected="true"] {
+  outline: 2px solid #1a73e8;
+  outline-offset: -2px;
+}
+
+.workbook-cell span {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.workbook-drawing {
+  z-index: 1;
+  padding: 4px 8px;
+  border: 1px dashed #8a939b;
+  border-radius: 6px;
+  background: #f1f3f4;
+  white-space: nowrap;
+}
+
+.workbook-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  overflow-x: auto;
+  border-top: 1px solid var(--line);
+  padding: 0 8px env(safe-area-inset-bottom, 0px);
+}
+
+.workbook-tabs button {
+  flex: none;
+  min-height: var(--tap);
+  padding: 0 14px;
+  border: 0;
+  border-top: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+}
+
+.workbook-tabs button[aria-selected="true"] {
+  border-top-color: var(--accent);
+  color: var(--ink);
+  font-weight: 700;
+}

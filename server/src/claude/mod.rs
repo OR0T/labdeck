@@ -3,6 +3,8 @@
 pub mod commands;
 pub mod locate;
 pub mod menu;
+pub mod overview;
+pub mod reading;
 pub mod status;
 pub mod transcript;
 
@@ -24,6 +26,8 @@ pub struct Info {
     pub located: Located,
     pub state: State,
     pub summary: String,
+    /// It asks whether its plan is good.
+    pub plan: bool,
     /// When the transcript was last written to, in seconds since the epoch.
     pub since: i64,
 }
@@ -49,6 +53,8 @@ pub struct Claude {
     tails: Mutex<TailCache>,
     /// What the latest look at each pane found.
     panes: Mutex<HashMap<PaneId, Info>>,
+    /// What the agents screen has read, kept from one look to the next.
+    pub overview: Mutex<overview::Kept>,
 }
 
 pub struct PaneRef {
@@ -100,51 +106,90 @@ impl Claude {
 
 /// Looks at the given panes now. Panes without Claude Code are absent from the result.
 pub async fn look(state: &AppState, panes: Vec<PaneRef>) -> HashMap<PaneId, Info> {
+    look_at(state, panes, false).await.0
+}
+
+/// The same, and the sessions that run in none of the panes.
+pub async fn look_everywhere(state: &AppState, panes: Vec<PaneRef>) -> (HashMap<PaneId, Info>, Vec<Info>) {
+    look_at(state, panes, true).await
+}
+
+async fn look_at(state: &AppState, panes: Vec<PaneRef>, everywhere: bool) -> (HashMap<PaneId, Info>, Vec<Info>) {
     let files = state.clone();
     let found = tokio::task::spawn_blocking(move || {
         let processes: Vec<PaneProcess<'_>> =
             panes.iter().map(|p| PaneProcess { pid: p.pid, command: &p.command, path: &p.path }).collect();
-        let mut located = locate::agents(&files.config.claude_dir, &files.config.proc_dir, &processes);
+        let (mut located, outside) = locate::all(&files.config.claude_dir, &files.config.proc_dir, &processes);
         let mut found = Vec::new();
         for pane in &panes {
             if let Some(located) = located.remove(&pane.pid) {
                 let (last, modified) = files.claude.last_item(&located.transcript);
-                found.push((pane.id.clone(), located, last, modified));
+                found.push((Some(pane.id.clone()), located, last, modified));
             }
+        }
+        for located in outside.into_iter().filter(|_| everywhere) {
+            let (last, modified) = files.claude.last_item(&located.transcript);
+            found.push((None, located, last, modified));
         }
         found
     })
     .await
     .unwrap_or_default();
 
-    let now = state.clock.now();
-    let mut result = HashMap::new();
+    let mut inside = HashMap::new();
+    let mut outside = Vec::new();
     for (pane, located, last, modified) in found {
-        let quiet = now - modified;
-        // The screen only matters for telling a permission prompt from a running tool.
-        let menu = if last.kind == LastKind::ToolPending && quiet > 5 {
-            let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.unwrap_or_default();
-            status::has_menu(&screen)
-        } else {
-            false
-        };
-        let decided = status::decide(last.kind, quiet, located.status.as_deref(), menu);
-        result.insert(pane, Info { located, state: decided, summary: last.summary, since: modified });
+        let info = judge(state, pane.as_ref(), located, last, modified).await;
+        match pane {
+            Some(pane) => {
+                inside.insert(pane, info);
+            }
+            None => outside.push(info),
+        }
     }
-    result
+    (inside, outside)
+}
+
+async fn judge(state: &AppState, pane: Option<&PaneId>, located: Located, last: Last, modified: i64) -> Info {
+    let quiet = state.clock.now() - modified;
+    let waits = located.status.as_deref() == Some("waiting");
+    // The screen tells a permission prompt from a running tool, and what a question says.
+    let screen = match pane {
+        Some(pane) if waits || (matches!(last.kind, LastKind::ToolPending | LastKind::QuestionOpen) && quiet > 5) => {
+            state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.unwrap_or_default()
+        }
+        _ => String::new(),
+    };
+    let menu = status::has_menu(&screen);
+    let decided = status::waiting(located.status.as_deref(), located.waiting_for.as_deref())
+        // Some other dialog, such as the one of /model: nothing may be typed into it.
+        .or(waits.then_some(if menu { State::Permission } else { State::Question }))
+        .unwrap_or_else(|| status::decide(last.kind, quiet, located.status.as_deref(), menu));
+    let mut plan = decided == State::Permission && last.summary == "ExitPlanMode";
+    let mut summary = last.summary;
+    if waits && !matches!(last.kind, LastKind::ToolPending | LastKind::QuestionOpen) {
+        // The transcript ends before what is asked.
+        let asked = menu::parse(&screen);
+        plan = asked.as_ref().is_some_and(|menu| menu.context.first().is_some_and(|line| line == "Ready to code?"));
+        summary = asked.map_or(String::new(), |menu| match decided {
+            State::Permission => menu.context.last().cloned().unwrap_or(menu.title),
+            _ => menu.title,
+        });
+    }
+    Info { located, state: decided, summary, plan, since: modified }
+}
+
+pub fn panes_of(snapshot: &Snapshot) -> Vec<PaneRef> {
+    let windows = snapshot.sessions.iter().flat_map(|session| &session.windows);
+    windows
+        .flat_map(|window| &window.panes)
+        .map(|pane| PaneRef { id: pane.id.clone(), pid: pane.pid, command: pane.command.clone(), path: pane.path.clone() })
+        .collect()
 }
 
 /// Fills in the `agent` field of every pane that runs Claude Code.
 pub async fn annotate(state: &AppState, snapshot: &mut Snapshot) {
-    let mut panes = Vec::new();
-    for session in &snapshot.sessions {
-        for window in &session.windows {
-            for pane in &window.panes {
-                panes.push(PaneRef { id: pane.id.clone(), pid: pane.pid, command: pane.command.clone(), path: pane.path.clone() });
-            }
-        }
-    }
-    let found = look(state, panes).await;
+    let found = look(state, panes_of(snapshot)).await;
     for session in &mut snapshot.sessions {
         for window in &mut session.windows {
             for pane in &mut window.panes {

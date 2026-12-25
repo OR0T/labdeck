@@ -75,6 +75,8 @@ async fn create_session(
     }
     let id = ops::new_session(&state.tmux, &body.name, &body.path).await.map_err(tmux_error)?;
     state.hub.refresh();
+    // Read from now on, even when it is the first session of a new tmux server.
+    state.terminals.changed();
     Ok((StatusCode::CREATED, Json(json!({"id": id}))))
 }
 

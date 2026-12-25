@@ -1,0 +1,633 @@
+//! Reading and atomically writing file contents with range support, CSP, ETag concurrency checks,
+//! CP949/UTF-8/BOM/CRLF text round-tripping, full-file binary checks, and symlink-safe saves.
+
+use std::ffi::{CString, OsString};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use axum::body::Body;
+use axum::extract::{Query, State};
+use axum::http::header::{
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, ETAG, IF_MATCH, RANGE, X_CONTENT_TYPE_OPTIONS,
+};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use futures_util::StreamExt;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+
+use crate::app::AppState;
+use crate::auth::Authed;
+use crate::error::ApiError;
+
+use super::ops::mkdir_all_safe;
+use super::safety::{
+    check_not_state_dir, decode_path, io_error, open_regular_nonblock, random_tag, resolve_existing,
+    resolve_no_follow, with_path_locks, write_error, DirFd,
+};
+
+const CHUNK: usize = 64 * 1024;
+const SNIFF: usize = 8 * 1024;
+const FULL_SNIFF_LIMIT: u64 = 2 * 1024 * 1024;
+
+static HDR_ENCODING: HeaderName = HeaderName::from_static("x-labdeck-encoding");
+static HDR_BOM: HeaderName = HeaderName::from_static("x-labdeck-bom");
+static HDR_EOL: HeaderName = HeaderName::from_static("x-labdeck-eol");
+static HDR_SYMLINK: HeaderName = HeaderName::from_static("x-labdeck-symlink");
+
+#[derive(Deserialize)]
+pub struct Target {
+    pub path: Option<String>,
+    pub download: Option<String>,
+    pub ticket: Option<String>,
+    pub decode: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextEnc {
+    Utf8,
+    Cp949,
+}
+
+/// Formats a browser may show in place. Everything readable as text goes out as plain
+/// text, HTML and scripts included, so nothing a file holds can run with this app's cookie.
+enum Shown {
+    As(&'static str),
+    Text(TextEnc),
+    Download,
+}
+
+const BINARY: &[&str] = &[
+    "zip", "gz", "tgz", "tar", "bz2", "xz", "zst", "7z", "rar", "pt", "pth", "ckpt", "safetensors", "bin", "npy", "npz",
+    "pkl", "pickle", "h5", "hdf5", "parquet", "feather", "db", "sqlite", "so", "o", "a", "exe", "dll", "class", "jar",
+    "whl", "pyc", "gds", "oas", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "iso", "dmg",
+];
+
+fn has_binary_control_bytes(bytes: &[u8]) -> bool {
+    if memchr::memchr(0, bytes).is_some() {
+        return true;
+    }
+    bytes.iter().any(|&b| {
+        b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B)
+    })
+}
+
+/// Runs glibc `iconv` strictly (no silent drops). Returns `Ok(output)` if every input byte is valid.
+pub(super) fn iconv_convert(from: &str, to: &str, input: &[u8], allow_trailing_incomplete: bool) -> Result<Vec<u8>, std::io::Error> {
+    let c_to = CString::new(to).unwrap();
+    let c_from = CString::new(from).unwrap();
+    let cd = unsafe { libc::iconv_open(c_to.as_ptr(), c_from.as_ptr()) };
+    if cd == (-1isize as libc::iconv_t) {
+        return Err(std::io::Error::last_os_error());
+    }
+    struct Guard(libc::iconv_t);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe { libc::iconv_close(self.0) };
+        }
+    }
+    let _guard = Guard(cd);
+
+    let mut out = Vec::with_capacity(input.len().saturating_mul(2).max(64));
+    let mut in_ptr = input.as_ptr() as *mut libc::c_char;
+    let mut in_left = input.len();
+    let mut scratch = [0u8; 8192];
+
+    while in_left > 0 {
+        let mut out_ptr = scratch.as_mut_ptr() as *mut libc::c_char;
+        let mut out_left = scratch.len();
+        let rc = unsafe { libc::iconv(cd, &mut in_ptr, &mut in_left, &mut out_ptr, &mut out_left) };
+        let produced = scratch.len() - out_left;
+        if produced > 0 {
+            out.extend_from_slice(&scratch[..produced]);
+        }
+        if rc == usize::MAX {
+            let err = std::io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(libc::E2BIG) => continue,
+                Some(libc::EINVAL) if allow_trailing_incomplete && in_left <= 4 => break,
+                _ => return Err(err),
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn detect_text_encoding(bytes: &[u8], allow_partial_tail: bool) -> Option<TextEnc> {
+    if memchr::memchr(0, bytes).is_some() {
+        return None;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(_) => return Some(TextEnc::Utf8),
+        Err(error) if allow_partial_tail && error.error_len().is_none() => return Some(TextEnc::Utf8),
+        Err(_) => {}
+    }
+    // Non-UTF-8: accept strict CP949 only if it has no binary control bytes and decodes cleanly.
+    if has_binary_control_bytes(bytes) {
+        return None;
+    }
+    if iconv_convert("CP949", "UTF-8", bytes, allow_partial_tail).is_ok() {
+        return Some(TextEnc::Cp949);
+    }
+    None
+}
+
+fn detect_eol(bytes: &[u8]) -> &'static str {
+    let mut crlf = 0usize;
+    let mut lf_only = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+            crlf += 1;
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'\n' {
+            lf_only += 1;
+        }
+        i += 1;
+    }
+    if crlf > 0 && crlf >= lf_only { "crlf" } else { "lf" }
+}
+
+fn shown(path: &Path, sample: &[u8], is_full_file: bool) -> Shown {
+    let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match extension.as_str() {
+        "png" => Shown::As("image/png"),
+        "jpg" | "jpeg" => Shown::As("image/jpeg"),
+        "gif" => Shown::As("image/gif"),
+        "webp" => Shown::As("image/webp"),
+        "svg" => Shown::As("image/svg+xml"),
+        "pdf" => Shown::As("application/pdf"),
+        "mp3" => Shown::As("audio/mpeg"),
+        "wav" => Shown::As("audio/wav"),
+        "m4a" => Shown::As("audio/mp4"),
+        "ogg" => Shown::As("audio/ogg"),
+        "flac" => Shown::As("audio/flac"),
+        "mp4" | "m4v" => Shown::As("video/mp4"),
+        "webm" => Shown::As("video/webm"),
+        "mov" => Shown::As("video/quicktime"),
+        other if BINARY.contains(&other) => Shown::Download,
+        _ => match detect_text_encoding(sample, !is_full_file) {
+            Some(enc) => Shown::Text(enc),
+            None => Shown::Download,
+        },
+    }
+}
+
+/// `filename*=UTF-8''…`, which carries any name without quoting problems.
+pub fn disposition(kind: &str, name: &str) -> HeaderValue {
+    let mut value = format!("{kind}; filename*=UTF-8''");
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_') {
+            value.push(byte as char);
+        } else {
+            value.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    HeaderValue::from_str(&value).unwrap_or(HeaderValue::from_static("attachment"))
+}
+
+/// The first and last byte asked for, or None when the header cannot be met.
+fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    if first.is_empty() {
+        let count: u64 = last.parse().ok()?;
+        return (count > 0 && len > 0).then(|| (len.saturating_sub(count), len - 1));
+    }
+    let first: u64 = first.parse().ok()?;
+    let last: u64 = if last.is_empty() { len.saturating_sub(1) } else { last.parse().ok()? };
+    (first <= last && first < len).then(|| (first, last.min(len - 1)))
+}
+
+pub fn file_etag(meta: &std::fs::Metadata) -> String {
+    format!("\"{}-{}-{}-{}\"", meta.mtime(), meta.mtime_nsec(), meta.len(), meta.ino())
+}
+
+pub fn stat_etag(st: &libc::stat) -> String {
+    format!("\"{}-{}-{}-{}\"", st.st_mtime, st.st_mtime_nsec, st.st_size, st.st_ino)
+}
+
+pub async fn content(
+    State(state): State<AppState>,
+    Query(target): Query<Target>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+) -> Result<Response, ApiError> {
+    let signed = crate::auth::device_from_request(&state, &headers, &method, &uri).is_some();
+    let raw_target = target.path.as_deref();
+    let asked = raw_target.zip(target.ticket.as_deref()).filter(|_| target.download.is_some());
+    if !signed
+        && !asked.is_some_and(|(path_str, ticket)| {
+            decode_path(path_str)
+                .ok()
+                .is_some_and(|p| state.tickets.spend(ticket, &p, &headers, state.clock.now()))
+        })
+    {
+        return Err(ApiError::unauthorized());
+    }
+    let decoded = decode_path(raw_target.ok_or_else(|| ApiError::bad_request("bad_path", "경로가 없습니다."))?)?;
+    let is_symlink = match resolve_no_follow(&decoded).await {
+        Ok(unfollowed) => tokio::fs::symlink_metadata(&unfollowed)
+            .await
+            .is_ok_and(|m| m.file_type().is_symlink()),
+        Err(_) => false,
+    };
+    let path = resolve_existing(&decoded).await?;
+    let open_path = path.clone();
+    let (std_file, st) = tokio::task::spawn_blocking(move || open_regular_nonblock(&open_path, true))
+        .await
+        .map_err(|_| ApiError::internal("파일을 읽지 못했습니다."))?
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::InvalidInput {
+                ApiError::bad_request("not_a_file", "파일이 아닙니다.")
+            } else {
+                io_error(e)
+            }
+        })?;
+
+    let etag = stat_etag(&st);
+    let len = st.st_size.max(0) as u64;
+    let download = target.download.is_some();
+    let want_decode = target.decode.is_some() && !download;
+
+    // For files <= 2 MiB that are not forced downloads, inspect the entire file so binary
+    // bytes after the first 8 KiB are never mistaken for editable text.
+    let sniff_full = !download && len <= FULL_SNIFF_LIMIT;
+    let sniff_len = if sniff_full { len as usize } else { SNIFF.min(len as usize) };
+    let mut file = tokio::fs::File::from_std(std_file);
+    let mut sample = vec![0u8; sniff_len];
+    file.read_exact(&mut sample).await.map_err(io_error)?;
+
+    let detected = shown(&path, &sample, sniff_full);
+    let (kind, inline, text_enc) = match detected {
+        Shown::As(kind) => (kind, true, None),
+        Shown::Text(TextEnc::Utf8) => ("text/plain; charset=utf-8", true, Some(TextEnc::Utf8)),
+        Shown::Text(TextEnc::Cp949) => (
+            if want_decode { "text/plain; charset=utf-8" } else { "text/plain; charset=euc-kr" },
+            true,
+            Some(TextEnc::Cp949),
+        ),
+        Shown::Download => ("application/octet-stream", false, None),
+    };
+
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut response_headers = HeaderMap::new();
+    response_headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+    response_headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    response_headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    response_headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(val) = HeaderValue::from_str(&etag) {
+        response_headers.insert(ETAG, val);
+    }
+    if is_symlink {
+        response_headers.insert(HDR_SYMLINK.clone(), HeaderValue::from_static("1"));
+    }
+    if let Some(enc) = text_enc {
+        response_headers.insert(
+            HDR_ENCODING.clone(),
+            HeaderValue::from_static(match enc {
+                TextEnc::Utf8 => "utf-8",
+                TextEnc::Cp949 => "cp949",
+            }),
+        );
+        if enc == TextEnc::Utf8 && sample.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            response_headers.insert(HDR_BOM.clone(), HeaderValue::from_static("1"));
+        }
+        response_headers.insert(HDR_EOL.clone(), HeaderValue::from_static(detect_eol(&sample)));
+    }
+    response_headers.insert(
+        CONTENT_DISPOSITION,
+        disposition(if inline && !download { "inline" } else { "attachment" }, &name),
+    );
+    let policy = match kind {
+        "application/pdf" => "frame-ancestors 'self'",
+        "image/svg+xml" => "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'",
+        _ => "sandbox; frame-ancestors 'self'",
+    };
+    response_headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(policy));
+
+    // When `decode=1` is requested for an editable text file (<= 2 MiB), return UTF-8 with BOM
+    // stripped and CRLF normalized to LF while preserving original metadata in X-Labdeck-* headers.
+    if want_decode && sniff_full {
+        if let Some(enc) = text_enc {
+            let mut text = match enc {
+                TextEnc::Utf8 => {
+                    let slice = sample.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&sample);
+                    String::from_utf8(slice.to_vec()).map_err(|_| ApiError::internal("텍스트를 해석하지 못했습니다."))?
+                }
+                TextEnc::Cp949 => {
+                    let utf8 = iconv_convert("CP949", "UTF-8", &sample, false)
+                        .map_err(|_| ApiError::internal("CP949 텍스트를 해석하지 못했습니다."))?;
+                    String::from_utf8(utf8).map_err(|_| ApiError::internal("텍스트를 해석하지 못했습니다."))?
+                }
+            };
+            if detect_eol(&sample) == "crlf" {
+                text = text.replace("\r\n", "\n");
+            }
+            let bytes = text.into_bytes();
+            response_headers.insert(CONTENT_LENGTH, HeaderValue::from(bytes.len()));
+            return Ok((StatusCode::OK, response_headers, Body::from(bytes)).into_response());
+        }
+    }
+
+    let range = headers.get(RANGE).and_then(|v| v.to_str().ok());
+    let (status, first, last) = match range {
+        Some(_) if len == 0 => (StatusCode::OK, 0, 0),
+        Some(header) => match parse_range(header, len) {
+            Some((first, last)) => (StatusCode::PARTIAL_CONTENT, first, last),
+            None => {
+                response_headers.insert(CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).expect("ascii"));
+                return Ok((StatusCode::RANGE_NOT_SATISFIABLE, response_headers).into_response());
+            }
+        },
+        None => (StatusCode::OK, 0, len.saturating_sub(1)),
+    };
+    let count = if len == 0 { 0 } else { last - first + 1 };
+    if status == StatusCode::PARTIAL_CONTENT {
+        let value = format!("bytes {first}-{last}/{len}");
+        response_headers.insert(CONTENT_RANGE, HeaderValue::from_str(&value).expect("ascii"));
+    }
+    response_headers.insert(CONTENT_LENGTH, HeaderValue::from(count));
+    file.seek(SeekFrom::Start(first)).await.map_err(io_error)?;
+
+    let stream = futures_util::stream::unfold((file, count), |(mut file, left)| async move {
+        if left == 0 {
+            return None;
+        }
+        let mut chunk = vec![0u8; CHUNK.min(left as usize)];
+        match file.read(&mut chunk).await {
+            Ok(0) => None,
+            Ok(got) => {
+                chunk.truncate(got);
+                Some((Ok(chunk), (file, left - got as u64)))
+            }
+            Err(error) => Some((Err(error), (file, 0))),
+        }
+    });
+    Ok((status, response_headers, Body::from_stream(stream)).into_response())
+}
+
+/// A file being received. Unless it is kept, it is removed when this goes away, which
+/// also happens when the connection breaks and the request is dropped half way.
+pub struct Partial {
+    pub path: PathBuf,
+    pub keep: bool,
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Writes the request body to a new file at `partial`, fsyncs it, refusing more than `limit` bytes.
+pub async fn receive(body: Body, partial: &Partial, limit: u64) -> Result<u64, ApiError> {
+    let too_large = || ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "파일이 너무 큽니다.");
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial.path)
+        .await
+        .map_err(write_error)?;
+    let mut stream = body.into_data_stream();
+    let mut size = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| ApiError::bad_request("broken_upload", "올리는 중에 연결이 끊겼습니다."))?;
+        size += chunk.len() as u64;
+        if size > limit {
+            return Err(too_large());
+        }
+        file.write_all(&chunk).await.map_err(write_error)?;
+    }
+    file.flush().await.map_err(write_error)?;
+    file.sync_all().await.map_err(write_error)?;
+    Ok(size)
+}
+
+async fn receive_to_vec(body: Body, limit: u64) -> Result<Vec<u8>, ApiError> {
+    let too_large = || ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "파일이 너무 큽니다.");
+    let mut stream = body.into_data_stream();
+    let mut out = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| ApiError::bad_request("broken_upload", "올리는 중에 연결이 끊겼습니다."))?;
+        if (out.len() as u64).saturating_add(chunk.len() as u64) > limit {
+            return Err(too_large());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+pub struct Upload {
+    pub path: String,
+    pub overwrite: Option<String>,
+    pub if_match: Option<String>,
+    pub mkdirs: Option<String>,
+    pub edit: Option<String>,
+    pub encoding: Option<String>,
+    pub bom: Option<String>,
+    pub eol: Option<String>,
+}
+
+pub async fn upload(
+    State(state): State<AppState>,
+    Authed(_): Authed,
+    Query(target): Query<Upload>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let decoded = decode_path(&target.path)?;
+    if decoded == Path::new("/") || decoded.file_name().is_none() {
+        return Err(ApiError::bad_request("bad_name", "올릴 파일의 이름이 올바르지 않습니다."));
+    }
+    let state_dir = state.config.state_dir.clone();
+    if target.mkdirs.is_some() {
+        if let Some(parent) = decoded.parent() {
+            let parent_buf = parent.to_path_buf();
+            let sd = state_dir.clone();
+            tokio::task::spawn_blocking(move || mkdir_all_safe(&parent_buf, &sd))
+                .await
+                .map_err(|_| ApiError::internal("폴더를 만들지 못했습니다."))??;
+        }
+    }
+    let dest = resolve_no_follow(&decoded).await?;
+    check_not_state_dir(&dest, &state_dir)?;
+    let folder = dest
+        .parent()
+        .ok_or_else(|| ApiError::bad_request("bad_name", "올릴 파일의 이름이 올바르지 않습니다."))?
+        .to_path_buf();
+    let dest_name = dest
+        .file_name()
+        .ok_or_else(|| ApiError::bad_request("bad_name", "올릴 파일의 이름이 올바르지 않습니다."))?
+        .to_os_string();
+
+    let exists = || ApiError::conflict("exists", "같은 이름의 파일이 이미 있습니다.");
+    let overwrite = target.overwrite.is_some();
+    let is_edit = target.edit.is_some();
+    let expected_etag = target
+        .if_match
+        .or_else(|| headers.get(IF_MATCH).and_then(|v| v.to_str().ok()).map(str::to_string));
+
+    // Pre-check existing destination before streaming body.
+    let old = tokio::fs::symlink_metadata(&dest).await.ok();
+    if let Some(ref meta) = old {
+        if meta.is_dir() {
+            return Err(exists());
+        }
+        if meta.file_type().is_symlink() && (is_edit || expected_etag.is_some()) {
+            return Err(ApiError::bad_request(
+                "symlink",
+                "심볼릭 링크는 직접 편집하여 저장할 수 없습니다. 원본 파일을 열어 편집해 주세요.",
+            ));
+        }
+        if !overwrite {
+            return Err(exists());
+        }
+    }
+    if let Some(expected) = &expected_etag {
+        match &old {
+            Some(meta) if meta.is_file() && file_etag(meta) == *expected => {}
+            _ => {
+                return Err(ApiError::conflict(
+                    "changed",
+                    "파일이 디스크에서 변경되었습니다. 다시 불러온 뒤 저장해 주세요.",
+                ));
+            }
+        }
+    }
+
+    let announced = headers
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if announced.is_some_and(|size| size > state.config.upload_limit) {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "파일이 너무 큽니다."));
+    }
+
+    let has_text_transform = target.encoding.as_deref() == Some("cp949")
+        || target.bom.as_deref() == Some("1")
+        || target.eol.as_deref() == Some("crlf");
+
+    let tmp_name = OsString::from(format!(".labdeck-upload-{}.part", random_tag()));
+    let mut partial = Partial { path: folder.join(&tmp_name), keep: false };
+
+    let size = if has_text_transform {
+        let raw_bytes = receive_to_vec(body, FULL_SNIFF_LIMIT.min(state.config.upload_limit)).await?;
+        let text = String::from_utf8(raw_bytes)
+            .map_err(|_| ApiError::bad_request("bad_text", "유효한 UTF-8 텍스트가 아닙니다."))?;
+        let text = if target.eol.as_deref() == Some("crlf") {
+            text.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            text
+        };
+        let encoded_bytes = if target.encoding.as_deref() == Some("cp949") {
+            iconv_convert("UTF-8", "CP949", text.as_bytes(), false).map_err(|_| {
+                ApiError::bad_request(
+                    "unencodable",
+                    "CP949로 저장할 수 없는 문자가 포함되어 있습니다. 문자를 수정해 주세요.",
+                )
+            })?
+        } else {
+            let mut out = Vec::with_capacity(text.len() + 3);
+            if target.bom.as_deref() == Some("1") {
+                out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            }
+            out.extend_from_slice(text.as_bytes());
+            out
+        };
+        let write_path = partial.path.clone();
+        let written_len = encoded_bytes.len() as u64;
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&write_path)?;
+            f.write_all(&encoded_bytes)?;
+            f.sync_all()?;
+            Ok(())
+        })
+        .await
+        .map_err(|_| ApiError::internal("파일을 저장하지 못했습니다."))?
+        .map_err(write_error)?;
+        written_len
+    } else {
+        receive(body, &partial, state.config.upload_limit).await?
+    };
+
+    // Atomically verify ETag/symlink, copy permissions, and place via pinned DirFd under lock.
+    let dest_for_place = dest.clone();
+    let folder_for_place = folder.clone();
+    let tmp_for_place = tmp_name.clone();
+    let sd = state_dir.clone();
+    let new_etag = tokio::task::spawn_blocking(move || -> Result<String, ApiError> {
+        with_path_locks(vec![dest_for_place.clone()], || {
+            let dirfd = DirFd::open_verified(&folder_for_place).map_err(write_error)?;
+            check_not_state_dir(&dest_for_place, &sd)?;
+
+            let cur_st = dirfd.lstat_at(&dest_name).ok();
+            if let Some(st) = cur_st {
+                let ftype = st.st_mode & libc::S_IFMT;
+                if ftype == libc::S_IFDIR {
+                    return Err(ApiError::conflict("exists", "같은 이름의 폴더가 이미 있습니다."));
+                }
+                if ftype == libc::S_IFLNK && (is_edit || expected_etag.is_some()) {
+                    return Err(ApiError::bad_request(
+                        "symlink",
+                        "심볼릭 링크는 직접 편집하여 저장할 수 없습니다. 원본 파일을 열어 편집해 주세요.",
+                    ));
+                }
+            }
+
+            if let Some(ref expected) = expected_etag {
+                let matches = cur_st.is_some_and(|st| {
+                    (st.st_mode & libc::S_IFMT) == libc::S_IFREG && stat_etag(&st) == *expected
+                });
+                if !matches {
+                    return Err(ApiError::conflict(
+                        "changed",
+                        "파일이 디스크에서 변경되었습니다. 다시 불러온 뒤 저장해 주세요.",
+                    ));
+                }
+            }
+
+            if overwrite {
+                if let Some(st) = cur_st {
+                    if (st.st_mode & libc::S_IFMT) == libc::S_IFREG {
+                        dirfd.chmod_nofollow(&tmp_for_place, st.st_mode & 0o7777).map_err(write_error)?;
+                    }
+                }
+                dirfd.rename_at(&tmp_for_place, &dirfd, &dest_name, false).map_err(write_error)?;
+            } else {
+                dirfd.rename_at(&tmp_for_place, &dirfd, &dest_name, true).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        ApiError::conflict("exists", "같은 이름의 파일이 이미 있습니다.")
+                    } else {
+                        write_error(e)
+                    }
+                })?;
+            }
+            dirfd.sync();
+            let final_st = dirfd.lstat_at(&dest_name).map_err(io_error)?;
+            Ok(stat_etag(&final_st))
+        })
+    })
+    .await
+    .map_err(|_| ApiError::internal("파일을 저장하지 못했습니다."))??;
+
+    partial.keep = true;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"path": dest.to_string_lossy(), "size": size, "etag": new_etag})),
+    )
+        .into_response())
+}
+
+#[allow(dead_code)]
+fn _unused_io(_: &dyn Read, _: &dyn Seek, _: &dyn AsRawFd) {}

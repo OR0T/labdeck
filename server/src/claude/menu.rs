@@ -14,7 +14,8 @@ pub struct Choice {
     /// A check box: whether it is ticked. None for a plain choice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked: Option<bool>,
-    /// "Type something else": what follows is typed, so it is answered in the terminal.
+    /// "Type something else", or its like under a plan, with nothing typed yet: it is answered
+    /// with a text.
     pub typed: bool,
 }
 
@@ -26,16 +27,36 @@ pub struct Menu {
     /// command for a permission prompt, the questions' tabs for a question.
     pub context: Vec<String>,
     pub choices: Vec<Choice>,
-    /// A check-box question has a "Next" under its choices, reached with →.
+    /// A check-box question has a "Next" or a "Submit" under its choices.
     pub next: bool,
+    /// It is a "Submit": the question is the only one.
+    pub last: bool,
+    /// What the pointer is on.
+    #[serde(skip)]
+    pub at: At,
+    /// The pointer is in the field of "Type something else": text goes there, digits as well.
+    #[serde(skip)]
+    pub field: bool,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub enum At {
+    Choice(u32),
+    /// The "Next" or "Submit" under the choices.
+    Under,
+}
+
+/// The furthest in that a choice's number stands. Text typed as an answer is further in, and
+/// may have numbered lines of its own.
+const NUMBER_COLUMN: usize = 4;
 
 fn numbered(line: &str) -> Option<(bool, u32, &str)> {
     let trimmed = line.trim_start();
     let pointed = trimmed.starts_with('❯');
     let text = trimmed.trim_start_matches('❯').trim_start();
     let digits = text.chars().take_while(|c| c.is_ascii_digit()).count();
-    if digits == 0 || digits > 2 || !text[digits..].starts_with(". ") {
+    let column = line.chars().count() - text.chars().count();
+    if column > NUMBER_COLUMN || digits == 0 || digits > 2 || !text[digits..].starts_with(". ") {
         return None;
     }
     Some((pointed, text[..digits].parse().ok()?, text[digits + 2..].trim()))
@@ -46,19 +67,37 @@ fn rule(line: &str) -> bool {
     !t.is_empty() && t.chars().all(|c| matches!(c, '─' | '╌' | '━' | '-'))
 }
 
+/// Where the "esc to cancel" under a dialog ends, if one is at the bottom of the screen: an
+/// answer that has these words has the input box under it.
+fn dialog_end(lines: &[&str]) -> Option<usize> {
+    // The keys under a menu take two lines or more in a narrow terminal.
+    let end = (0..lines.len()).rev().find(|&i| {
+        let before = if i > 0 { lines[i - 1].trim() } else { "" };
+        lines[i].contains("esc to cancel") || (!before.contains("esc to cancel") && format!("{before} {}", lines[i].trim()).contains("esc to cancel"))
+    })?;
+    (lines.len() - end <= 3).then_some(end)
+}
+
+/// Whether Claude Code waits on a dialog of any kind, also one without numbers, such as the
+/// question whether a folder is trusted. What is typed then is taken as an answer.
+pub fn has_dialog(screen: &str) -> bool {
+    let screen = screen.to_lowercase();
+    dialog_end(&screen.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>()).is_some()
+}
+
 /// The menu at the bottom of the screen, or None when the screen shows none that the app can
 /// answer: Claude Code puts "esc to cancel" under every menu it waits on, and the pointer on
 /// one of the numbered choices, which run 1, 2, 3… with no gap.
 pub fn parse(screen: &str) -> Option<Menu> {
     let lines: Vec<&str> = screen.lines().map(|l| l.trim_end()).filter(|l| !l.trim().is_empty()).collect();
-    let footer = lines.iter().rposition(|l| l.contains("esc to cancel"))?;
-    if lines.len() - footer > 3 {
-        return None;
-    }
+    let end = dialog_end(&lines)?;
+    let of_footer = |line: &str| line.len() - line.trim_start().len() <= 2 && !line.trim_start().starts_with('❯') && numbered(line).is_none();
+    let footer = (0..=end).rev().take_while(|&i| of_footer(lines[i])).last()?;
+    let keys = lines[footer..=end].iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
     let first = (0..footer).rev().take(40).find(|&i| matches!(numbered(lines[i]), Some((_, 1, _))))?;
     let mut choices: Vec<Choice> = Vec::new();
-    let mut pointed = false;
-    let mut next = false;
+    let mut at = None;
+    let mut under = "";
     let mut i = first;
     while i < footer {
         let line = lines[i];
@@ -66,7 +105,9 @@ pub fn parse(screen: &str) -> Option<Menu> {
             if number as usize != choices.len() + 1 {
                 return None;
             }
-            pointed |= pointer;
+            if pointer {
+                at = Some(At::Choice(number));
+            }
             let (checked, label) = match text.strip_prefix("[ ] ") {
                 Some(rest) => (Some(false), rest),
                 None => match text.strip_prefix("[✔] ").or_else(|| text.strip_prefix("[✓] ")) {
@@ -75,10 +116,13 @@ pub fn parse(screen: &str) -> Option<Menu> {
                 },
             };
             let label = label.trim().to_string();
-            let typed = label.starts_with("Type something");
+            let typed = label.starts_with("Type something") || label == "Tell Claude what to change";
             choices.push(Choice { number, label, hint: String::new(), checked, typed });
-        } else if line.trim() == "Next" {
-            next = true;
+        } else if let (true, Some(word @ ("Next" | "Submit"))) = (i + 1 == footer, choices.last().and_then(|c| c.checked).map(|_| line.trim_start_matches([' ', '❯']))) {
+            under = word;
+            if line.trim_start().starts_with('❯') {
+                at = Some(At::Under);
+            }
         } else if let Some(last) = choices.last_mut() {
             // An option's description sits under it, further in than its number.
             if last.hint.is_empty() {
@@ -89,25 +133,28 @@ pub fn parse(screen: &str) -> Option<Menu> {
         }
         i += 1;
     }
-    if choices.len() < 2 || !pointed {
-        return None;
+    let at = at.filter(|_| choices.len() >= 2)?;
+    // A long question takes several lines, each behind a bar.
+    let barred = lines[..first].iter().rev().take_while(|l| l.trim_start().starts_with('│')).count();
+    let title_at = first.checked_sub(barred.max(1))?;
+    let title = lines[title_at..first].iter().map(|l| l.trim().trim_start_matches('│').trim()).collect::<Vec<_>>().join(" ");
+    // The question under a plan has a rule of its own between itself and the plan.
+    let above = (0..title_at).rev().find(|&i| !rule(lines[i])).map_or(0, |i| i + 1);
+    let top = (0..above).rev().find(|&i| lines[i].trim().chars().all(|c| c == '─')).map(|i| i + 1);
+    let mut context: Vec<String> = lines[top.unwrap_or(0)..title_at].iter().filter(|l| !rule(l)).map(|l| l.trim().to_string()).collect();
+    if top.is_none() && title_at > 0 {
+        // Taller than the terminal: its start is not on the screen.
+        context.insert(0, "…".into());
     }
-    let title_at = first.checked_sub(1)?;
-    let title = lines[title_at].trim().to_string();
-    let top = (0..title_at).rev().find(|&i| lines[i].trim().chars().all(|c| c == '─')).map_or(title_at.saturating_sub(6), |i| i + 1);
-    let context = lines[top.max(title_at.saturating_sub(8))..title_at]
-        .iter()
-        .filter(|l| !rule(l))
-        .map(|l| l.trim().to_string())
-        .collect();
-    Some(Menu { title, context, choices, next })
+    let field = keys.contains("ctrl+g to edit");
+    Some(Menu { title, context, choices, next: !under.is_empty(), last: under == "Submit", at, field })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Screens of Claude Code 2.1.346, as `capture-pane -p` gives them.
+    // Screens of Claude Code 2.1.346 and, from FIELD on, of 2.1.357, as `capture-pane -p` gives them.
     const ONE_QUESTION: &str = "\
 ❯ Use the AskUserQuestion tool right now to ask me which fruit I like.
 ──────────────────────────────────────────────────────────────────────
@@ -177,6 +224,25 @@ mod tests {
  tab to amend · esc to cancel
 ";
 
+    // The question under a plan, of 2.1.357; the other lines above it are of the talk.
+    const PLAN: &str = "\
+● Updated plan
+  ⎿  /plan to preview
+──────────────────────────────────────────────────────────────────────
+ Ready to code?
+ Here is Claude's plan:
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Write hi to hello.txt, then read it back.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+──────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+ ctrl+g to edit in Vim · …nous-moon-of-5e5a3598.md · esc to cancel
+";
+
     const TRUST: &str = "\
  Accessing workspace:
  /scratch/menu-try
@@ -184,6 +250,122 @@ mod tests {
  ❯ No, exit
    Yes, I trust this folder
  enter to confirm · esc to cancel
+";
+
+    const FIELD: &str = "\
+──────────────────────────────────────────────────────────────────────
+  Ask · Colour
+  Which colour?
+    1. Red
+       Warm
+    2. Blue
+       Cool
+  ❯ 3. Type something else
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel
+";
+
+    const FIELD_FILLED: &str = "\
+──────────────────────────────────────────────────────────────────────
+  Ask · Colour
+  Which colour?
+    1. Red
+       Warm
+    2. Blue
+       Cool
+  ❯ 3. 초록색
+       둘째 줄
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel
+";
+
+    const ONLY_CHECK_BOXES: &str = "\
+──────────────────────────────────────────────────────────────────────
+  Ask · Fruits
+  Which fruits?
+  ❯ 1. [ ] Apple
+           Red
+    2. [ ] Pear
+           Green
+    3. [ ] Plum
+           Purple
+    4. [ ] Type something else
+       Submit
+  ↑/↓ to navigate · space to toggle · esc to cancel
+";
+
+    // The answer typed is a list of its own.
+    const ON_SUBMIT: &str = "\
+──────────────────────────────────────────────────────────────────────
+  Ask · Fruits
+  Which fruits?
+    1. [ ] Apple
+           red
+    2. [ ] Pear
+           green
+    3. [✔] 첫 줄
+           1. 둘째
+           2. 셋째
+  ❯    Submit
+  ↑/↓ to navigate · enter to confirm · esc to cancel
+";
+
+    const ON_NEXT: &str = "\
+──────────────────────────────────────────────────────────────────────
+  Ask  Size ✔   Days ✔   Submit
+  Which days?
+    1. [ ] Mon
+           Monday
+    2. [ ] Tue
+           Tuesday
+    3. [✔] 수요일
+  ❯    Next
+  ↑/↓ to navigate · enter to confirm · esc to cancel
+";
+
+    // In a terminal of 45 columns, and the field of the same question open in one of 36.
+    const NARROW: &str = "\
+─────────────────────────────────────────────
+  Ask  Fruits   Size   Submit
+  │ Which fruits do you want to have on the
+  │ table tomorrow morning?
+  ❯ 1. [ ] Apple
+           A red one, from the south
+    2. [ ] Pear
+           Green
+    3. [ ] Type something else
+       Next
+  space to toggle · esc to cancel
+";
+
+    const NARROW_FIELD: &str = "\
+─────────────────────────────────────────────
+  Ask  Fruits   Size   Submit
+  │ Which fruits do you want to have on the
+  │ table tomorrow morning?
+    1. [ ] Apple
+           A red one, from the south
+    2. [ ] Pear
+           Green
+  ❯ 3. [ ] Type something else
+       Next
+  enter to confirm · ctrl+g to edit in Vim
+  · esc to cancel
+";
+
+    const NARROWER_FIELD: &str = "\
+────────────────────────────────────
+  Ask  Fruits   Size   Submit
+  │ Which fruits do you want to
+  │ have on the table tomorrow
+  │ morning?
+    1. [ ] Apple
+           A red one, from the
+           south
+    2. [ ] Pear
+           Green
+  ❯ 3. [ ] Type something else
+       Next
+  enter to confirm · ctrl+g to
+  edit in Vim · esc to cancel
 ";
 
     const ANSWER_LIST: &str = "\
@@ -251,13 +433,85 @@ mod tests {
     }
 
     #[test]
+    fn no_line_of_what_a_prompt_would_run_is_left_out_unsaid() {
+        let lines: Vec<String> = (1..=20).map(|n| format!("echo step {n}")).collect();
+        let long = PERMISSION.replace("curl -sI https://example.com -o /dev/null\n╌", &format!("{}\n╌", lines.join("\n ")));
+        let menu = parse(&long).unwrap();
+        assert_eq!(menu.context[..3], ["Bash command", "Send HEAD request to example.com silently", "echo step 1"]);
+        assert_eq!(menu.context.len(), 22);
+        // Taller than the terminal: what is above is not on the screen.
+        let cut: String = long.lines().skip_while(|l| !l.contains("step 5")).map(|l| format!("{l}\n")).collect();
+        let menu = parse(&cut).unwrap();
+        assert_eq!(menu.context[..2], ["…", "echo step 5"]);
+    }
+
+    #[test]
+    fn a_plan_is_shown_with_the_question_whether_to_go_on() {
+        let menu = parse(PLAN).unwrap();
+        assert_eq!(menu.title, "Would you like to proceed?");
+        assert_eq!(menu.context, vec!["Ready to code?", "Here is Claude's plan:", "Write hi to hello.txt, then read it back."]);
+        assert_eq!(menu.choices.iter().map(|c| c.typed).collect::<Vec<_>>(), vec![false, false, true], "the last is answered with a text");
+    }
+
+    #[test]
     fn screens_without_a_numbered_menu_to_answer_have_none() {
         assert_eq!(parse(TRUST), None, "the folder-trust prompt has no numbers");
+        assert!(has_dialog(TRUST) && has_dialog(PERMISSION) && !has_dialog(ANSWER_LIST));
+        let told = ANSWER_LIST.replace("second step", "press esc to cancel");
+        assert!(!has_dialog(&told), "an answer may have the words");
         assert_eq!(parse(ANSWER_LIST), None, "a numbered list in an answer is not a menu");
         assert_eq!(parse(""), None);
         let gap = PERMISSION.replace("3. Yes, and switch", "5. Yes, and switch");
         assert_eq!(parse(&gap), None, "numbers that skip are not one menu");
         let no_pointer = ONE_QUESTION.replace("❯ 1. Apple", "  1. Apple");
         assert_eq!(parse(&no_pointer), None);
+    }
+
+    #[test]
+    fn the_field_of_a_typed_answer_is_open_only_while_the_pointer_is_in_it() {
+        let menu = parse(ONE_QUESTION).unwrap();
+        assert_eq!((menu.at, menu.field), (At::Choice(1), false));
+        let menu = parse(FIELD).unwrap();
+        assert_eq!((menu.at, menu.field), (At::Choice(3), true));
+        assert!(menu.choices[2].typed);
+        let menu = parse(FIELD_FILLED).unwrap();
+        assert_eq!((menu.at, menu.field), (At::Choice(3), true));
+        assert_eq!(menu.choices[2].label, "초록색");
+        assert!(!menu.choices[2].typed, "it has a text already");
+    }
+
+    #[test]
+    fn a_check_box_question_alone_has_a_submit() {
+        let menu = parse(ONLY_CHECK_BOXES).unwrap();
+        assert!(menu.next && menu.last);
+        assert_eq!(menu.at, At::Choice(1));
+        assert_eq!(menu.choices[3].hint, "", "Submit is not a description");
+        let menu = parse(CHECK_BOXES).unwrap();
+        assert!(menu.next && !menu.last);
+    }
+
+    #[test]
+    fn the_pointer_may_be_under_the_choices_and_a_typed_list_is_not_a_menu() {
+        let menu = parse(ON_SUBMIT).unwrap();
+        assert_eq!((menu.at, menu.field, menu.last), (At::Under, false, true));
+        assert_eq!(labels(&menu), vec!["Apple", "Pear", "첫 줄"]);
+        assert_eq!(menu.choices[2].checked, Some(true));
+        assert_eq!(menu.choices[2].hint, "1. 둘째 2. 셋째");
+        let menu = parse(ON_NEXT).unwrap();
+        assert_eq!((menu.at, menu.last), (At::Under, false));
+    }
+
+    #[test]
+    fn a_narrow_terminal_breaks_the_question_and_the_keys_over_lines() {
+        let title = "Which fruits do you want to have on the table tomorrow morning?";
+        for (screen, at, field) in [(NARROW, At::Choice(1), false), (NARROW_FIELD, At::Choice(3), true), (NARROWER_FIELD, At::Choice(3), true)] {
+            let menu = parse(screen).unwrap();
+            assert_eq!(menu.title, title);
+            assert_eq!(menu.context, vec!["Ask  Fruits   Size   Submit"]);
+            assert_eq!(labels(&menu), vec!["Apple", "Pear", "Type something else"]);
+            assert_eq!((menu.at, menu.field, menu.next, menu.last), (at, field, true, false));
+        }
+        let split = NARROW.replace("· esc to cancel", "· esc to\n  cancel");
+        assert_eq!(parse(&split).unwrap().title, title);
     }
 }

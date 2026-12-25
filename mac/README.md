@@ -11,7 +11,7 @@ A lightweight macOS wrapper (Tauri 2 + system WebKit) for labdeck.
   host (for example from an open terminal `ssh` session), the app shares it directly and seamlessly
   takes over port `8770` itself if that external session closes. If port `8770` is occupied by
   something else, it falls back to another local port (`8771+`) with an in-process port-rewriting
-  proxy and displays the Sunlight `frame_ancestors` notice.
+  proxy.
 - **Native macOS shell:** Persists WKWebView cookies (`http://localhost:8770/`), allows
   `*.labdeck.localhost` iframes under ATS, opens external links in the default browser, and
   provides standard Mac menus (Settings `Cmd+,`, Reconnect `Cmd+Shift+R`, Reload `Cmd+R`, Zoom

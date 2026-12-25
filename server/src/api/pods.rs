@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use crate::app::AppState;
 use crate::auth::Authed;
+use crate::config::Day;
 
 /// A scan is small; a file larger than this is not one.
 const MAX_FILE: u64 = 4 * 1024 * 1024;
@@ -65,11 +66,24 @@ fn seats(file: &std::path::Path) -> Option<Value> {
 }
 
 async fn pods(State(state): State<AppState>, Authed(_): Authed) -> Json<Value> {
-    let pods = match state.config.pods_dir.clone() {
+    let mut pods = match state.config.pods_dir.clone() {
         Some(dir) => tokio::task::spawn_blocking(move || read(&dir)).await.unwrap_or_default(),
         None => Vec::new(),
     };
+    // A pod given a last day in the settings is shown through that day and not after it.
+    let today = local_day(state.clock.now());
+    let ended = |name: Option<&str>| name.and_then(|name| state.config.pods_hide_after.get(name)).is_some_and(|last| last.as_ref().is_ok_and(|last| today > *last));
+    pods.retain(|pod| !ended(pod["name"].as_str()));
     Json(json!({"name": state.config.pods_name, "pods": pods}))
+}
+
+/// The day it is at `now` (seconds since the epoch) in this machine's time zone.
+fn local_day(now: i64) -> Day {
+    let time = now as libc::time_t;
+    // SAFETY: localtime_r only writes the tm given to it.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&time, &mut tm) };
+    (tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32)
 }
 
 fn read(dir: &std::path::Path) -> Vec<Value> {

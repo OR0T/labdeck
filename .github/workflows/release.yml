@@ -29,7 +29,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           targets: x86_64-unknown-linux-musl
       - name: musl
@@ -51,7 +51,7 @@ jobs:
       - name: Attach
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" labdeck-x86_64-linux labdeck-x86_64-linux.sha256 --clobber
+        run: gh release upload "$TAG" labdeck-x86_64-linux labdeck-x86_64-linux.sha256 THIRD_PARTY_NOTICES.txt --clobber
 
   mac:
     runs-on: macos-15

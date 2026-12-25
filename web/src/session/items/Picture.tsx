@@ -1,5 +1,5 @@
 import { createContext, memo, useContext, useState } from "react";
-import { idPath } from "../../api";
+import { idPath, keyed } from "../../api";
 import { strings } from "../../strings";
 
 /** The pane whose conversation the items belong to; pictures are fetched through it. */
@@ -19,7 +19,7 @@ export function Picture({ place }: { place: Place }) {
   const part = place.part === undefined ? "" : `&part=${place.part}`;
   return (
     <button className="picture" data-wide={wide} onClick={() => setWide(!wide)} aria-label={strings.chat.picture}>
-      <img src={`/api/panes/${idPath(pane)}/conversation/image?at=${place.at}&block=${place.block}${part}`} alt="" loading="lazy" />
+      <img src={keyed(`/api/panes/${idPath(pane)}/conversation/image?at=${place.at}&block=${place.block}${part}`)} alt="" loading="lazy" />
     </button>
   );
 }

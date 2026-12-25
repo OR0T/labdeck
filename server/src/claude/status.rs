@@ -101,10 +101,25 @@ pub fn mode(screen: &str) -> &'static str {
         .map_or("default", |(_, mode)| mode)
 }
 
+/// What the session's own file says it waits for: "permission prompt", or "input needed" for a
+/// question. The transcript has neither until it is answered (seen with Claude Code 2.1.357).
+pub fn waiting(session_status: Option<&str>, waiting_for: Option<&str>) -> Option<State> {
+    if session_status != Some("waiting") {
+        return None;
+    }
+    match waiting_for {
+        Some("permission prompt") => Some(State::Permission),
+        Some("input needed") => Some(State::Question),
+        _ => None,
+    }
+}
+
 /// `quiet` is how many seconds ago the transcript was last written to.
 pub fn decide(last: LastKind, quiet: i64, session_status: Option<&str>, screen_has_menu: bool) -> State {
     const SETTLED: i64 = 5;
-    if last == LastKind::QuestionOpen {
+    // A session that ended with its question open leaves it so in the transcript for ever.
+    let left_open = session_status == Some("idle") && quiet > SETTLED && !screen_has_menu;
+    if last == LastKind::QuestionOpen && !left_open {
         return State::Question;
     }
     if quiet <= SETTLED {
@@ -149,9 +164,20 @@ mod tests {
     }
 
     #[test]
+    fn the_session_file_says_what_it_waits_for() {
+        assert_eq!(waiting(Some("waiting"), Some("permission prompt")), Some(State::Permission));
+        assert_eq!(waiting(Some("waiting"), Some("input needed")), Some(State::Question));
+        assert_eq!(waiting(Some("waiting"), Some("something new")), None);
+        assert_eq!(waiting(Some("waiting"), None), None);
+        assert_eq!(waiting(Some("busy"), Some("input needed")), None, "what it waited for before");
+    }
+
+    #[test]
     fn decisions() {
         use LastKind::*;
         assert_eq!(decide(QuestionOpen, 0, Some("busy"), false), State::Question);
+        assert_eq!(decide(QuestionOpen, 60, Some("idle"), true), State::Question);
+        assert_eq!(decide(QuestionOpen, 60, Some("idle"), false), State::Done, "left by a session that ended");
         assert_eq!(decide(ToolPending, 10, Some("busy"), true), State::Permission);
         assert_eq!(decide(ToolPending, 10, Some("busy"), false), State::Working);
         assert_eq!(decide(ToolPending, 2, Some("busy"), true), State::Working);

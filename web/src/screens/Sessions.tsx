@@ -7,6 +7,7 @@ import { isWaiting, sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { ago } from "../time";
 import { Dialog } from "../ui/Dialog";
+import { Tool } from "../ui/Tool";
 import "../session/session.css";
 import "./screens.css";
 
@@ -58,14 +59,18 @@ export default function Sessions() {
   const lastPath = [...sessions].sort((a, b) => b.activity - a.activity)[0]?.windows.find((w) => w.active)?.panes.find((p) => p.active)?.path ?? "";
 
   return (
-    <div className="page">
-      <header className="page-head">
-        <h1>{t.title}</h1>
-        <button className="btn primary" onClick={() => setCreating(true)}>
-          {t.create}
-        </button>
-      </header>
-      <input className="search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
+    <>
+      <Tool
+        title={t.title}
+        actions={
+          <>
+            <input className="tool-search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
+            <button className="btn primary" onClick={() => setCreating(true)}>
+              {t.create}
+            </button>
+          </>
+        }
+      >
       {snapshot && shown.length === 0 ? (
         <p className="empty-note">{sessions.length === 0 ? t.none : t.noMatch}</p>
       ) : (
@@ -75,8 +80,9 @@ export default function Sessions() {
           ))}
         </div>
       )}
+      </Tool>
       {creating && <NewSession path={lastPath} onClose={() => setCreating(false)} />}
-    </div>
+    </>
   );
 }
 

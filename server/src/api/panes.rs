@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use crate::api::tmux::tmux_error;
 use crate::app::AppState;
 use crate::auth::Authed;
+use crate::claude::menu::{At, Menu};
 use crate::claude::{self, transcript, Info};
 use crate::error::{ApiError, Body};
 use crate::tmux::ids::PaneId;
@@ -83,12 +84,17 @@ async fn agent(state: &AppState, pane: &PaneId) -> Result<Info, ApiError> {
         .ok_or_else(|| ApiError::conflict("agent_gone", "이 pane에서 Claude Code가 끝났습니다. 터미널로 확인해 주세요."))
 }
 
+/// Whether the pane's screen shows something that waits for a choice.
+async fn asks(state: &AppState, pane: &PaneId) -> Result<bool, ApiError> {
+    let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
+    Ok(claude::status::has_menu(&screen) || claude::menu::has_dialog(&screen))
+}
+
 /// Refuses when Claude Code is waiting for a choice. The transcript shows a permission
 /// prompt only after it has been quiet for a while, so the screen is read every time.
 async fn typeable(state: &AppState, pane: &PaneId) -> Result<(), ApiError> {
     let info = agent(state, pane).await?;
-    let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
-    if info.state.needs_terminal() || claude::status::has_menu(&screen) {
+    if info.state.needs_terminal() || asks(state, pane).await? {
         return Err(ApiError::conflict("needs_terminal", "Claude가 선택을 기다리고 있습니다. 터미널에서 답해 주세요."));
     }
     Ok(())
@@ -111,14 +117,27 @@ async fn message(
     if body.text.chars().count() > MAX_MESSAGE_CHARS {
         return Err(ApiError::bad_request("too_long", "글이 너무 깁니다. 10만 자 아래로 줄여 주세요."));
     }
+    // On a task of its own: a page that goes away must not leave the paste without its Enter.
+    tokio::spawn(async move { submit(&state, &pane, &body.text).await })
+        .await
+        .map_err(|_| ApiError::internal("글을 보내지 못했습니다."))??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// One message at a time, in the order they came, so that two never share an Enter.
+async fn submit(state: &AppState, pane: &PaneId, text: &str) -> Result<(), ApiError> {
+    let _one = state.answering.lock().await;
     // Checked again right here: what the app last saw may be seconds old, and text pasted
     // into a menu or a bare shell would be taken as an answer or a command.
-    typeable(&state, &pane).await?;
-    ops::paste(&state.tmux, &pane, &body.text).await.map_err(tmux_error)?;
+    typeable(state, pane).await?;
+    ops::paste(&state.tmux, pane, text).await.map_err(tmux_error)?;
     // Claude Code takes a moment to absorb a paste; an Enter sent with it can be swallowed.
     tokio::time::sleep(Duration::from_millis(150)).await;
-    ops::send_key(&state.tmux, &pane, "Enter").await.map_err(tmux_error)?;
-    Ok(StatusCode::NO_CONTENT)
+    // A prompt that came up meanwhile would take the Enter as a yes.
+    if asks(state, pane).await? {
+        return Err(ApiError::conflict("needs_terminal", "보내는 사이에 Claude가 선택을 물어 보내지 않았습니다. 글이 터미널의 입력칸에 남아 있을 수 있습니다."));
+    }
+    ops::send_key(&state.tmux, pane, "Enter").await.map_err(tmux_error)
 }
 
 #[derive(Deserialize)]
@@ -147,7 +166,7 @@ async fn keys(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn screen_menu(state: &AppState, pane: &PaneId) -> Result<Option<claude::menu::Menu>, ApiError> {
+async fn screen_menu(state: &AppState, pane: &PaneId) -> Result<Option<Menu>, ApiError> {
     let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
     Ok(claude::menu::parse(&screen))
 }
@@ -162,15 +181,48 @@ async fn menu(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path
 
 #[derive(Deserialize)]
 struct Answer {
+    /// The title and context of the menu the app showed, which the answer is for.
+    title: String,
+    context: Vec<String>,
     number: Option<u32>,
     label: Option<String>,
+    /// The answer to "Type something else".
+    text: Option<String>,
     #[serde(default)]
     next: bool,
 }
 
-/// Takes a choice of the menu on screen: its number, sent only while that number still
-/// carries the label the app showed, so a tap made on an older screen never lands on another
-/// choice; or, with `next`, the → that leaves a check-box question. Gives the menu after it.
+/// The most characters of a typed answer.
+const MAX_ANSWER_CHARS: usize = 10_000;
+/// The most arrow keys sent to bring the pointer somewhere: a typed answer has a stop on each line.
+const MAX_STEPS: usize = 60;
+
+fn moved() -> ApiError {
+    ApiError::conflict("needs_terminal", "화면의 선택지가 바뀌었습니다. 터미널에서 확인해 주세요.")
+}
+
+/// Brings the pointer of the menu on screen to `to`, looking at the screen after each arrow key.
+async fn point(state: &AppState, pane: &PaneId, mut shown: Menu, to: At) -> Result<Menu, ApiError> {
+    for _ in 0..MAX_STEPS {
+        if shown.at == to {
+            return Ok(shown);
+        }
+        let key = if shown.at < to { "Down" } else { "Up" };
+        ops::send_key(&state.tmux, pane, key).await.map_err(tmux_error)?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let now = screen_menu(state, pane).await?.ok_or_else(moved)?;
+        if now.title != shown.title || now.context != shown.context {
+            return Err(moved());
+        }
+        shown = now;
+    }
+    Err(moved())
+}
+
+/// Takes a choice of the menu on screen: its number, sent only while the menu is still the one
+/// the app showed and that number carries the same label, so a tap made on an older screen never
+/// lands on another choice or allows another command; for "Type something else", with the text; or, with `next`, the line under the
+/// choices of a check-box question. Gives the menu after it.
 async fn answer(
     State(state): State<AppState>,
     Authed(_): Authed,
@@ -178,28 +230,58 @@ async fn answer(
     Body(body): Body<Answer>,
 ) -> Result<Json<Value>, ApiError> {
     agent(&state, &pane).await?;
-    let moved = || ApiError::conflict("needs_terminal", "화면의 선택지가 바뀌었습니다. 터미널에서 확인해 주세요.");
+    if body.text.as_ref().is_some_and(|text| text.chars().count() > MAX_ANSWER_CHARS) {
+        return Err(ApiError::bad_request("too_long", "답이 너무 깁니다. 1만 자 아래로 줄여 주세요."));
+    }
+    // On a task of its own: a page that goes away must not leave the answer half given.
+    tokio::spawn(async move { take(&state, &pane, &body).await })
+        .await
+        .map_err(|_| ApiError::internal("답을 보내지 못했습니다."))?
+}
+
+async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Value>, ApiError> {
     let _one = state.answering.lock().await;
-    let shown = screen_menu(&state, &pane).await?.ok_or_else(moved)?;
+    let shown = screen_menu(state, pane).await?.filter(|menu| menu.title == body.title && menu.context == body.context).ok_or_else(moved)?;
     let key = if body.next {
         if !shown.next {
             return Err(moved());
         }
-        "Right".to_string()
+        point(state, pane, shown, At::Under).await?;
+        "Enter".to_string()
     } else {
         let (Some(number), Some(label)) = (body.number, body.label.as_deref()) else {
             return Err(ApiError::bad_request("bad_choice", "고를 번호와 이름이 없습니다."));
         };
-        let choice = shown.choices.iter().find(|c| c.number == number && c.label == label).ok_or_else(moved)?;
-        if choice.typed || number > 9 {
-            return Err(ApiError::conflict("needs_terminal", "이 선택지는 터미널에서 답해 주세요."));
+        let same = |menu: &Menu| menu.choices.iter().find(|c| c.number == number && c.label == label).map(|c| c.typed);
+        let typed = same(&shown).ok_or_else(moved)?;
+        match body.text.as_deref().map(str::trim) {
+            Some(text) if typed && !text.is_empty() => {
+                let open = point(state, pane, shown, At::Choice(number)).await?;
+                if !open.field || same(&open) != Some(true) {
+                    return Err(moved());
+                }
+                ops::paste(&state.tmux, pane, text).await.map_err(tmux_error)?;
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let now = screen_menu(state, pane).await?;
+                if !now.is_some_and(|now| now.field && now.at == open.at && now.title == open.title && now.context == open.context) {
+                    return Err(moved());
+                }
+                "Enter".to_string()
+            }
+            None if !typed && number <= 9 => {
+                // A digit is typed into an open field, and does nothing on the line under the choices.
+                if shown.field || shown.at == At::Under {
+                    point(state, pane, shown, At::Choice(1)).await?;
+                }
+                number.to_string()
+            }
+            _ => return Err(ApiError::conflict("needs_terminal", "이 선택지는 터미널에서 답해 주세요.")),
         }
-        number.to_string()
     };
-    ops::send_key(&state.tmux, &pane, &key).await.map_err(tmux_error)?;
+    ops::send_key(&state.tmux, pane, &key).await.map_err(tmux_error)?;
     // Claude Code redraws a moment after the key.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    Ok(Json(json!({"menu": screen_menu(&state, &pane).await?})))
+    Ok(Json(json!({"menu": screen_menu(state, pane).await?})))
 }
 
 /// The mode Claude Code shows under its input box; none where no Claude Code runs.

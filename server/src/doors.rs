@@ -8,6 +8,8 @@
 //! It ends when it is not used, when its device is signed out and when the door closes.
 
 use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -29,6 +31,15 @@ const CHECK: Duration = Duration::from_secs(20);
 /// Tunnels at once, over all devices.
 const MOST: usize = 4;
 
+/// What is behind a device's tunnel.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Behind {
+    /// The tool on this port.
+    Port(u16),
+    /// The display of this workspace.
+    Screen(String),
+}
+
 struct Door {
     name: Option<String>,
     /// The process group of the tunnel.
@@ -39,7 +50,7 @@ struct Door {
 
 #[derive(Default)]
 pub struct Doors {
-    open: Mutex<HashMap<(i64, u16), Door>>,
+    open: Mutex<HashMap<(i64, Behind), Door>>,
     runs: Mutex<u64>,
 }
 
@@ -72,34 +83,51 @@ async fn published(name: &str, most: Duration) {
 }
 
 impl Doors {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(i64, u16), Door>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(i64, Behind), Door>> {
         self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The origin pages of this device's tool have outside, while its tunnel is up. Asking
     /// counts as use.
-    pub fn origin(&self, device: i64, port: u16) -> Option<String> {
+    pub fn origin(&self, device: i64, behind: &Behind) -> Option<String> {
         let mut open = self.lock();
-        let door = open.get_mut(&(device, port))?;
+        let door = open.get_mut(&(device, behind.clone()))?;
         door.used = Instant::now();
         door.name.as_ref().map(|name| format!("https://{name}"))
     }
 
     /// The tunnel of this device's tool, started if there is none. `host` is the relay name
     /// it hands on.
-    pub fn open(state: &AppState, program: &Path, device: i64, port: u16, host: &str) -> Opened {
+    pub fn open(state: &AppState, program: &Path, device: i64, behind: Behind, host: &str) -> Opened {
         let doors = &state.doors;
+        let key = (device, behind);
         let mut open = doors.lock();
-        if let Some(door) = open.get_mut(&(device, port)) {
+        if let Some(door) = open.get_mut(&key) {
             door.used = Instant::now();
             return door.name.as_ref().map_or(Opened::Starting, |name| Opened::On(format!("https://{name}")));
         }
         if open.len() >= MOST {
             return Opened::No;
         }
+        let run = {
+            let mut runs = doors.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            *runs += 1;
+            *runs
+        };
+        // The relay name holds the pass, and every account can read a program's command line:
+        // the program is told it in a file only the user can read.
+        let settings = state.config.state_dir.join(format!("door-{}-{run}.yml", std::process::id()));
+        let text = format!("url: \"http://127.0.0.1:{}\"\nhttp-host-header: \"{host}\"\nno-autoupdate: true\n", state.config.port);
+        let written = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&settings).and_then(|mut file| file.write_all(text.as_bytes()));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&settings);
+            return Opened::No;
+        }
         let mut command = tokio::process::Command::new(program);
         command
-            .args(["tunnel", "--no-autoupdate", "--url", &format!("http://127.0.0.1:{}", state.config.port), "--http-host-header", host])
+            .arg("tunnel")
+            .arg("--config")
+            .arg(&settings)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -112,20 +140,17 @@ impl Doors {
                 Ok(())
             });
         }
-        let Ok(mut child) = command.spawn() else { return Opened::No };
-        let Some(group) = child.id().map(|pid| pid as i32) else { return Opened::No };
-        let run = {
-            let mut runs = doors.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            *runs += 1;
-            *runs
+        let spawned = command.spawn();
+        let Some((mut child, group)) = spawned.ok().and_then(|child| child.id().map(|pid| (child, pid as i32))) else {
+            let _ = std::fs::remove_file(&settings);
+            return Opened::No;
         };
-        open.insert((device, port), Door { name: None, group, run, used: Instant::now() });
+        open.insert(key.clone(), Door { name: None, group, run, used: Instant::now() });
         drop(open);
         tracing::info!("tool tunnel started");
 
         let state = state.clone();
         tokio::spawn(async move {
-            let key = (device, port);
             let mut lines = BufReader::new(child.stderr.take().expect("piped")).lines();
             let named = tokio::time::timeout(WAIT, async {
                 while let Ok(Some(line)) = lines.next_line().await {
@@ -138,6 +163,8 @@ impl Doors {
             .await
             .ok()
             .flatten();
+            // It has read its settings by the time it is given a name, or it never will be.
+            let _ = std::fs::remove_file(&settings);
             if let Some(name) = named {
                 let _ = tokio::time::timeout(CARRIES_WAIT, async {
                     while let Ok(Some(line)) = lines.next_line().await {
@@ -175,6 +202,13 @@ impl Doors {
             }
         });
         Opened::Starting
+    }
+
+    /// Ends every device's tunnel to what is gone. Its keeper finds it ended.
+    pub fn close(&self, behind: &Behind) {
+        for (_, door) in self.lock().extract_if(|(_, of), _| of == behind) {
+            unsafe { libc::kill(-door.group, libc::SIGTERM) };
+        }
     }
 
     /// Ends every tool's tunnel at once: the door outside was closed.

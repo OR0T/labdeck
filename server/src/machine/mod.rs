@@ -2,6 +2,7 @@
 //! the signed-in user's own jobs. Nothing is measured unless somebody asks.
 
 pub mod gpu;
+pub mod homes;
 pub mod processes;
 pub mod system;
 

@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { FrameLocator, Locator, Page } from "@playwright/test";
-import { expect, test, type Lab } from "./fixtures";
+import { expect, Lab, otherPort, test } from "./fixtures";
 
 /** A small PDF with one blank A5 page per entry. */
 function tinyPdf(pages: number): Buffer {
@@ -353,7 +353,11 @@ test("a PDF among the files shows every page", async ({ lab, signedIn: page }) =
   await page.goto(`${lab.url}/files/view?path=${encodeURIComponent(pdf)}`);
   await expect(page.getByTestId("page")).toHaveCount(3);
   await expect(page.locator('[data-testid="page"] canvas[data-drawn]').first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "새 탭에서 열기" })).toBeVisible();
+  // The tab gets a copy made in the page: a link inside the PDF could send the tab's address on.
+  // Headless Chromium has no PDF viewer and saves what the tab is sent, which shows its address.
+  const sent = new Promise<string>((done) => page.context().on("page", (tab) => tab.on("download", (saved) => done(saved.url()))));
+  await page.getByRole("button", { name: "새 탭에서 열기" }).click();
+  expect(await sent).toMatch(/^blob:http:\/\/localhost:\d+\/[\w-]+$/);
 });
 
 test("a stroke the system takes away leaves no mark, and a second pointer does not replace the first", async ({ lab, signedIn: page }) => {
@@ -675,5 +679,37 @@ test("a reader whose pages name the app among the pages that may hold them opens
     await expect(page.getByText("새 탭에서 열립니다")).toHaveCount(0);
   } finally {
     server.close();
+  }
+});
+
+test("a reader that lets labdeck hold it opens in its window also where the Mac has labdeck on another port", async ({ page }) => {
+  const got = { bytes: 0, codes: 0 };
+  const lab = new Lab();
+  let proxy: Awaited<ReturnType<typeof otherPort>> | undefined;
+  let server: Server | undefined;
+  try {
+    await lab.start();
+    const real = lab.port;
+    // As Sunlight's config.ini has it: labdeck's addresses at its own port only.
+    server = await signingReader("s3cret", got, `http://localhost:${real} http://labdeck.localhost:${real} http://127.0.0.1:${real}`);
+    const port = (server.address() as AddressInfo).port;
+    mkdirSync(join(lab.home, ".local/share/sunlight/data"), { recursive: true });
+    writeFileSync(join(lab.home, ".local/share/sunlight/data/session.json"), JSON.stringify({ token: "s3cret", port, pid: 300 }));
+    lab.review(300, "sunlight-server", port);
+    shelve(lab, "paper.pdf");
+    proxy = await otherPort(real);
+    lab.port = (proxy.address() as AddressInfo).port;
+    await page.addInitScript(() => localStorage.setItem("labdeck.layout", '"classic"'));
+    await lab.signIn(page);
+    await page.goto(lab.url);
+    await openPaper(page, lab, "paper.pdf");
+    await page.getByRole("button", { name: "Sunlight로 열기" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "보내고 열기" }).click();
+    await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("signed in");
+    await expect(page.getByText("새 탭에서 열립니다")).toHaveCount(0);
+  } finally {
+    proxy?.close();
+    server?.close();
+    lab.cleanup();
   }
 });
