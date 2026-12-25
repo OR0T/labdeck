@@ -182,8 +182,9 @@ async fn device_label_names_the_device_and_browser() {
     app.login().await;
     let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
     let c = reqwest::Client::builder().cookie_store(true).user_agent(ua).build().unwrap();
-    post(&app, &c, "/api/auth/login", json!({"password": PASSWORD, "remember": false})).await;
-    let list: Vec<Value> = c.get(app.url("/api/auth/devices")).send().await.unwrap().json().await.unwrap();
+    let signed = post(&app, &c, "/api/auth/login", json!({"password": PASSWORD, "remember": false})).await;
+    let key = signed.headers()[common::KEY_HEADER].clone();
+    let list: Vec<Value> = c.get(app.url("/api/auth/devices")).header(common::KEY_HEADER, key).send().await.unwrap().json().await.unwrap();
     let mine = list.iter().find(|d| d["current"] == true).unwrap();
     assert_eq!(mine["label"], "iPhone · Safari");
 }

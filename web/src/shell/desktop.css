@@ -221,6 +221,10 @@
 .win[hidden] {
   display: none;
 }
+/* Wholly under other windows: nothing of it shows, so nothing in it is laid out or drawn. */
+.win[data-covered] > .win-body {
+  content-visibility: hidden;
+}
 /* Put in a zone, filling the space or given its size back, a window slides to its new place;
    while the hand moves it, its size or the line beside it, it follows the hand at once. */
 .win {
@@ -246,6 +250,91 @@
 .win[data-full="true"] > .win-bar,
 .win[data-full="true"] > .win-body {
   border-radius: 0;
+}
+/* A full window hides its title bar so content takes the whole height; the bar slides over the
+   content without resizing it when called from the top edge, by touch, or by keyboard focus. */
+.win[data-full="true"] > .win-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  transform: translateY(-100%);
+  pointer-events: none;
+  box-shadow: none;
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    box-shadow 180ms ease;
+}
+.win[data-full="true"][data-bar-shown="true"] > .win-bar,
+.win[data-full="true"] > .win-bar:has(:focus-visible) {
+  transform: translateY(0);
+  pointer-events: auto;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+}
+/* What the window shows moves down with the bar, at its own size: the bar would lie on the tabs at
+   the top of it, labdeck's own or those of a page in a frame. */
+.win[data-full="true"] > .win-body > * {
+  transition: transform 180ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+.win[data-full="true"][data-bar-shown="true"] > .win-body > *,
+.win[data-full="true"]:has(> .win-bar :focus-visible) > .win-body > * {
+  transform: translateY(32px);
+}
+.desk-area[data-overview="true"] .win[data-full="true"] > .win-bar {
+  position: relative;
+  transform: none;
+  box-shadow: none;
+}
+.win-bar-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 8px;
+  z-index: 19;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  touch-action: none;
+}
+.win[data-bar-shown="true"] > .win-bar-edge {
+  pointer-events: none;
+}
+.win-bar-handle {
+  width: 64px;
+  height: 100%;
+  padding: 2px 0 0;
+  border: 0;
+  background: none;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.win-bar-handle::after {
+  content: "";
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 28%, transparent);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+@media (hover: none), (pointer: coarse) {
+  .win-bar-edge {
+    height: 14px;
+  }
+  .win-bar-handle::after {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .win[data-full="true"] > .win-bar,
+  .win[data-full="true"] > .win-body > *,
+  .win-bar-handle::after {
+    transition: none;
+  }
 }
 .win-bar {
   flex: none;

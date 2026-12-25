@@ -1,7 +1,8 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, measureElement } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, idPath, type AgentState, type Conversation as Page } from "../api";
 import { useEvents, useEventsClient } from "../events-context";
+import { useSeen } from "../shell/seen";
 import { strings } from "../strings";
 import { Composer } from "./Composer";
 import { AssistantItem } from "./items/AssistantItem";
@@ -11,6 +12,7 @@ import { QuestionItem } from "./items/QuestionItem";
 import { ThinkingItem } from "./items/ThinkingItem";
 import { ToolGroupItem } from "./items/ToolGroupItem";
 import { ToolItem } from "./items/ToolItem";
+import { match, outbox, useSendError, useSent } from "./outbox";
 import { groupTools, rowHolds, type Row as RowItem } from "./toolGroups";
 import { UserItem } from "./items/UserItem";
 import { addNewer, addOlder, emptyThread, type Thread } from "./thread";
@@ -21,6 +23,12 @@ const t = strings.chat;
 const NEAR_BOTTOM_PX = 48;
 /** Closer to the start than this fetches the page before. */
 const NEAR_TOP_PX = 400;
+/** How long the working sign waits, after a send, for the state to say that Claude started. */
+const START_MS = 15_000;
+/** How long, with Claude not working, a sent message may still be missing from the transcript. */
+const SHOW_MS = 30_000;
+/** How many pages back a sent message is looked for after the talk was read anew. */
+const LOOK_BACK = 10;
 
 interface Props {
   pane: string;
@@ -43,18 +51,57 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   const before = useRef<number | null>(null);
   const fetching = useRef(false);
   const stick = useRef(true);
+  /** How tall the list and its view were when its end was last known to be in view. */
+  const end = useRef({ height: 0, view: 0 });
   /** Set just before older items go in front: the row to keep where it is. */
   const anchor = useRef<{ id: string; gap: number } | null>(null);
   const folds = useMemo(() => new Map<string, boolean>(), []);
-  const items = useMemo(() => groupTools(thread.items), [thread.items]);
+  const sent = useSent(pane);
+  const { left, claimed } = useMemo(() => match(sent, thread.items), [sent, thread.items]);
+  /** The row of a message that was sent keeps the key it had while on its way, so it is the
+   *  same row, as tall as it was, when the transcript's own takes its place. */
+  const keys = useRef(new Map<string, string>());
+  for (const [item, entry] of claimed) keys.current.set(item, entry);
+  const items = useMemo(
+    () => [...groupTools(thread.items), ...left.map((entry): Shown => ({ id: entry.id, kind: "sending", text: entry.text }))],
+    [thread.items, left],
+  );
+  useLayoutEffect(() => outbox.taken(pane, claimed), [pane, claimed]);
 
+  /** Counts the sends whose turn may not have started yet. */
+  const [starting, setStarting] = useState(0);
+  const refused = useSendError(pane);
+  useEffect(() => setStarting(0), [state, refused]);
+  useEffect(() => {
+    if (!starting) return;
+    const timer = setTimeout(() => setStarting(0), START_MS);
+    return () => clearTimeout(timer);
+  }, [starting]);
+  const working = state === "working" || (starting > 0 && state !== "question" && state !== "permission");
+
+  // What still has not shown once Claude is idle never will: a command that writes nothing.
+  useEffect(() => {
+    if (!sent.length || !connected || status === "loading" || (state !== "done" && state !== null)) return;
+    const timer = setTimeout(() => outbox.expire(pane), SHOW_MS);
+    return () => clearTimeout(timer);
+  }, [pane, sent, connected, status, state]);
+
+  const seen = useSeen();
+  /** Where the reader was while the list was last laid out. */
+  const place = useRef(0);
   const virtualizer = useVirtualizer({
     count: items.length,
+    // In a window that is put away every row measures nothing: its last size stays.
+    measureElement: (element, entry, instance) =>
+      element.getClientRects().length ? measureElement(element, entry, instance) : (instance.itemSizeCache.get(instance.options.getItemKey(instance.indexFromElement(element))) ?? 88),
     getScrollElement: () => list.current,
     estimateSize: () => 88,
     overscan: 6,
-    getItemKey: (index) => items[index].id,
+    getItemKey: (index) => keys.current.get(items[index].id) ?? items[index].id,
   });
+
+  const rows = useRef(items);
+  rows.current = items;
 
   const fetchPage = useCallback(
     async (cursor: number | null): Promise<Page> => {
@@ -75,7 +122,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
         if (page.items.length === 0) continue;
         const el = list.current;
         const first = el ? virtualizer.getVirtualItems().find((row) => row.end > el.scrollTop) : undefined;
-        if (el && first) anchor.current = { id: String(first.key), gap: first.start - el.scrollTop };
+        if (el && first) anchor.current = { id: rows.current[first.index].id, gap: first.start - el.scrollTop };
         setThread((now) => addOlder(now, page.items));
         break;
       }
@@ -91,11 +138,18 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     if (!connected) return;
     let stale = false;
     folds.clear();
+    keys.current.clear();
+    looked.current = 0;
     setThread(emptyThread());
     setStatus("loading");
     before.current = null;
     stick.current = true;
-    const unlisten = client.onConversation(pane, (incoming, again) => (again ? setSession((n) => n + 1) : setThread((now) => addNewer(now, incoming))));
+    end.current = { height: 0, view: 0 };
+    const unlisten = client.onConversation(pane, (incoming, again) => {
+      if (!again) return setThread((now) => addNewer(now, incoming));
+      outbox.dropCommands(pane);
+      setSession((n) => n + 1);
+    });
     const unwatch = client.watch(pane);
     fetchPage(null).then(
       (page) => {
@@ -129,19 +183,64 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   // Follow new items only while the reader is at the bottom.
   useLayoutEffect(() => {
     const el = list.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [total, items.length]);
+    if (!el || !stick.current) return;
+    // Rows that a scroll upwards brings in are measured before the scroll itself is told of.
+    const height = Math.min(end.current.height, el.scrollHeight);
+    const view = Math.max(end.current.view, el.clientHeight);
+    if (height - el.scrollTop - view < NEAR_BOTTOM_PX) toEnd(el);
+  }, [total, items.length, working]);
+
+  // Put away, the list forgets where it was and cannot be scrolled: put there once it is seen.
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!seen || !el) return;
+    if (stick.current) toEnd(el);
+    else el.scrollTop = place.current;
+  }, [seen]);
+
+  // Read anew, the talk starts at its latest page. What was sent longer ago than that is looked
+  // for further back, as far as the item that was last when it was sent.
+  const looked = useRef(0);
+  useEffect(() => {
+    if (status !== "ready") return;
+    const lost = left.filter((entry) => !thread.items.some((item) => item.id === entry.after));
+    if (!lost.length) looked.current = 0;
+    else if (before.current === null || fetching.current) return;
+    else if (looked.current < LOOK_BACK) {
+      looked.current += 1;
+      void loadOlder();
+    } else outbox.forget(pane, lost);
+  }, [pane, status, left, thread.items, loadOlder]);
 
   // A short conversation may not fill the screen; fetch more without waiting for a scroll.
   useEffect(() => {
     const el = list.current;
-    if (status === "ready" && el && el.scrollTop < NEAR_TOP_PX) void loadOlder();
-  }, [status, total, loadOlder]);
+    // A list that is not laid out reads as scrolled to its top.
+    if (status === "ready" && el && el.clientHeight && el.scrollTop < NEAR_TOP_PX) void loadOlder();
+  }, [status, total, seen, loadOlder]);
+
+  function send(text: string) {
+    outbox.send(pane, text, thread.items.at(-1)?.id ?? null);
+    // A command may be done with no turn at all, so it gets no sign of its own.
+    if (!text.startsWith("/")) setStarting((n) => n + 1);
+    // Whoever sends goes to the end, wherever they were reading.
+    stick.current = true;
+    end.current = { height: 0, view: 0 };
+    setAway(false);
+  }
+
+  function toEnd(el: HTMLElement) {
+    el.scrollTop = el.scrollHeight;
+    end.current = { height: el.scrollHeight, view: el.clientHeight };
+  }
 
   function onScroll() {
     const el = list.current!;
+    if (!el.clientHeight) return;
+    place.current = el.scrollTop;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
     stick.current = atBottom;
+    if (atBottom) end.current = { height: el.scrollHeight, view: el.clientHeight };
     setAway(!atBottom);
     if (el.scrollTop < NEAR_TOP_PX) void loadOlder();
   }
@@ -149,8 +248,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   function toLatest() {
     stick.current = true;
     setAway(false);
-    const el = list.current!;
-    el.scrollTop = el.scrollHeight;
+    toEnd(list.current!);
   }
 
   return (
@@ -177,23 +275,36 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
           </div>
         </FoldContext.Provider>
         </PaneContext.Provider>
+        {working && (
+          <div className="chat-working" role="status" data-still={!seen}>
+            <i />
+            <i />
+            <i />
+            <span className="visually-hidden">{t.working}</span>
+          </div>
+        )}
       </div>
       {away && (
         <button className="chat-latest" onClick={toLatest}>
           {t.latest}
         </button>
       )}
-      <Composer pane={pane} state={state} onOpenTerminal={onOpenTerminal} />
+      <Composer pane={pane} state={state} onSend={send} onOpenTerminal={onOpenTerminal} />
     </div>
   );
 }
 
-function Row({ item }: { item: RowItem }) {
+/** A row of the list: an item of the talk, or a message on its way into it. */
+type Shown = RowItem | { id: string; kind: "sending"; text: string };
+
+function Row({ item }: { item: Shown }) {
   switch (item.kind) {
     case "tools":
       return <ToolGroupItem group={item} />;
     case "user":
       return <UserItem text={item.text} />;
+    case "sending":
+      return <UserItem text={item.text.replace(/\r\n?/g, "\n").trimEnd()} sending />;
     case "assistant":
       return <AssistantItem text={item.text} />;
     case "image":

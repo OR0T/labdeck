@@ -54,6 +54,32 @@ fn the_file_sets_what_this_installation_differs_in() {
 }
 
 #[test]
+fn a_pod_can_be_given_the_day_it_stops_being_shown() {
+    let config = built(
+        r#"
+        [pods]
+        dir = "/var/cache/xu"
+
+        [pods.hide_after]
+        "pod-1-0" = "2026-12-31"
+        "pod-2-0" = 2027-01-15
+        "pod-3-0" = "31/12/2026"
+        "pod-4-0" = "2026-02-30"
+        "pod-5-0" = 20261231
+        "#,
+        Given::default(),
+    );
+    let days = &config.pods_hide_after;
+    assert_eq!(days["pod-1-0"], Ok((2026, 12, 31)));
+    assert_eq!(days["pod-2-0"], Ok((2027, 1, 15)));
+    // A day that cannot be read is kept as what was written, to be told once, and hides nothing.
+    for pod in ["pod-3-0", "pod-4-0", "pod-5-0"] {
+        assert!(days[pod].as_ref().is_err_and(|written| written.contains(pod)), "{pod}: {:?}", days[pod]);
+    }
+    assert!(built("[pods]\ndir = \"/x\"\n", Given::default()).pods_hide_after.is_empty());
+}
+
+#[test]
 fn what_is_given_on_the_command_line_comes_first() {
     let given = Given { port: Some(9100), tmux: Some("/opt/tmux".into()), pods_dir: Some("/elsewhere".into()), ..Given::default() };
     let config = built("port = 9000\ntmux = \"tmux\"\n[pods]\ndir = \"/var/cache/xu\"\n", given);
@@ -72,4 +98,19 @@ fn a_file_that_cannot_be_understood_is_told_and_nothing_is_guessed() {
     assert!(error.contains("config.toml") && error.contains("prot"), "{error}");
     std::fs::write(&file, "port = \"many\"\n").unwrap();
     assert!(Settings::load(&file).is_err());
+}
+
+#[test]
+fn the_environment_comes_before_the_file_for_xpra_too() {
+    let xpra = |file: &str, given: Option<&str>| built(file, Given { xpra: given.map(PathBuf::from), ..Given::default() }).xpra;
+    // The only test that looks at xpra, so the others do not mind.
+    std::env::set_var("LABDECK_XPRA", "/env/xpra");
+    assert_eq!(xpra("xpra = \"/file/xpra\"", None), Some(PathBuf::from("/env/xpra")));
+    assert_eq!(xpra("xpra = \"\"", None), Some(PathBuf::from("/env/xpra")));
+    assert_eq!(xpra("xpra = \"/file/xpra\"", Some("/line/xpra")), Some(PathBuf::from("/line/xpra")));
+    std::env::set_var("LABDECK_XPRA", "");
+    assert_eq!(xpra("xpra = \"/file/xpra\"", None), None, "empty means none");
+    std::env::remove_var("LABDECK_XPRA");
+    assert_eq!(xpra("xpra = \"~/bin/xpra\"", None), Some(PathBuf::from("/home/me/bin/xpra")));
+    assert_eq!(xpra("xpra = \"\"", None), None);
 }

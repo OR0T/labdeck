@@ -327,3 +327,91 @@ test("a page shared with you names its owner and opens like your own", async ({ 
     server.close();
   }
 });
+
+/**
+ * A stand-in html-mcp-web for the project in `folder` with two artifacts. Its page shows the artifact its address
+ * names and switches between them as html-mcp does, changing only its own address.
+ */
+function htmlProject(folder: string): Promise<Server> {
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://x");
+    response.setHeader("content-type", "application/json");
+    if (url.pathname === "/state") {
+      response.end(JSON.stringify({ project_dir: folder, artifacts: { slides: { main_file: "artifacts/slides/slides.html", layout: "slides" }, report: { main_file: "artifacts/report/report.html", layout: "report" } } }));
+    } else if (url.pathname.endsWith("/comments")) {
+      response.end(JSON.stringify({ comments: url.pathname.includes("slides") ? [{}, {}] : [{}] }));
+    } else {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html><title>html-mcp</title><h1 id="shown"></h1><button id="other">report</button>
+<script>
+  const shown = () => { const q = new URLSearchParams(location.search); document.getElementById("shown").textContent = (q.get("artifact") || "slides") + (q.get("embedded") === "1" ? " embedded" : ""); };
+  document.getElementById("other").onclick = () => { const q = new URLSearchParams(location.search); q.set("artifact", "report"); history.replaceState(null, "", "?" + q); shown(); };
+  shown();
+</script>`);
+    }
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+test("an html-mcp project is one tab in labdeck, its artifacts html-mcp's own tabs inside it, framed as embedded", async ({ lab, signedIn: page, viewport }) => {
+  const server = await htmlProject("/work/lab meeting");
+  try {
+    const port = (server.address() as AddressInfo).port;
+    lab.review(200, "html-mcp", port);
+    await lab.signInOneSite(page);
+    await page.goto(`${lab.oneSite}/reviews`);
+    // One row, named by the project's folder, with the open comments of both artifacts.
+    const rows = page.getByRole("region", { name: "HTML (html-mcp)" }).getByTestId("review");
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("lab meeting");
+    await expect(rows).toContainText("3");
+    await rows.getByRole("link").click();
+    const frame = page.frameLocator('iframe[title="lab meeting"]');
+    // Framed at the project's start, told it is inside labdeck.
+    await expect(frame.getByRole("heading")).toHaveText("slides embedded");
+    await expect(page.locator("iframe")).toHaveAttribute("src", new RegExp(`^http://p${port}-[0-9a-f]{32}\\.labdeck\\.localhost:${new URL(lab.oneSite).port}/\\?embedded=1$`));
+    // The address for a tab of its own is the page as it is, not embedded.
+    await expect(page.getByRole("link", { name: "새 탭에서 열기" })).toHaveAttribute("href", /\/$/);
+    const tabs = page.getByRole("tablist", { name: "HTML" });
+    if ((viewport?.width ?? 0) >= 900) await expect(tabs.getByRole("tab")).toHaveText(["lab meeting"]);
+    // Another artifact inside html-mcp leaves labdeck's tab and address as they are.
+    const at = page.url();
+    await frame.getByRole("button", { name: "report" }).click();
+    await expect(frame.getByRole("heading")).toHaveText("report embedded");
+    expect(page.url()).toBe(at);
+    if ((viewport?.width ?? 0) >= 900) await expect(tabs.getByRole("tab", { name: "lab meeting" })).toHaveAttribute("aria-selected", "true");
+    // A reload opens the project again at its start: labdeck keeps the project, html-mcp its own choice.
+    await page.reload();
+    await expect(frame.getByRole("heading")).toHaveText("slides embedded");
+    expect(page.url()).toBe(at);
+  } finally {
+    server.close();
+  }
+});
+
+test("an embedded page is told dark when labdeck uses the night theme", async ({ lab, signedIn: page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  const server = createServer((req, res) => {
+    if (req.url === "/api/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ doc_name: "night-check.tex", unresolved_comments: 0 }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(
+      `<!doctype html><head></head><body><h1 id="scheme"></h1><script>document.getElementById("scheme").textContent = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";</script></body>`,
+    );
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    lab.review(101, "tex-mcp", port);
+    await page.goto(`${lab.url}/settings`);
+    await page.getByLabel("화면 테마").selectOption({ label: "밤" });
+    await page.goto(`${lab.url}/reviews/open?port=${port}&name=night-check.tex`);
+    await expect(page.locator("iframe")).toHaveAttribute("name", "labdeck-dark");
+    await expect(page.frameLocator('iframe[title="night-check.tex"]').locator("#scheme")).toHaveText("dark");
+  } finally {
+    server.close();
+  }
+});

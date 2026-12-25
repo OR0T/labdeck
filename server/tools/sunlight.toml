@@ -14,8 +14,9 @@ id = "id"
 open = "/#/paper/{id}"
 check = "/api/papers/{id}"
 
-# Started by labdeck when the papers screen opens and no Sunlight runs. `sunlight start`
-# starts the server in the background and ends once it answers.
+# Started by labdeck when it starts and again whenever it stops, and when the papers screen
+# opens and no Sunlight runs. `sunlight start` starts the server in the background and ends
+# once it answers.
 [start]
 command = "~/.local/bin/sunlight"
 args = ["start"]

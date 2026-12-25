@@ -271,3 +271,49 @@
     animation: term-cursor 1.1s steps(1, end) infinite;
   }
 }
+/* Pictures a program drew (pictures.ts), over the cells that hold their placeholders. */
+.term-pictures {
+  position: absolute;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+}
+.term-picture-area {
+  position: absolute;
+  overflow: hidden;
+}
+.term-picture {
+  position: absolute;
+  max-width: none;
+  object-fit: contain;
+  background: var(--term-bg);
+}
+/* The cells of a picture the page could not get: a light frame, and a word on how to get it. */
+.term-picture-missing {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0 4px;
+  border: 1px dashed color-mix(in srgb, var(--term-fg) 28%, transparent);
+  border-radius: 3px;
+  background: transparent;
+  color: color-mix(in srgb, var(--term-fg) 55%, transparent);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.term-picture-missing:hover,
+.term-picture-missing:focus-visible {
+  border-color: color-mix(in srgb, var(--term-fg) 55%, transparent);
+  color: color-mix(in srgb, var(--term-fg) 85%, transparent);
+  background: color-mix(in srgb, var(--term-fg) 6%, transparent);
+  outline: none;
+}

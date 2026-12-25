@@ -102,7 +102,8 @@ You can reach labdeck without a VPN while it continues listening on `127.0.0.1` 
 
 ## Outside tunnel behavior and limits
 
-- Outside access starts closed whenever labdeck starts, restarts, or reboots. Open it again from `localhost` to get a new address.
+- Outside access stays as you left it. If it was open when labdeck stopped (an upgrade, a crash, a reboot), labdeck opens it again when it starts, without anyone signing in. If you closed it, it stays closed. When the network is not up yet, labdeck keeps trying, waiting longer each time up to five minutes, until it opens or you close it.
+- The quick tunnel address is new each time. Settings and `labdeck status` show it. A tunnel that ends while labdeck runs is not started again until labdeck restarts. With an outside name set for good, without `cloudflared` or without an authenticator app, nothing is opened at the start.
 - Failed sign-in attempts from outside have their own rate limits (5 per minute and 20 per hour across all external requests combined), so outside guessing cannot lock you out locally.
 - Each authenticator code works once.
 - If you lose your phone, run `labdeck setup-code` on the server to set a new password and clear the authenticator app. Register a new authenticator app before opening outside access again.

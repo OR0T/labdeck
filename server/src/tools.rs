@@ -1,7 +1,7 @@
 //! What labdeck knows about the programs it lists and opens: one description per tool.
 //!
 //! The tools are developed elsewhere and change, so their process names, the addresses that
-//! tell about them and the fields of their answers are data. Three descriptions are built in;
+//! tell about them and the fields of their answers are data. Four descriptions are built in;
 //! a file in the user's tools folder replaces the built-in one of the same name or adds a tool.
 
 use std::path::Path;
@@ -9,8 +9,12 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::Value;
 
-const BUILT_IN: [&str; 3] =
-    [include_str!("../tools/html-mcp.toml"), include_str!("../tools/sunlight.toml"), include_str!("../tools/tex-mcp.toml")];
+const BUILT_IN: [&str; 4] = [
+    include_str!("../tools/datadeck.toml"),
+    include_str!("../tools/html-mcp.toml"),
+    include_str!("../tools/sunlight.toml"),
+    include_str!("../tools/tex-mcp.toml"),
+];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Tool {
@@ -77,7 +81,8 @@ pub struct Send {
     pub check: Option<String>,
 }
 
-/// How labdeck starts the tool when it is wanted and not running.
+/// How labdeck starts the tool: when labdeck starts, whenever the tool stops, and when it is
+/// wanted and not running.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Start {
     /// The program; a leading `~/` is the home folder. It runs in its own folder.
@@ -121,7 +126,7 @@ impl Tool {
             Some(rest) => home.join(rest),
             None => Path::new(&session.file).to_path_buf(),
         };
-        let value: Option<Value> = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str(&text).ok());
+        let value: Option<Value> = read_small(&file).and_then(|text| serde_json::from_slice(&text).ok());
         match value.as_ref().map(|value| at(value, &session.field)).and_then(Value::as_str) {
             Some(secret) if !secret.is_empty() && secret.chars().all(|c| c.is_ascii_graphic()) && session.header.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {
                 format!("{}: {secret}\r\n", session.header)
@@ -129,6 +134,25 @@ impl Tool {
             _ => String::new(),
         }
     }
+}
+
+/// The most a secret's file may hold.
+const SECRET_FILE_LIMIT: u64 = 64 * 1024;
+
+/// The bytes of a regular file of at most `SECRET_FILE_LIMIT`, not reached through a link at its
+/// last step. Opened without waiting, so a FIFO put there does not hold the request up. It runs
+/// on the request's own task: the file is small and local, and reading it each time follows a
+/// secret the tool has changed.
+fn read_small(file: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let opened = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(file).ok()?;
+    if !opened.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    opened.take(SECRET_FILE_LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= SECRET_FILE_LIMIT).then_some(bytes)
 }
 
 fn root() -> String {

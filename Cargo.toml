@@ -1,5 +1,5 @@
 [workspace]
-members = ["server"]
+members = ["server", "crates/gdsview"]
 resolver = "2"
 
 [profile.release]
@@ -11,4 +11,9 @@ strip = true
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+# Reading a large layout takes seconds unoptimised, in the tests and in a debug server.
+[profile.dev.package.gdsview]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
 opt-level = 3

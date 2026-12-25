@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
-import { api, ApiError, idPath, type AgentState } from "../api";
+import { api, ApiError, idPath, withKey, type AgentState } from "../api";
 import { readPref, removePref, writePref } from "../prefs";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { fitsAttachment } from "./attach";
 import { currentHeights, enterSends } from "./enter";
 import { MenuSheet } from "./MenuSheet";
+import { outbox, useSendError } from "./outbox";
 import { complete, rank, slashToken, type SlashCommand, type SlashToken } from "./slash";
+import { useSeen } from "../shell/seen";
 
 const t = strings.chat;
 const MAX_LINES = 8;
@@ -15,33 +17,45 @@ const MAX_LINES = 8;
 interface Props {
   pane: string;
   state: AgentState | null;
+  /** Takes a message to send; what cannot be sent comes back through the outbox. */
+  onSend: (text: string) => void;
   onOpenTerminal: () => void;
 }
 
 /** Where a message to Claude is written. What is typed stays on this device until sent. */
-export function Composer({ pane, state, onOpenTerminal }: Props) {
+export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   const key = `draft.${pane}`;
   const [text, setText] = useState(() => readPref(key, ""));
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [attaching, setAttaching] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // What is in the box now, for work that finishes after later keystrokes.
   const latest = useRef(text);
   latest.current = text;
+  const refused = useSendError(pane);
+  useEffect(
+    () =>
+      outbox.onBack(pane, (back) => {
+        latest.current = latest.current ? `${back}\n${latest.current}` : back;
+        change(latest.current);
+      }),
+    [pane],
+  );
   const wide = useWide();
   /** The mode Claude Code shows under its own input box: it can be changed there as well. */
   const [mode, setMode] = useState<string | null>(null);
   const readMode = useCallback(() => {
     if (document.visibilityState === "visible") api.get<{ mode: string | null }>(`/api/panes/${idPath(pane)}/mode`).then((now) => setMode(now.mode), () => {});
   }, [pane]);
+  const seen = useSeen();
+  useEffect(() => setMode(null), [readMode]);
   useEffect(() => {
-    setMode(null);
+    if (!seen) return;
     readMode();
     const timer = setInterval(readMode, 3000);
     return () => clearInterval(timer);
-  }, [readMode]);
+  }, [readMode, seen]);
 
   // Grows with the text, from one line up to eight, then scrolls inside.
   useLayoutEffect(() => {
@@ -100,7 +114,7 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
       }
       setAttaching(file.name);
       try {
-        const response = await fetch(`/api/files/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, credentials: "same-origin" });
+        const response = await fetch(`/api/files/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, credentials: "same-origin", headers: withKey() });
         if (!response.ok) throw new Error();
         const { path } = (await response.json()) as { path: string };
         const now = latest.current;
@@ -114,18 +128,12 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
     setAttaching("");
   }
 
-  async function send() {
-    if (busy || attaching || !text.trim()) return;
-    setBusy(true);
+  function send() {
+    if (attaching || !text.trim()) return;
     setError("");
-    try {
-      await api.post(`/api/panes/${idPath(pane)}/message`, { text });
-      change("");
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
+    setOffer(null);
+    onSend(text);
+    change("");
   }
 
   async function key_(name: "escape" | "shift-tab") {
@@ -145,7 +153,7 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
     // While a Hangul syllable is being composed, Enter only finishes it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    void send();
+    send();
   }
 
   // Text pasted into a menu would be taken as an answer, so a waiting menu is answered by its choices.
@@ -153,9 +161,9 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
 
   return (
     <div className="composer">
-      {error && (
+      {(error || refused) && (
         <div className="notice bad" role="alert">
-          {error}
+          {error || refused}
         </div>
       )}
       {offer && offer.list.length > 0 && (
@@ -212,7 +220,7 @@ export function Composer({ pane, state, onOpenTerminal }: Props) {
               </svg>
             </button>
           )}
-          <button className="send" aria-label={t.send} disabled={busy || !!attaching || !text.trim()} onClick={send}>
+          <button className="send" aria-label={t.send} disabled={!!attaching || !text.trim()} onClick={send}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 19V5M6 11l6-6 6 6" />
             </svg>

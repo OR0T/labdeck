@@ -1,10 +1,74 @@
 # Files
 
-Anyone signed in can browse, view, download, and upload files anywhere the server's user has read or write permission, matching the reach of the terminal. Deleting, renaming, and moving files are not supported.
+Anyone signed in can browse, manage, preview, edit, search, download and upload files anywhere the server's user can read or write, the same reach as the terminal. File names and contents are never logged.
 
-- Uploads go to the currently open folder, up to 2 GiB per file, and prompt before overwriting an existing file.
-- PDFs opened from the Files (파일) screen use the same viewer as the [Papers](papers.md) screen, without handwriting.
-- File names and contents are never logged.
+## Browsing
+
+- A list view (columns for name, size, modified date, kind and permissions, all sortable and resizable, folders first) and a grid view with image thumbnails.
+- The toolbar has back, forward and up, a path you can click or edit (`Cmd/Ctrl+L`), a filename search under the current folder, a hidden-file switch, new folder and upload.
+- The sidebar holds Home, Trash, your bookmarks and recent folders. On a phone it opens as a sheet.
+- The open folder updates when its contents change.
+- A listing stops at 50,000 entries. A search returns up to 300 names and stops after 10 seconds or 100,000 entries.
+
+## Selecting and changing files
+
+- Select with a click, `Shift`, `Cmd/Ctrl` or a drag box. Arrow keys move, typing finds a name, `Enter` opens and `Space` opens Quick Look.
+- `F2` renames, `Cmd/Ctrl+A` selects all, `Cmd/Ctrl+C`, `X` and `V` copy, cut and paste, `Cmd/Ctrl+Backspace` (or `Delete`) moves to the Trash, `Cmd/Ctrl+Z` undoes the last rename, move or trash, and `Cmd/Ctrl+I` shows Get Info with owner, group, sizes and `chmod` checkboxes.
+- Drag items onto a folder, the path bar or a sidebar place to move them. You can also open a new tmux session in the current folder.
+- Several files or a folder download as one ZIP, made while it downloads, with up to 50,000 entries.
+
+## Uploads
+
+Drag files or folders onto the screen, up to 2 GiB per file. A transfers panel shows progress and speed, with cancel and retry. When a name is taken you choose to replace, keep both or skip, for that file or for all that remain.
+
+## Previews and editing
+
+Quick Look and the file view show these, and the arrow keys step through a folder.
+
+| Files | What you see | Limits |
+|---|---|---|
+| Images (`png`, `jpg`, `gif`, `webp`, `svg`), audio, video | The picture or a player | Audio and video play only if your browser can decode them |
+| PDF | The reader of the [Papers](papers.md) screen, without handwriting | |
+| Markdown, CSV and TSV, HTML | Rendered. HTML runs no scripts and loads nothing from the network | Rendered up to 2 MiB, larger files show as text. A table shows up to 5,000 rows |
+| Source code and plain text | Highlighted text | |
+| Logs, netlists and libraries, number tables, JSON, JSON Lines | Viewers of their own, described below | |
+| GDSII (`.gds`, `.gds2`, `.gdsii`, also gzipped) | Layout viewer | OASIS (`.oas`) is not drawn |
+| `docx`, `pptx`, `xlsx` (and their macro and template forms), `hwpx` | Read-only view | |
+| `doc`, `ppt`, `xls`, `xlsb`, `hwp` and their templates | Download only | |
+
+Text files up to 2 MiB can be edited in place, in UTF-8 or CP949. labdeck does not save over a file that changed on disk without asking. Symbolic links and `.gz` files cannot be edited. UTF-16 files are not shown.
+
+### Large text files
+
+labdeck picks the viewer from what the file holds and then from its name. Only the lines on screen are loaded, so a log of several gigabytes opens at once.
+
+- **Logs** open at the end and can follow new lines. You can see error and warning counts, jump between them, filter to them, find text, go to a line, wrap lines and show or drop ANSI colours. Find takes literal text, not regular expressions, and ignores case for English letters only.
+- **Netlists and libraries** are coloured and have a list of the names they define, up to 20,000.
+- **Number tables** show as a table or a line plot (up to 64 columns, up to 8 plotted at once).
+- **JSON** up to 8 MiB shows as a folding tree, larger files as lines. A **JSON Lines** record opens as a tree up to 512 KiB.
+- A very long line is cut at 4 KiB, with the number of bytes left out.
+- A `.gz` file is unpacked first, up to 1 GiB of its contents, and cannot be followed.
+
+### Layouts (GDSII)
+
+- Pan, zoom (wheel, trackpad or pinch), zoom to a box, rulers that snap to corners and edges, layers on and off, top cells and all cells, and how many levels of cells to draw.
+- A KLayout `.lyp` file named like the layout, or the only one in its folder, gives layer names, colours and order.
+- Limits: a file of 1 GiB, 768 MiB after unpacking, 1.5 GiB of memory once read, 15 million shapes, 60 million points, 100,000 cells, 100 levels and 1,024 layers. A very dense view is drawn only in part and says so.
+
+### Office documents
+
+- Files up to 200 MiB. One that takes too long or too much memory to read is shown in part or refused, and the screen says which. Password-protected and broken files say so.
+- Fonts are substituted, so line breaks can differ from the original.
+- Some things are only marked or left out: SmartArt and embedded objects, charts in Word and Hangul documents, charts and pictures in spreadsheets, conditional formatting and table styles. Floating positions in Word documents are not kept, unusual shapes on slides are drawn as boxes, and slide charts are drawn simply.
+- EMF and WMF pictures are drawn, or marked when they cannot be. Compressed `.emz` and `.wmz` pictures and WDP pictures are not drawn.
+- External pictures are never fetched.
+
+## Safety
+
+- Every change needs a signed-in device and a request from labdeck's own page.
+- labdeck refuses to write to or delete its own state folder, and to delete, move or rename `/`, your home folder or a mount point. A symbolic link is changed itself and not followed.
+- Deleting moves to the FreeDesktop Trash (`~/.local/share/Trash`, or the mount's `.Trash`). Where a mount has no usable trash, labdeck asks before deleting for good.
+- A file is replaced in one step, and never without asking.
 
 ## Attachments and Claude messages
 

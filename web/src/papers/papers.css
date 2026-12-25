@@ -1,3 +1,6 @@
+.papers .crumbs {
+  margin-top: 10px;
+}
 .papers .paper-text {
   flex: 1;
   min-width: 0;

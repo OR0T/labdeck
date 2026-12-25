@@ -1,0 +1,242 @@
+import type { Page, Route } from "@playwright/test";
+import { age, append, expect, say, test, type Lab } from "./fixtures";
+
+const list = (page: Page) => page.getByTestId("conversation-list");
+const box = (page: Page) => page.getByLabel("메시지");
+const send = (page: Page) => page.getByRole("button", { name: "보내기" });
+const sending = (page: Page) => page.locator(".item-user.sending");
+const bubbles = (page: Page) => page.locator(".item-user");
+const sign = (page: Page) => page.getByRole("status").filter({ hasText: "Claude가 작업 중" });
+const fromBottom = (page: Page) => list(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+
+/** A talk whose turn is over, in a pane that takes what is pasted into it. */
+function idle(lab: Lab, turns = 1): string {
+  const transcript = lab.claude("main:0.0", { status: "idle" });
+  for (let i = 0; i < turns; i++) append(transcript, say.user(`질문 ${i}`), say.assistant(`답변 ${i} 입니다.\n\n둘째 문단입니다.`));
+  age(transcript, 60);
+  lab.tmux("send-keys", "-t", "main:0.0", "cat", "Enter");
+  return transcript;
+}
+
+async function open(lab: Lab, page: Page) {
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByText("답변 0 입니다.").or(page.getByText(/^답변 \d+ 입니다\./).first()).first()).toBeVisible();
+}
+
+async function say_(page: Page, text: string) {
+  await box(page).fill(text);
+  await send(page).click();
+}
+
+/** Holds each message back until the test lets it go or refuses it. */
+async function hold(page: Page): Promise<Route[]> {
+  const held: Route[] = [];
+  await page.route("**/message", (route) => void held.push(route));
+  return held;
+}
+
+const refuse = (route: Route) =>
+  route.fulfill({ status: 409, json: { error: "needs_terminal", message: "Claude가 선택을 기다리고 있습니다. 터미널에서 답해 주세요." } });
+
+test("what is sent is at the end of the talk at once, and the transcript's own takes its place", async ({ lab, signedIn: page }) => {
+  const transcript = idle(lab, 30);
+  await open(lab, page);
+  const held = await hold(page);
+  await list(page).evaluate((el) => (el.scrollTop -= 900));
+  await expect(page.getByRole("button", { name: "최신으로" })).toBeVisible();
+  await say_(page, "첫 줄\n둘째 줄  ");
+  await expect(sending(page)).toContainText("둘째 줄");
+  await expect(sending(page)).toContainText("보내는 중");
+  await expect(box(page)).toHaveValue("");
+  await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+  await expect.poll(() => held.length).toBe(1);
+  await held[0].continue();
+  await expect.poll(() => lab.screen("main:0.0")).toContain("둘째 줄");
+  const row = page.getByTestId("item").last();
+  const before = await row.boundingBox();
+  const element = await row.elementHandle();
+  append(transcript, say.user("첫 줄\n둘째 줄"));
+  await expect(sending(page)).toHaveCount(0);
+  await expect(bubbles(page).filter({ hasText: "둘째 줄" })).toHaveCount(1);
+  // The same row, as tall as it was: nothing jumps.
+  expect(await element!.evaluate((el) => el.isConnected)).toBe(true);
+  expect((await row.boundingBox())!.height).toBe(before!.height);
+  await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+});
+
+test("two equal messages are two, sent in order, and a queued one keeps its mark until written", async ({ lab, signedIn: page }) => {
+  const transcript = idle(lab);
+  await open(lab, page);
+  await say_(page, "계속");
+  await say_(page, "계속");
+  await say_(page, "마지막");
+  await expect(sending(page)).toHaveCount(3);
+  await expect.poll(() => lab.screen("main:0.0").split("\n").filter((l) => l === "계속").length).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => lab.screen("main:0.0")).toContain("마지막");
+  expect(lab.screen("main:0.0").indexOf("마지막")).toBeGreaterThan(lab.screen("main:0.0").lastIndexOf("계속"));
+  append(transcript, say.user("계속"));
+  await expect(sending(page)).toHaveCount(2);
+  await expect(bubbles(page).filter({ hasText: "계속" })).toHaveCount(2);
+  // What was sent while Claude worked is kept as an attachment of the turn it joined.
+  append(
+    transcript,
+    JSON.stringify({ type: "attachment", uuid: "q1", timestamp: new Date().toISOString(), attachment: { type: "queued_command", commandMode: "prompt", prompt: "계속", origin: { kind: "human" } } }),
+    say.user('\n\n<pasted_content id="ab12">\n마지막\n</pasted_content id="ab12">\n'),
+  );
+  await expect(sending(page)).toHaveCount(0);
+  await expect(bubbles(page).filter({ hasText: "계속" })).toHaveCount(2);
+  await expect(bubbles(page).filter({ hasText: "마지막" })).toHaveText("마지막");
+});
+
+test("a refused message leaves the list and goes back in front of what was typed since", async ({ lab, signedIn: page }) => {
+  idle(lab);
+  await open(lab, page);
+  const held = await hold(page);
+  await say_(page, "첫째");
+  await say_(page, "둘째");
+  await box(page).fill("쓰는 중");
+  await expect.poll(() => held.length).toBe(1);
+  await refuse(held[0]);
+  await expect(box(page)).toHaveValue("첫째\n둘째\n쓰는 중");
+  await expect(page.getByRole("alert")).toContainText("선택을 기다리고");
+  await expect(sending(page)).toHaveCount(0);
+  await expect(sign(page)).toHaveCount(0);
+});
+
+test("a message on its way is kept through a reload", async ({ lab, signedIn: page }) => {
+  const transcript = idle(lab);
+  await open(lab, page);
+  await hold(page);
+  await say_(page, "가는 중인 글");
+  await expect(sending(page)).toContainText("가는 중인 글");
+  await page.reload();
+  await expect(sending(page)).toContainText("가는 중인 글");
+  append(transcript, say.user("가는 중인 글"));
+  await expect(sending(page)).toHaveCount(0);
+  await expect(bubbles(page).filter({ hasText: "가는 중인 글" })).toHaveCount(1);
+});
+
+test("what writes nothing does not stay for ever", async ({ lab, signedIn: page }) => {
+  await page.clock.install();
+  idle(lab);
+  await open(lab, page);
+  await say_(page, "/status");
+  await expect.poll(() => lab.screen("main:0.0")).toContain("/status");
+  await expect(sending(page)).toHaveCount(1);
+  await expect(sign(page)).toHaveCount(0);
+  await page.clock.fastForward(20_000);
+  await expect(sending(page)).toHaveCount(1);
+  // A jump of the clock may drop the live connection, and the wait starts over once it is back.
+  await expect(async () => {
+    await page.clock.fastForward(31_000);
+    await expect(sending(page)).toHaveCount(0, { timeout: 1000 });
+  }).toPass();
+  await expect(box(page)).toHaveValue("");
+});
+
+test("the sign shows from the send, and does not stay when nothing starts", async ({ lab, signedIn: page }) => {
+  await page.clock.install();
+  idle(lab);
+  await open(lab, page);
+  await expect(sign(page)).toHaveCount(0);
+  await say_(page, "시작해 줘");
+  await expect(sign(page)).toBeVisible();
+  await page.clock.fastForward(16_000);
+  await expect(sign(page)).toHaveCount(0);
+});
+
+test("the sign shows while Claude works, leaves a reader where they are, and can be still", async ({ lab, signedIn: page }) => {
+  const transcript = idle(lab, 30);
+  await open(lab, page);
+  await list(page).evaluate((el) => (el.scrollTop -= 900));
+  await expect(page.getByRole("button", { name: "최신으로" })).toBeVisible();
+  const at = await list(page).evaluate((el) => el.scrollTop);
+  lab.claude("main:0.0", { status: "busy" });
+  append(transcript, say.user("다음 일"));
+  await expect(sign(page)).toHaveCount(1, { timeout: 15_000 });
+  expect(Math.abs((await list(page).evaluate((el) => el.scrollTop)) - at)).toBeLessThan(2);
+  await page.getByRole("button", { name: "최신으로" }).click();
+  await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+  const dot = sign(page).locator("i").first();
+  expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).toBe("chat-working");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+});
+
+for (const taken of [true, false]) {
+  test(`a message written far back while the page was away is found, ${taken ? "taken by the server" : "its request unanswered"}`, async ({ lab, signedIn: page }) => {
+    const transcript = idle(lab, 30);
+    await open(lab, page);
+    if (!taken) await hold(page);
+    await say_(page, "자리를 비운 사이의 글");
+    if (taken) await expect.poll(() => lab.screen("main:0.0")).toContain("자리를 비운 사이의 글");
+    await page.goto("about:blank");
+    append(transcript, say.user("자리를 비운 사이의 글"));
+    for (let i = 100; i < 160; i++) append(transcript, say.user(`질문 ${i}`), say.assistant(`답변 ${i} 입니다.`));
+    await page.goto(`${lab.url}/s/main`);
+    await expect(page.getByText("답변 159 입니다.")).toBeVisible();
+    await expect(sending(page)).toHaveCount(0);
+    await expect(box(page)).toHaveValue("");
+    await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+  });
+}
+
+/** What can be scrolled around the list: the page, or anything between it and the list. */
+const scrollsAround = (page: Page) =>
+  list(page).evaluate((el) => {
+    const around: string[] = [];
+    for (let up = el.parentElement; up; up = up.parentElement) {
+      const over = up.scrollHeight - up.clientHeight;
+      if (over > 1 && (up === document.documentElement || getComputedStyle(up).overflowY !== "visible")) around.push(`${up.className || up.tagName}: ${over}`);
+    }
+    return around;
+  });
+
+test("only the talk scrolls while Claude works, not the box under it", async ({ lab, signedIn: page }) => {
+  const transcript = idle(lab, 30);
+  await open(lab, page);
+  lab.claude("main:0.0", { status: "busy" });
+  append(transcript, say.user("다음 일"));
+  await expect(sign(page)).toHaveCount(1, { timeout: 15_000 });
+  await list(page).evaluate((el) => (el.scrollTop -= 900));
+  await expect(page.getByRole("button", { name: "최신으로" })).toBeVisible();
+  expect(await scrollsAround(page)).toEqual([]);
+});
+
+/** Whether the page lets a finger that goes up from `target` move something. */
+const moves = (page: Page, target: string) =>
+  page.locator(target).first().evaluate((el) => {
+    const send = (type: string, clientY: number) => {
+      const touch = new Touch({ identifier: 1, target: el, clientX: 100, clientY });
+      return el.dispatchEvent(new TouchEvent(type, { touches: [touch], bubbles: true, cancelable: true }));
+    };
+    send("touchstart", 100);
+    return send("touchmove", 60);
+  });
+
+test("with the keyboard up a finger on the box or the head does not slide the page", async ({ lab, signedIn: page, browserName }) => {
+  test.skip(browserName === "webkit", "Playwright's WebKit makes no touches");
+  idle(lab, 30);
+  await open(lab, page);
+  expect(await moves(page, ".composer-bar")).toBe(true);
+  // iOS keeps the page its full height under the keyboard, and only the visible part gets shorter.
+  const keyboard = (height: number, scale = 1) =>
+    page.evaluate(
+      ([height, scale]) => {
+        Object.defineProperty(window.visualViewport!, "height", { configurable: true, value: height });
+        Object.defineProperty(window.visualViewport!, "scale", { configurable: true, value: scale });
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      },
+      [height, scale],
+    );
+  await keyboard(450);
+  expect(await moves(page, ".composer-bar")).toBe(false);
+  expect(await moves(page, ".composer textarea")).toBe(false);
+  expect(await moves(page, "h1, [role=tablist]")).toBe(false);
+  expect(await moves(page, ".chat-row")).toBe(true);
+  await box(page).fill("줄\n".repeat(40));
+  expect(await moves(page, ".composer textarea")).toBe(true);
+  // A page enlarged with two fingers still has to be moved about.
+  await keyboard(450, 1.5);
+  expect(await moves(page, ".composer-bar")).toBe(true);
+});

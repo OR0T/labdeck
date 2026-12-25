@@ -19,18 +19,30 @@
 # Programs asked for numbers. Left out, they are looked for on PATH (agy and cloudflared
 # also in ~/.local/bin); an empty value means never.
 # nvidia_smi = "/usr/bin/nvidia-smi"
+# getent = ""  # lists the accounts whose home directories the server screen adds up
 # agy = ""
 # cloudflared = "~/.local/bin/cloudflared"
+
+# `xpra`, for the Programs app. Left out, it is looked for in XPRA_BIN, a few usual places
+# and PATH; an empty value means never.
+# xpra = "/usr/bin/xpra"
 
 # New releases on GitHub are taken by themselves: the supervisor looks every 6 hours, puts the
 # new program in place of this one and starts again. false keeps the installed one.
 # update = true
 
-# When the Papers screen opens and no Sunlight runs, labdeck installs it (or updates it) from its
-# site, lets labdeck's addresses frame it and starts it. false leaves Sunlight to you.
+# labdeck installs Sunlight from its site when the Papers screen first needs it, keeps it running
+# and up to date, and lets labdeck's addresses frame it. false leaves Sunlight to you.
 # sunlight = true
 
-# Shared cloud pods, where a monitor leaves `pod*.json` scans (see README). Off unless set.
+# Shared cloud pods, where a monitor leaves `pod*.json` scans (see docs/server.md). Off unless set.
 # [pods]
 # dir = "/var/cache/xu"
 # name = "ncloud"
+#
+# A pod that is going away: the last day it is shown. From the day after (in this machine's time
+# zone) it is no longer shown. The name is the one the server screen shows. A day that cannot be
+# read is logged at start and hides nothing. Needs [pods] dir above.
+# [pods.hide_after]
+# "pod-1" = "2026-12-31"
+# "pod-2" = "2026-12-31"

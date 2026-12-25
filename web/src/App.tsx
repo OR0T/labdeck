@@ -6,6 +6,7 @@ import { useDesktop } from "./shell/layout";
 import { api, UNAUTHORIZED } from "./api";
 import { Notices } from "./notices/Notices";
 import { EventsProvider, useEvents } from "./events-context";
+import { HeldNote } from "./HeldNote";
 import { HostContext } from "./host";
 import { Login } from "./screens/Login";
 import { PhoneShell } from "./shell/PhoneShell";
@@ -21,6 +22,8 @@ interface AuthState {
   host?: string;
   /** Under the outside name: the authenticator app's code is asked for, or no app is added yet. */
   code?: "asked" | "unset";
+  /** The port, when another program holds it on ::1. */
+  ipv6_held?: number;
 }
 
 export function App() {
@@ -47,23 +50,28 @@ function Gate() {
   }, []);
 
   if (!auth) return null;
+  const held = auth.ipv6_held ? <HeldNote port={auth.ipv6_held} /> : null;
   if (!auth.authed) {
     if (location.pathname !== "/login") return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
     return (
-      <Login
-        configured={auth.configured}
-        outside={auth.code}
-        onSignedIn={() => {
-          setAuth({ configured: true, authed: true });
-          check(); // learns the server's name, which is only told to someone signed in
-          navigate((location.state as { from?: string } | null)?.from ?? "/", { replace: true });
-        }}
-      />
+      <>
+        {held}
+        <Login
+          configured={auth.configured}
+          outside={auth.code}
+          onSignedIn={() => {
+            setAuth({ configured: true, authed: true });
+            check(); // learns the server's name, which is only told to someone signed in
+            navigate((location.state as { from?: string } | null)?.from ?? "/", { replace: true });
+          }}
+        />
+      </>
     );
   }
   if (location.pathname === "/login") return <Navigate to="/" replace />;
   return (
     <HostContext.Provider value={auth.host ?? ""}>
+      {held}
       <EventsProvider>
         <Signed onSignedOut={() => setAuth({ configured: true, authed: false })} />
       </EventsProvider>

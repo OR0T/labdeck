@@ -1,23 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
-import { THEME_CHANGED } from "../theme";
+import { isDarkTheme, THEME_CHANGED } from "../theme";
 import { api, ApiError } from "../api";
-import { RELAY_HOST, relays, reviewUrl, toolAddress, type Opened } from "./address";
+import { framed, letsIn, RELAY_HOST, relays, reviewUrl, toolAddress, type Opened } from "./address";
 import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
 import { ReviewTabs } from "./ReviewTabs";
+import { START_TRIES, type Review } from "./Reviews";
 import { PinTabs, usePinnedTabs } from "../session/PinTabs";
 import type { Library } from "../papers/Papers";
 import "./reviews.css";
 
 const t = strings.reviews;
-/** How many seconds a reader that was just started is looked for. */
-const START_TRIES = 20;
 
 /** labdeck's colour scheme, which the tool's page in the frame follows while it follows the
  *  system's: Safari does not tell a frame the system's (the relay's scheme.js takes it up). */
-const scheme = () => (document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+const scheme = () => (isDarkTheme(document.documentElement.dataset.theme) ? "dark" : "light");
 
 /** One review server's own page, shown inside the app. */
 export default function ReviewFrame() {
@@ -27,21 +26,27 @@ export default function ReviewFrame() {
   const port = Number(params.get("port"));
   const name = params.get("name") || t.port(port);
   const mark = params.get("mark");
+  /** The account whose shared page this window is, or null for the user's own. */
+  const owner = params.get("owner");
   const path = params.get("path") ?? "/";
   // Opened from the papers screen, the way back leads there.
   const back = params.get("from") === "papers" ? { to: "/papers", label: strings.papers.title } : { to: "/reviews", label: t.title };
   const direct = reviewUrl(window.location.hostname, port, path);
+  /** An html-mcp page is framed as embedded; the address for a tab of its own is the page as it is. */
+  const embedded = mark === t.pages;
   // The reader is opened from the papers screen, which is also what starts it.
   const reader = params.get("from") === "papers";
   const [reach, setReach] = useState<"checking" | "starting" | "opening" | "yes" | "no" | "failed" | "unlisted" | "tab">("checking");
   const [why, setWhy] = useState("");
+  /** What is being started, said while it is looked for. */
+  const [starting, setStarting] = useState("");
   /** labdeck has let this address frame the reader, which takes it when it starts again. */
   const [restart, setRestart] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   /** Counts the checks, so an answer for an earlier one is dropped. */
   const round = useRef(0);
   /** What the frame loads first, and the address for a new tab. */
-  const [shown, setShown] = useState({ frame: direct, url: direct });
+  const [shown, setShown] = useState({ frame: framed(direct, embedded), url: direct });
 
   // Only a port on the server's list is opened: a link can name any port, and whatever
   // else listens there must not end up in the frame. When the app was opened as
@@ -54,12 +59,13 @@ export default function ReviewFrame() {
     const straight = () =>
       fetch(direct, { mode: "no-cors", cache: "no-store" }).then(
         () => {
-          setShown({ frame: direct, url: direct });
+          setShown({ frame: framed(direct, embedded), url: direct });
           setReach("yes");
         },
         () => setReach("no"),
       );
-    const listed = () => api.get<{ port: number }[]>("/api/reviews").then((reviews) => reviews.some((review) => review.port === port));
+    // The row of this window's own account: a window of the user's own never opens another account's page by port.
+    const listed = () => api.get<Review[]>("/api/reviews").then((reviews) => reviews.some((review) => review.port === port && (review.owner ?? null) === owner));
     // Outside, the server starts a tunnel for the tool and is asked until it is up.
     const ask = (left: number) =>
       api.post<Opened>("/api/relay/open", { port }).then(
@@ -70,7 +76,7 @@ export default function ReviewFrame() {
             setReach("opening");
             setTimeout(() => mine === round.current && ask(left - 1), 1500);
           } else if (url && url !== "wait") {
-            setShown({ frame: url, url });
+            setShown({ frame: framed(url, embedded), url });
             setReach("yes");
           } else {
             void straight();
@@ -94,9 +100,9 @@ export default function ReviewFrame() {
       api.post<{ url: string; frames?: string[]; after_restart?: string[] }>("/api/papers/reader/launch", { port, path }).then(
         ({ frames, after_restart }) => {
           if (mine !== round.current) return;
-          if (frames?.includes(window.location.origin)) void ask(80);
+          if (letsIn(frames, window.location.origin)) void ask(80);
           else {
-            setRestart(!!after_restart?.includes(window.location.origin));
+            setRestart(letsIn(after_restart, window.location.origin));
             setReach("tab");
           }
         },
@@ -110,14 +116,17 @@ export default function ReviewFrame() {
           }
         },
       );
-    // The reader is started by the papers screen. A window of it that was kept comes back
-    // without that screen, so it starts the reader itself and looks until it listens.
-    const look = (left: number) =>
+    // The reader is started by the papers screen, and other tools by the Pages screen. A window
+    // of either that was kept comes back without that screen, so it starts its program itself
+    // and looks until it listens.
+    const look = (left: number, reading: boolean) =>
       setTimeout(() => {
         if (mine !== round.current) return;
         listed().then((there) => {
           if (mine !== round.current) return;
           if (there) return void open();
+          const next = () => (left > 1 ? look(left - 1, reading) : none());
+          if (!reading) return next();
           // labdeck may install or update Sunlight before it starts it: that is waited for as
           // long as it goes on, and a failed install says why.
           api.get<Library>("/api/papers").then((library) => {
@@ -125,20 +134,31 @@ export default function ReviewFrame() {
             if (library.setup_error) {
               setWhy(strings.papers.installFailed(library.setup_error));
               setReach("failed");
-            } else if (library.preparing) look(left);
-            else if (left > 1) look(left - 1);
-            else none();
+            } else if (library.preparing) look(left, reading);
+            else next();
           }, none);
         }, none);
       }, 1000);
     listed().then((there) => {
       if (mine !== round.current) return;
       if (there) return void open();
-      if (!reader) return none();
-      setReach("starting");
-      api.post("/api/papers/reader/start").then(() => mine === round.current && look(START_TRIES), none);
+      if (reader) {
+        setStarting(strings.papers.starting);
+        setReach("starting");
+        return void api.post("/api/papers/reader/start").then(() => mine === round.current && look(START_TRIES, true), none);
+      }
+      // Only the tool of the window's own group is started: a stale TeX or HTML window starts nothing.
+      // Another account's page that is gone is not the user's to start.
+      if (!mark || owner) return none();
+      api.post<{ started: string[] }>("/api/reviews/start", { title: mark }).then(({ started }) => {
+        if (mine !== round.current) return;
+        if (started.length === 0) return none();
+        setStarting(t.starting(started.join(", ")));
+        setReach("starting");
+        look(START_TRIES, false);
+      }, none);
     }, none);
-  }, [direct, path, port, reader]);
+  }, [direct, mark, owner, path, port, reader]);
   useEffect(() => {
     check();
     return () => void round.current++;
@@ -232,7 +252,7 @@ export default function ReviewFrame() {
       )}
       {reach === "starting" && (
         <div className="review-hint" role="status">
-          <p>{strings.papers.starting}</p>
+          <p>{starting}</p>
         </div>
       )}
       {reach === "opening" && (

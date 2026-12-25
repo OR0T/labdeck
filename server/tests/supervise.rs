@@ -59,6 +59,10 @@ fn supervise(tmux: &TestTmux, port: u16) -> Run {
         .arg("--claude-dir").arg(dir.path().join("claude"))
         .arg("--proc-dir").arg(dir.path().join("proc"))
         .arg("--log-file").arg(dir.path().join("labdeck.log"))
+        // The server starts the tools it keeps from the account's home, none in an empty one,
+        // and, with a site named, a Sunlight installed for every user.
+        .env("HOME", dir.path())
+        .env_remove("SUNLIGHT_SITE")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -274,15 +278,16 @@ async fn log_contains_no_secrets() {
     assert_eq!(setup.status(), 204);
     let cookie = setup.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
     let token = cookie.split('=').nth(1).unwrap().to_string();
+    let key = setup.headers()["x-labdeck-key"].to_str().unwrap().to_string();
 
     let wrong = client.post(run.url("/api/auth/login")).header("origin", &origin).json(&json!({"password": "wr0ng-guess-pass"})).send().await.unwrap();
     assert_eq!(wrong.status(), 401);
     let login = client.post(run.url("/api/auth/login")).header("origin", &origin).json(&json!({"password": PASSWORD})).send().await.unwrap();
     assert_eq!(login.status(), 204);
 
-    let snapshot: Value = client.get(run.url("/api/tmux")).header("cookie", &cookie).send().await.unwrap().json().await.unwrap();
+    let snapshot: Value = client.get(run.url("/api/tmux")).header("cookie", &cookie).header("x-labdeck-key", &key).send().await.unwrap().json().await.unwrap();
     let pane = snapshot["sessions"][0]["windows"][0]["panes"][0]["id"].as_str().unwrap().to_string();
-    let mut request = format!("ws://localhost:{}/ws/term?pane={}&mode=native", run.port, pane.replace('%', "%25")).into_client_request().unwrap();
+    let mut request = format!("ws://localhost:{}/ws/term?pane={}&mode=native&key={key}", run.port, pane.replace('%', "%25")).into_client_request().unwrap();
     request.headers_mut().insert("cookie", cookie.parse().unwrap());
     request.headers_mut().insert("origin", origin.parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
@@ -297,20 +302,21 @@ async fn log_contains_no_secrets() {
     let message = client
         .post(run.url(&format!("/api/panes/{}/message", pane.replace('%', "%25"))))
         .header("cookie", &cookie)
+        .header("x-labdeck-key", &key)
         .header("origin", &origin)
         .json(&json!({"text": SENT}))
         .send()
         .await
         .unwrap();
     assert_eq!(message.status(), 409, "no agent in the pane, so the message is refused");
-    let _ = client.post(run.url("/api/auth/password")).header("cookie", &cookie).header("origin", &origin)
+    let _ = client.post(run.url("/api/auth/password")).header("cookie", &cookie).header("x-labdeck-key", &key).header("origin", &origin)
         .json(&json!({"current": PASSWORD, "new": "an0ther-secret-pass"})).send().await.unwrap();
 
     tokio::time::sleep(Duration::from_millis(300)).await;
     let log = std::fs::read_to_string(run.log()).unwrap();
     assert!(log.contains("listening"), "the log is being written: {log}");
     assert!(log.contains("failed sign-in"), "{log}");
-    for secret in [PASSWORD, "wr0ng-guess-pass", "an0ther-secret-pass", token.as_str(), TYPED, SENT, code.as_str(), &code.replace('-', "")] {
+    for secret in [PASSWORD, "wr0ng-guess-pass", "an0ther-secret-pass", token.as_str(), key.as_str(), TYPED, SENT, code.as_str(), &code.replace('-', "")] {
         assert!(!log.contains(secret), "the log contains a secret");
     }
 }

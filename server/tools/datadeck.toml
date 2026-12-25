@@ -1,0 +1,30 @@
+# datadeck: worksheets and graphs, edited by hand and by the agent. One server serves many
+# projects; each opened project is a row.
+name = "datadeck"
+title = "datadeck"
+kind = "data"
+commands = ["datadeck"]
+open = "/?project={id}"
+
+[list]
+path = "/api/projects"
+each = "projects"
+id = "path"
+name = "name"
+
+# Started by labdeck when it starts and again whenever it stops, and when the Pages screen
+# opens and no datadeck runs.
+[start]
+command = "~/.local/bin/datadeck"
+args = ["serve"]
+
+# The page token, sent by the relay as a header; datadeck tells its own address at /api/launch.
+[session]
+file = "~/.local/share/datadeck/session.json"
+field = "token"
+header = "x-datadeck-token"
+
+[launch]
+path = "/api/launch"
+url = "url"
+home = "home"

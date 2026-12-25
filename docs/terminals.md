@@ -10,12 +10,35 @@ When a pane runs Claude Code, labdeck displays it as a conversation and sends wh
 
 For file attachments, `/` command suggestions, and waiting-session notices in Claude Code panes, see [Files](files.md#attachments-and-claude-messages).
 
+### Sending messages
+
+- A message shows at the end of the conversation as soon as you send it, with a small ring beside it until Claude Code has written it down. Three dots show while Claude works.
+- The browser keeps a sent message until then, also across a reload. If the server does not take it, it goes back into the box with the reason. After a network failure the text may be in the box and already sent, so check the conversation before sending again.
+- If a message still has not shown 30 seconds after Claude stopped working, labdeck stops waiting. Text whose sending was never confirmed goes back into the box with a note.
+- A message can be up to 100,000 characters. Messages are pasted into the pane one at a time.
+
+### Questions and permission prompts
+
+- When Claude Code asks a question or for permission, the choices on its screen appear under the conversation as buttons, including check boxes and several questions in a row.
+- Direct input (직접 쓰기) answers with your own text, up to 10,000 characters.
+- If the screen changed since the page read it, the answer is not sent and the current choices are shown.
+- Answer in the terminal (터미널에서 답하기) is there for anything the buttons cannot do.
+
 ## Tabs and input
 
 - On a wide screen or in a desktop window, each tmux session appears as a tab above the terminal, with a `+` button at the end to create a new session. Returning to a tab restores its window, pane, and whether the whole split window was shown. The tab row also holds the chat/terminal switch and the session menu.
 - With a mouse, the tab row collapses into a thin edge until the pointer touches it or the window title bar. The pin button keeps it visible; each device remembers its pin state across all terminal windows.
 - On a wide screen, typing goes directly to the terminal and the on-screen key row and input line stay hidden. Turn on Key row under the terminal (터미널 아래 키 줄) in Settings (설정) to show them.
 - Text input passes through labdeck's own text field so Hangul arrives as complete syllables.
+- A terminal keeps 2,000 lines of scrollback. Opening a pane loads up to the last 2,000 lines tmux holds.
+- The terminal draws with WebGL when the browser has a GPU for it. Without one (WebGL only in software, or a browser that does not say what draws it), or once the browser takes the GPU back, as an iPad short of memory does, it draws with the page's own elements and goes on. Drawn with WebGL, the text is not in the page, so the browser's find in page does not find it. To choose on one device, set `labdeck.terminal-renderer` in the browser's local storage to `dom` or `webgl` (`localStorage.setItem("labdeck.terminal-renderer", "dom")` in the console).
+
+## Pictures
+
+- Pictures Claude Code shows in its output (a pasted screenshot, an image it read) appear in the terminal.
+- Inside tmux, Claude Code draws them only when tmux can name an outside terminal that reads them, and tmux names none for labdeck. Sessions and windows made in labdeck therefore start with `CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1`. For a session made elsewhere, run `tmux set-environment -t <session> CLAUDE_CODE_FORCE_TERMINAL_IMAGES 1` and start Claude Code again in a new window.
+- A terminal attached by hand that cannot draw kitty pictures shows blank boxes where they are.
+- labdeck takes PNGs of up to 4 MiB, 8,192 pixels a side and 32 million pixels. It keeps up to 12 MiB and 64 million pixels of pictures per pane, 48 MiB and 192 million pixels in all, draws no more than 64 million pixels at once, and sends each picture's bytes once per connection. A picture command still open after 2 seconds, or longer than 4 MiB, is dropped and the output after it shows again.
 
 ## Sizing, splits, and tmux prefix keys
 

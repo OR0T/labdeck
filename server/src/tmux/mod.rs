@@ -1,6 +1,7 @@
 //! Running the tmux command-line program.
 
 pub mod control;
+pub mod graphics;
 pub mod ids;
 pub mod list;
 pub mod ops;

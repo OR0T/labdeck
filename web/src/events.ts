@@ -1,6 +1,6 @@
 // The live connection that carries tmux changes and new conversation items.
 
-import type { Item, ItemPatch, Snapshot } from "./api";
+import { keyed, type Item, type ItemPatch, type Snapshot } from "./api";
 import { announceSignedOut, askIfSignedOut, SIGNED_OUT, silenceWatch, type SilenceWatch } from "./live";
 
 /** `again` says the pane went on with another session: what is shown is to be read anew. */
@@ -31,6 +31,7 @@ export class EventsClient {
   private listeners = new Set<() => void>();
   private watched = new Map<string, number>();
   private conversation = new Map<string, Set<ConversationListener>>();
+  private programs = new Set<() => void>();
 
   constructor(private readonly open: () => SocketLike = defaultSocket) {}
 
@@ -95,6 +96,12 @@ export class EventsClient {
     return () => set.delete(listener);
   }
 
+  /** Told when something about the workspaces changed; what it is has to be asked for. */
+  onPrograms(listener: () => void): () => void {
+    this.programs.add(listener);
+    return () => this.programs.delete(listener);
+  }
+
   private set(change: Partial<EventsState>) {
     this.state = { ...this.state, ...change };
     for (const listener of this.listeners) listener();
@@ -133,6 +140,8 @@ export class EventsClient {
         this.set({ snapshot: frame.snapshot });
       } else if (frame.type === "conversation" && frame.pane && frame.items) {
         for (const listener of this.conversation.get(frame.pane) ?? []) listener(frame.items, frame.reset === true);
+      } else if (frame.type === "programs") {
+        for (const listener of this.programs) listener();
       }
     };
     socket.onerror = () => socket.close();
@@ -157,5 +166,5 @@ export class EventsClient {
 
 function defaultSocket(): SocketLike {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  return new WebSocket(`${scheme}://${location.host}/ws/events`);
+  return new WebSocket(keyed(`${scheme}://${location.host}/ws/events`));
 }

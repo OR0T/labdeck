@@ -3,6 +3,7 @@ import { api } from "../api";
 import { strings } from "../strings";
 import { lasted } from "./format";
 import { Part } from "./Machine";
+import { useSeen } from "../shell/seen";
 
 const t = strings.machine;
 const EVERY_MS = 10_000;
@@ -24,7 +25,9 @@ interface Scan {
 /** The EDA license seats, as the lab's monitor last scanned them. Nothing where there is no scan. */
 export function Licenses() {
   const [scan, setScan] = useState<Scan>({ at: null, sections: [] });
+  const seen = useSeen();
   useEffect(() => {
+    if (!seen) return;
     let over = false;
     const ask = () => document.visibilityState === "visible" && void api.get<Scan>("/api/licenses").then((found) => !over && setScan(found), () => undefined);
     ask();
@@ -33,7 +36,7 @@ export function Licenses() {
       over = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [seen]);
   if (scan.at === null || scan.sections.length === 0) return null;
   const age = Date.now() / 1000 - scan.at;
   const ours = scan.sections.reduce((sum, section) => sum + section.rows.reduce((seats, row) => seats + row.ours, 0), 0);

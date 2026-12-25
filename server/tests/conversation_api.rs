@@ -259,6 +259,39 @@ async fn message_is_pasted_and_submitted_when_working_or_done() {
 }
 
 #[tokio::test]
+async fn messages_sent_at_once_arrive_one_by_one_and_in_full() {
+    let w = world().await;
+    let kept = tempfile::NamedTempFile::new().unwrap();
+    let (pane, pane_pid) = w.pane("c", &format!("cat > {}", kept.path().display()));
+    w.claude(pane_pid, 4242, "busy");
+    let sent: Vec<String> = (0..6).map(|n| format!("message number {n}")).collect();
+    let replies = futures_util::future::join_all(sent.iter().map(|text| w.send(&pane, text))).await;
+    for reply in replies {
+        assert_eq!(reply.status(), 204);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut got: Vec<String> = std::fs::read_to_string(kept.path()).unwrap().lines().map(str::to_string).collect();
+    got.sort();
+    assert_eq!(got, sent);
+}
+
+#[tokio::test]
+async fn a_message_is_submitted_though_the_page_goes_away_meanwhile() {
+    let w = world().await;
+    let kept = tempfile::NamedTempFile::new().unwrap();
+    let (pane, pane_pid) = w.pane("c", &format!("cat > {}", kept.path().display()));
+    w.claude(pane_pid, 4242, "busy");
+    // The first message holds the pane, so the second waits for its turn when its client gives up.
+    let first = w.send(&pane, "first");
+    let second = w.client.post(w.pane_url(&pane, "message")).json(&json!({"text": "second"})).timeout(Duration::from_millis(60)).send();
+    let (first, _) = tokio::join!(first, second);
+    assert_eq!(first.status(), 204);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let got = std::fs::read_to_string(kept.path()).unwrap();
+    assert!(got.contains("second\n"), "pasted and submitted: {got:?}");
+}
+
+#[tokio::test]
 async fn message_is_409_in_question_or_permission_state() {
     let w = world().await;
     let (pane, pane_pid) = w.pane("c", "cat");
@@ -518,4 +551,91 @@ async fn a_picture_of_the_conversation_is_served_to_the_signed_in_only() {
     assert_eq!(response.bytes().await.unwrap().as_ref(), b"hello");
     assert_eq!(w.app.client.get(&url).send().await.unwrap().status(), 401);
     assert_eq!(w.client.get(w.pane_url(&pane, "conversation/image?at=0&block=0&part=0")).send().await.unwrap().status(), 404);
+}
+
+/// Logs what it is sent, and draws a permission prompt as soon as something is pasted.
+const ASKS_MEANWHILE: &str = r#"
+import os, sys, tty
+tty.setraw(0)
+sys.stdout.write("\x1b[?2004hready\r\n"); sys.stdout.flush()
+while True:
+    got = os.read(0, 65536)
+    with open(sys.argv[1], "ab") as out: out.write(got)
+    if b"\x1b[201~" in got:
+        sys.stdout.write("Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n esc to cancel\r\n"); sys.stdout.flush()
+"#;
+
+#[tokio::test]
+async fn a_prompt_that_comes_up_during_a_message_is_not_answered_by_its_enter() {
+    let w = world().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (script, log) = (dir.path().join("asks.py"), dir.path().join("keys"));
+    std::fs::write(&script, ASKS_MEANWHILE).unwrap();
+    let (pane, pane_pid) = w.pane("c", &format!("python3 {} {}", script.display(), log.display()));
+    w.claude(pane_pid, 4242, "busy");
+    w.tmux.wait_for(&pane, "ready");
+    let response = w.send(&pane, "다음 일").await;
+    assert_eq!(response.status(), 409);
+    assert_eq!(response.json::<Value>().await.unwrap()["error"], "needs_terminal");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let keys = std::fs::read(&log).unwrap();
+    assert!(!keys.contains(&b'\r'), "{:?}", String::from_utf8_lossy(&keys));
+}
+
+#[tokio::test]
+async fn nothing_is_typed_while_claude_waits_on_a_dialog_of_any_kind() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "idle");
+    append_line(&transcript, &assistant("a1", "네"));
+    fake::age(&transcript, 60);
+    assert_eq!(w.conversation(&pane).await["state"], "done");
+    for waiting_for in ["dialog open", "sandbox request", "something new"] {
+        fake::set_waiting(w.app.claude_dir.path(), 4242, "/work/proj", "sess-4242", waiting_for);
+        assert_eq!(w.conversation(&pane).await["state"], "question", "{waiting_for}");
+        assert_eq!(w.send(&pane, "들어가면 안 되는 글").await.status(), 409, "{waiting_for}");
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!w.tmux.screen(&pane).contains("들어가면"));
+}
+
+#[tokio::test]
+async fn nothing_is_typed_into_the_question_whether_the_folder_is_trusted() {
+    let w = world().await;
+    let kept = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(kept.path(), " Accessing workspace:\n /work/proj\n ❯ No, exit\n   Yes, I trust this folder\n enter to confirm · esc to cancel\n").unwrap();
+    let (pane, pane_pid) = w.pane("c", &format!("cat {} -", kept.path().display()));
+    let transcript = w.claude(pane_pid, 4242, "idle");
+    append_line(&transcript, &assistant("a1", "지난 이야기"));
+    fake::age(&transcript, 60);
+    w.tmux.wait_for(&pane, "esc to cancel");
+    let response = w.send(&pane, "들어가면 안 되는 글").await;
+    assert_eq!(response.status(), 409);
+    assert_eq!(response.json::<Value>().await.unwrap()["error"], "needs_terminal");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!w.tmux.screen(&pane).contains("들어가면"));
+}
+
+#[tokio::test]
+async fn a_question_left_open_by_a_session_that_ended_does_not_refuse_messages_for_ever() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("c", "cat");
+    let transcript = w.claude(pane_pid, 4242, "idle");
+    append_line(&transcript, &question("a1", "toolu_q", "계속할까요?"));
+    fake::age(&transcript, 60);
+    assert_eq!(w.conversation(&pane).await["state"], "done");
+    assert_eq!(w.send(&pane, "이어서 하자").await.status(), 204);
+}
+
+#[tokio::test]
+async fn a_message_is_submitted_though_the_terminal_is_scrolled_back() {
+    let w = world().await;
+    let kept = tempfile::NamedTempFile::new().unwrap();
+    let (pane, pane_pid) = w.pane("c", &format!("cat > {}", kept.path().display()));
+    w.claude(pane_pid, 4242, "busy");
+    // As the wheel of a mouse does: keys go to tmux's copy mode then.
+    w.tmux.run(&["copy-mode", "-t", &pane]);
+    assert_eq!(w.send(&pane, "scrolled back").await.status(), 204);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), "scrolled back\n");
 }

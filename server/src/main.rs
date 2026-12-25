@@ -34,6 +34,9 @@ struct ServeArgs {
     /// The name this server has outside, when a tunnel brings it here (labdeck.example.com)
     #[arg(long, env = "LABDECK_PUBLIC_HOST")]
     public_host: Option<String>,
+    /// xpra executable to use for X11 programs
+    #[arg(long)]
+    xpra: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -70,6 +73,12 @@ enum Command {
         #[arg(last = true)]
         then: Vec<std::ffi::OsString>,
     },
+    /// For an agent in a workspace of the Programs app: see and use the windows and the prompt
+    /// there
+    Tool {
+        #[command(subcommand)]
+        command: labdeck::desk_tool::client::Command,
+    },
     /// Print a one-time code for setting or resetting the password
     SetupCode {
         #[arg(long)]
@@ -96,6 +105,9 @@ impl ServeArgs {
         if let Some(name) = &self.public_host {
             args.extend(["--public-host".into(), name.into()]);
         }
+        if let Some(xpra) = &self.xpra {
+            args.extend(["--xpra".into(), xpra.into()]);
+        }
         args
     }
 
@@ -111,6 +123,7 @@ impl ServeArgs {
             proc_dir: self.proc_dir.clone(),
             pods_dir: self.pods_dir.clone(),
             public_host: self.public_host.clone(),
+            xpra: self.xpra.clone(),
         };
         Ok(config::build(given, &settings, &config::home()))
     }
@@ -131,8 +144,10 @@ fn print_config(config: &Config) {
     println!("public host    {}", config.public_host.as_deref().unwrap_or("none"));
     println!("tool ports     {}", if config.tool_ports.is_empty() { "none".to_string() } else { config.tool_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ") });
     println!("nvidia-smi     {}", optional(&config.nvidia_smi));
+    println!("getent         {}", optional(&config.getent));
     println!("agy            {}", optional(&config.agy));
     println!("cloudflared    {}", optional(&config.cloudflared));
+    println!("xpra           {}", optional(&config.xpra));
     println!("update         {}", if config.update { "takes new releases" } else { "off" });
     match &config.pods_dir {
         Some(dir) => println!("pods           {} ({})", dir.display(), config.pods_name),
@@ -176,6 +191,7 @@ fn main() -> ExitCode {
             claude_status(&state_dir.unwrap_or_else(config::default_state_dir), &then);
             Ok(())
         }
+        Command::Tool { command } => labdeck::desk_tool::client::run(command),
         Command::SetupCode { state_dir } => setup_code(state_dir.unwrap_or_else(config::default_state_dir)),
     };
     match result {
@@ -250,6 +266,9 @@ fn serve(config: Config) -> Result<(), String> {
     let instance = config::prepare_state_dir(&config.state_dir)
         .map_err(|e| format!("cannot prepare {}: {e}", config.state_dir.display()))?;
     tracing_subscriber::fmt().with_writer(std::io::stderr).with_ansi(false).init();
+    for written in config.pods_hide_after.values().filter_map(|day| day.as_ref().err()) {
+        tracing::warn!("{written}");
+    }
     // A single-user console does not benefit from spawning 64–128 worker threads on big servers;
     // capping workers keeps thread stacks and allocator arenas small without hurting latency.
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
@@ -267,16 +286,40 @@ fn serve(config: Config) -> Result<(), String> {
                 format!("cannot listen on 127.0.0.1:{port}: {e}")
             }
         })?;
+        // Another program on ::1 must not keep labdeck down: it starts anyway, and the owner is
+        // told, here and in the page, to use 127.0.0.1 from a browser on this server.
+        let (v6, held) = match app::listen_v6(std::net::Ipv6Addr::LOCALHOST, port).await {
+            app::V6::Bound(listener) => (Some(listener), false),
+            app::V6::Held => (None, true),
+            app::V6::Missing => (None, false),
+        };
         let state = AppState::new(config, instance, Arc::new(labdeck::auth::SystemClock))?;
         app::start_background(&state);
-        tracing::info!(port, "listening on 127.0.0.1");
-        let terminals = state.terminals.clone();
+        // Only the server run from the command line keeps the tools up: the tests' servers start
+        // their tools when asked.
+        tokio::spawn(labdeck::keep::tools(state.clone()));
+        // Every tmux session is read from now on, so a picture drawn while no page looks is kept.
+        tokio::spawn(state.terminals.clone().keep_reading());
+        tracing::info!(port, ipv6 = v6.is_some(), "listening on 127.0.0.1");
+        if held {
+            let _ = state.ipv6_held.set(port);
+            tracing::warn!("[::1]:{port} is held by another program, which a browser on this server may reach as localhost:{port}; use http://127.0.0.1:{port} there");
+        }
+        let router = app::build(state.clone());
+        let on_v6 = async {
+            match v6 {
+                Some(listener) => axum::serve(listener, router.clone()).await,
+                None => std::future::pending().await,
+            }
+        };
         let served = tokio::select! {
-            result = axum::serve(listener, app::build(state)) => result.map_err(|e| e.to_string()),
+            result = axum::serve(listener, router.clone()) => result.map_err(|e| e.to_string()),
+            result = on_v6 => result.map_err(|e| e.to_string()),
             _ = shutdown() => Ok(()),
         };
+        labdeck::workspaces::leave(&state).await;
         // Open terminals may have zoomed a pane; give the windows back as they were.
-        terminals.shutdown().await;
+        state.terminals.shutdown().await;
         served
     })
 }

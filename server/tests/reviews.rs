@@ -116,9 +116,10 @@ async fn lists_papers_and_pages_with_their_open_comments() {
     assert_eq!(
         found,
         json!([
+            // One row for the project, opened at its start: html-mcp's own tabs are its artifacts,
+            // under labdeck's tab for the project. Its open comments are those of all of them.
             {"tool": "html-mcp", "title": "html-mcp", "kind": "pages", "port": pages, "folder": "/work/talks", "items": [
-                {"name": "report.html", "id": "report", "layout": "report", "open": 0, "busy": false, "path": "/?artifact=report"},
-                {"name": "slides.html", "id": "my slides", "layout": "slides", "open": 2, "busy": false, "path": "/?artifact=my%20slides"},
+                {"name": "talks", "id": null, "layout": null, "open": 2, "busy": false, "path": "/"},
             ]},
             {"tool": "tex-mcp", "title": "tex-mcp", "kind": "paper", "port": paper, "folder": "/work/논문/fusion cell", "items": [
                 {"name": "main.tex", "id": null, "layout": null, "open": 3, "busy": true, "path": "/"},
@@ -391,4 +392,209 @@ async fn a_port_of_another_account_that_is_no_tool_is_left_out() {
     program(proc_dir, 200, "python", me() + 2, &[]);
     sockets(proc_dir, &[socket(LOOPBACK, other, "0A", me() + 1, 11), socket(LOOPBACK, other, "0A", me() + 2, 12)]);
     assert_eq!(reviews(&app, &client).await, json!([]));
+}
+
+/// An account folder with datadeck's token file, as datadeck writes it.
+fn account_with_token(token: &str) -> tempfile::TempDir {
+    let account = tempfile::tempdir().unwrap();
+    put(account.path(), ".local/share/datadeck/session.json", &json!({"token": token, "port": 1, "pid": 1}).to_string());
+    account
+}
+
+#[tokio::test]
+async fn datadeck_is_listed_one_row_per_project() {
+    // datadeck answers only requests with its token.
+    let data = serve(Router::new().route(
+        "/api/projects",
+        get(|headers: axum::http::HeaderMap| async move {
+            if headers.get("x-datadeck-token").and_then(|v| v.to_str().ok()) != Some("secret") {
+                return (axum::http::StatusCode::UNAUTHORIZED, Json(json!({"error": "no token"})));
+            }
+            (axum::http::StatusCode::OK, Json(json!({"projects": [{"path": "/w/논문 그림/a&b #1+.datadeck", "name": "a&b #1+", "open": true}]})))
+        }),
+    ))
+    .await;
+    let account = account_with_token("secret");
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "datadeck", me(), &[11]);
+    sockets(proc_dir, &[socket(LOOPBACK, data, "0A", me(), 11)]);
+    let path = labdeck::tools::fill("/?project={id}", "/w/논문 그림/a&b #1+.datadeck");
+    assert_eq!(
+        reviews(&app, &client).await,
+        json!([{"tool": "datadeck", "title": "datadeck", "kind": "data", "port": data, "folder": null, "items": [
+            {"name": "a&b #1+", "id": "/w/논문 그림/a&b #1+.datadeck", "layout": null, "open": 0, "busy": false, "path": path},
+        ]}])
+    );
+}
+
+/// An account folder whose `~/.local/bin/datadeck` writes what it was asked into `started`.
+fn account_with_datadeck() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let account = tempfile::tempdir().unwrap();
+    let script = account.path().join(".local/bin/datadeck");
+    put(account.path(), ".local/bin/datadeck", &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", account.path().join("started").display()));
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    account
+}
+
+/// The lines the script has written, once it has written `want` of them or 2 s have passed.
+async fn started_lines(account: &FsPath, want: usize) -> Vec<String> {
+    let read = || std::fs::read_to_string(account.join("started")).unwrap_or_default().lines().map(str::to_string).collect::<Vec<_>>();
+    for _ in 0..40 {
+        if read().len() >= want {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    read()
+}
+
+async fn start(app: &TestApp, client: &reqwest::Client, body: Option<Value>) -> Value {
+    let request = client.post(app.url("/api/reviews/start"));
+    let request = match body {
+        Some(body) => request.json(&body),
+        None => request,
+    };
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn the_pages_screen_starts_datadeck_when_none_runs() {
+    let account = account_with_datadeck();
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    assert_eq!(app.client.post(app.url("/api/reviews/start")).send().await.unwrap().status(), 401);
+    let client = app.login().await;
+    assert_eq!(start(&app, &client, None).await, json!({"started": ["datadeck"]}));
+    assert_eq!(started_lines(account.path(), 1).await, ["serve"]);
+    // While it comes up it is not started again, and the screen keeps looking for it.
+    assert_eq!(start(&app, &client, None).await, json!({"started": ["datadeck"]}));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(std::fs::read_to_string(account.path().join("started")).unwrap(), "serve\n");
+}
+
+#[tokio::test]
+async fn a_running_datadeck_or_a_reader_is_not_started_from_the_pages_screen() {
+    use std::os::unix::fs::PermissionsExt;
+    let account = account_with_datadeck();
+    let home = account.path().to_path_buf();
+    // A reader is started from the Papers screen only.
+    let tools = tempfile::tempdir().unwrap();
+    let reader_mark = tools.path().join("reader-started");
+    put(tools.path(), "fake-sunlight", &format!("#!/bin/sh\necho started > '{}'\n", reader_mark.display()));
+    std::fs::set_permissions(tools.path().join("fake-sunlight"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    put(
+        tools.path(),
+        "sunlight.toml",
+        &format!(
+            "name = \"sunlight\"\ntitle = \"Sunlight\"\nkind = \"reader\"\ncommands = [\"sunlight\"]\n[send]\npath = \"/api/papers\"\nfield = \"file\"\nid = \"id\"\nopen = \"/#/paper/{{id}}\"\n[start]\ncommand = \"{}\"\n",
+            tools.path().join("fake-sunlight").display()
+        ),
+    );
+    let dir = tools.path().to_path_buf();
+    let app = common::spawn_app_with(|config| {
+        config.account = home;
+        config.tools_dir = dir;
+    })
+    .await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "datadeck", me(), &[11]);
+    sockets(proc_dir, &[socket(LOOPBACK, dead_port().await, "0A", me(), 11)]);
+    assert_eq!(start(&app, &client, None).await, json!({"started": []}));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!account.path().join("started").exists());
+    assert!(!reader_mark.exists());
+}
+
+#[tokio::test]
+async fn nothing_is_started_when_the_command_is_not_there() {
+    let account = tempfile::tempdir().unwrap();
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let client = app.login().await;
+    assert_eq!(start(&app, &client, None).await, json!({"started": []}));
+    assert_eq!(start(&app, &client, Some(json!({}))).await, json!({"started": []}));
+}
+
+#[tokio::test]
+async fn a_title_limits_what_is_started() {
+    let account = account_with_datadeck();
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let client = app.login().await;
+    assert_eq!(start(&app, &client, Some(json!({"title": "TeX"}))).await, json!({"started": []}));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!account.path().join("started").exists());
+    assert_eq!(start(&app, &client, Some(json!({"title": "datadeck"}))).await, json!({"started": ["datadeck"]}));
+    assert_eq!(started_lines(account.path(), 1).await, ["serve"]);
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_json_is_refused() {
+    let account = account_with_datadeck();
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let client = app.login().await;
+    for body in ["title=datadeck", "{\"title\": 3}", "[]"] {
+        let response = client.post(app.url("/api/reviews/start")).header("content-type", "application/json").body(body).send().await.unwrap();
+        assert_eq!(response.status(), 400, "{body}");
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!account.path().join("started").exists());
+}
+
+#[tokio::test]
+async fn a_datadeck_that_cannot_run_is_not_reported_as_started() {
+    use std::os::unix::fs::PermissionsExt;
+    let account = account_with_datadeck();
+    std::fs::set_permissions(account.path().join(".local/bin/datadeck"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let client = app.login().await;
+    assert_eq!(start(&app, &client, None).await, json!({"started": []}));
+    assert_eq!(start(&app, &client, None).await, json!({"started": []}), "a failed start is not one started lately");
+}
+
+#[tokio::test]
+async fn a_port_another_account_also_listens_on_is_asked_without_the_token() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let noted = seen.clone();
+    let data = serve(Router::new().route(
+        "/api/projects",
+        get(move |headers: axum::http::HeaderMap| {
+            let noted = noted.clone();
+            async move {
+                if let Some(token) = headers.get("x-datadeck-token").and_then(|v| v.to_str().ok()) {
+                    noted.lock().unwrap().push(token.to_string());
+                }
+                Json(json!({"projects": [{"path": "/w/a.datadeck", "name": "a", "open": true}]}))
+            }
+        }),
+    ))
+    .await;
+    let account = account_with_token("secret");
+    let home = account.path().to_path_buf();
+    let app = common::spawn_app_with(|config| config.account = home).await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "datadeck", me(), &[11]);
+    sockets(proc_dir, &[socket(LOOPBACK, data, "0A", me(), 11)]);
+    // Another account listens on every IPv6 address of the same port, which takes loopback
+    // connections too: the scan of the user's programs still finds datadeck there.
+    let any6 = "00000000000000000000000000000000";
+    put(proc_dir, "net/tcp6", &format!("head\n   0: {any6}:{data:04X} {any6}:0000 0A 00000000:00000000 00:00000000 00000000  {}        0 12 1 0000000000000000 100 0 0 10 0\n", me() + 1));
+    reviews(&app, &client).await;
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "the token went to a port that is not only the user's");
+
+    // Once the port is the user's alone, datadeck is asked with its token.
+    put(proc_dir, "net/tcp6", "head\n");
+    let listed = reviews(&app, &client).await;
+    assert_eq!(listed[0]["items"][0]["name"], "a");
+    assert_eq!(*seen.lock().unwrap(), ["secret"]);
 }

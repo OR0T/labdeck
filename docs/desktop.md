@@ -14,8 +14,8 @@ On screens 600 px wide or more (tablets, unfolded phones, laptops, desktops), la
 
 All appearance settings are saved per device in Settings (설정):
 
-- App theme: follow device, light, dark, or warm.
-- Terminal theme: match app, light, dark, or warm.
+- App theme: follow device, light, dark, night, or warm.
+- Terminal theme: match app, light, dark, night, or warm.
 - Design (디자인): labdeck's default look or Mac-like (Mac 그대로), which uses system fonts (SF and SF Mono), tighter corners, plain greys, and a black terminal with iTerm-like colours.
 - Wallpaper (배경화면): choose a built-in wallpaper or upload your own image.
 
@@ -28,6 +28,13 @@ All appearance settings are saved per device in Settings (설정):
 - Adjacent windows share a resizable divider; drag the border between them to resize both at once.
 - Each window keeps its own position, so terminals, files, and papers can stay open side by side.
 - Window layout and contents are saved on the server for your account, so switching devices resumes where you left off.
+- A filled window hides its title bar. Rest the pointer at the top edge, or on a touch screen tap or pull down the handle there, to bring it back.
+
+### Windows you cannot see
+
+A window that is minimised, on another desktop, or wholly covered by others stops being drawn, and its screen stops asking the server for updates. It keeps its contents, scroll position and typed text, and is up to date again when you see it. A notice still appears when an agent in it starts waiting.
+
+A terminal unseen for 5 seconds frees its graphics memory. One that is minimised or on another desktop also disconnects after 30 seconds. It reconnects when shown, with up to the last [2,000 lines](terminals.md#tabs-and-input) of scrollback.
 
 ## Dock
 
@@ -58,3 +65,4 @@ Keyboard shortcuts use Control + Alt (leaving Command + number for browser tabs)
 | `Ctrl+Alt+Up` | Show all windows |
 | `Ctrl+Alt+K` | Open search |
 | `Ctrl+Alt+1` .. `9` | Switch to desktop by number |
+| `Ctrl+Alt+Shift+Left` / `Ctrl+Alt+Shift+Right` | Move the current desktop left or right |

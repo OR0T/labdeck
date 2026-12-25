@@ -7,6 +7,7 @@ The Server (서버) screen displays CPU, memory, swap (when present), disks (`/`
 - Nothing is polled unless the Server screen is open. While open, labdeck reads `/proc` and `nvidia-smi` every second.
 - CPU and memory plots show the last minute, and each user has bars for their share of CPU, memory, and GPU memory.
 - Set `LABDECK_NVIDIA_SMI=/path/to/nvidia-smi` (or `nvidia_smi` in `config.toml`) if `nvidia-smi` is not on `PATH`, or set it to an empty value to hide GPU metrics.
+- Home directories (홈 디렉토리) shows how much of the disk each account's home takes up. Adding them up looks at every file, so it runs at most once a day, when the Server screen is open, at the lowest priority; 다시 재기 counts again at once, and the last result is kept across restarts. Folders you may not read and other disks mounted inside a home are left out of the sum and named under it (`≥` marks a sum with unreadable folders). Accounts come from `getent passwd` (UID 1000 and up); set `LABDECK_GETENT` (or `getent` in `config.toml`) to an empty value to turn it off.
 - Notify (알림) on a job alerts you while the app is open when that job finishes.
 - Jobs cannot be stopped from the Server screen; stop them from the pane's terminal.
 
@@ -29,6 +30,16 @@ AI usage (AI 사용량) shows 5-hour and weekly usage limits and reset times for
 Shared cloud pods appear when `[pods]` in `config.toml` sets `dir` (and optionally `name` for the section heading). The view shows CPU, memory, every GPU (utilization, memory, temperature, and whose jobs are on it), and each user's share.
 
 labdeck does not measure the pods itself; it reads `pod*.json` files written to that folder by an external monitor of your own. Pods that the monitor could not reach are marked as unreachable. Command lines inside those files are not shown.
+
+A pod that is going away can be given its last day. It is shown through that day, in the server's time zone, and not from the day after. The monitor and its files are left as they are. A day that cannot be read is logged when labdeck starts and hides nothing.
+
+```toml
+[pods]
+dir = "/var/cache/pods"
+
+[pods.hide_after]
+"pod-1" = "2026-12-31"
+```
 
 ## EDA license seats
 

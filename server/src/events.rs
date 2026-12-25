@@ -21,6 +21,8 @@ const POLL: Duration = Duration::from_secs(2);
 /// How often the transcripts of watched panes are checked for new lines.
 const FOLLOW: Duration = Duration::from_millis(250);
 const MAX_WATCHED: usize = 4;
+/// The least time between two `programs` events.
+const PROGRAMS: Duration = Duration::from_millis(300);
 
 /// A ready-to-send JSON frame.
 pub type Frame = Arc<str>;
@@ -28,12 +30,13 @@ pub type Frame = Arc<str>;
 pub struct Hub {
     sender: broadcast::Sender<Frame>,
     refresh: Notify,
+    programs: Notify,
     last_tmux: Mutex<Option<Frame>>,
 }
 
 impl Default for Hub {
     fn default() -> Self {
-        Hub { sender: broadcast::channel(64).0, refresh: Notify::new(), last_tmux: Mutex::new(None) }
+        Hub { sender: broadcast::channel(64).0, refresh: Notify::new(), programs: Notify::new(), last_tmux: Mutex::new(None) }
     }
 }
 
@@ -51,8 +54,22 @@ impl Hub {
         self.refresh.notify_one();
     }
 
+    /// Something of the Programs screen changed. The pages are told, and ask for it themselves.
+    pub fn programs(&self) {
+        self.programs.notify_one();
+    }
+
     fn listeners(&self) -> usize {
         self.sender.receiver_count()
+    }
+}
+
+/// Tells the pages of changes on the Programs screen, several that come together once.
+pub async fn programs(state: AppState) {
+    loop {
+        state.hub.programs.notified().await;
+        state.hub.publish(json!({"type": "programs"}).to_string().into());
+        tokio::time::sleep(PROGRAMS).await;
     }
 }
 
@@ -60,6 +77,7 @@ pub async fn tmux_frame(state: &AppState) -> Option<Frame> {
     match list::snapshot(&state.tmux).await {
         Ok(mut snapshot) => {
             crate::claude::annotate(state, &mut snapshot).await;
+            state.workspaces.look(&state.hub, &snapshot);
             Some(json!({"type": "tmux", "snapshot": snapshot}).to_string().into())
         }
         Err(error) => {

@@ -1,0 +1,13 @@
+[package]
+name = "gdsview"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+description = "Reads GDSII layouts and answers what a window on them shows"
+
+[dependencies]
+flate2 = "1"
+
+[dev-dependencies]
+proptest = "1"

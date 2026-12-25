@@ -20,6 +20,17 @@ export function relays(hostname: string): boolean {
 }
 
 /**
+ * Whether a tool whose pages name `frames` as the pages that may hold them lets the app at
+ * `origin` do so. As this machine itself the app can be at another port than the server's (the
+ * Mac app where 8770 is taken), and the relay lets any of its ports in where one is named.
+ */
+export function letsIn(frames: string[] | undefined, origin: string): boolean {
+  if (!frames) return false;
+  if (!relays(new URL(origin).hostname)) return frames.includes(origin);
+  return frames.some((frame) => /^http:\/\/(labdeck\.localhost|localhost|127\.0\.0\.1):(\d+|\*)$/.test(frame));
+}
+
+/**
  * The tool's address under labdeck's own port, from the name the server gave this device for
  * it. Every `*.localhost` name is this machine, so the tool is reached through the one port
  * that is forwarded, with an origin of its own.
@@ -51,4 +62,13 @@ export function shortFolder(path: string | null): string {
   if (!path) return "";
   const parts = path.split("/").filter(Boolean);
   return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : `/${parts.join("/")}`;
+}
+
+/** The address a tool's page is framed at. A page of the html-mcp family is told it is inside
+ *  labdeck (`embedded=1`), so it draws its own tabs, the artifacts, as a level under labdeck's. */
+export function framed(url: string, embedded: boolean): string {
+  if (!embedded) return url;
+  const address = new URL(url);
+  address.searchParams.set("embedded", "1");
+  return address.toString();
 }

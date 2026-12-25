@@ -127,3 +127,36 @@ async fn the_app_may_hold_the_ports_in_a_frame() {
     let policy = answer.headers()["content-security-policy"].to_str().unwrap().to_string();
     assert!(policy.contains(&format!("frame-src 'self' blob: https://{NAME}:8443 https://{NAME}:8444;")), "{policy}");
 }
+
+#[tokio::test]
+async fn outside_a_tools_policy_is_not_widened() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let launch = move || async move { axum::Json(json!({"url": format!("http://localhost:{port}/"), "home": format!("http://localhost:{port}")})) };
+    let page = |axum::extract::Query(asked): axum::extract::Query<std::collections::HashMap<String, String>>| async move { ([("content-security-policy", asked["csp"].clone())], "page") };
+    let router = Router::new().route("/api/launch", axum::routing::post(launch)).route("/seen", any(page));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let account = tempfile::tempdir().unwrap();
+    put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "secret", "port": port, "pid": 1}).to_string());
+    let home = account.path().to_path_buf();
+    let app = spawn_app_with(|config| {
+        config.public_host = Some(NAME.into());
+        config.tool_ports = vec![8443];
+        config.account = home;
+    })
+    .await;
+    let me = app.login().await;
+    let unix = unsafe { libc::getuid() };
+    let proc_dir = app.proc_dir.path();
+    put(&proc_dir.join("100/stat"), "100 (datadeck) S 1 100 100 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n");
+    put(&proc_dir.join("100/status"), &format!("Name:\tdatadeck\nUid:\t{unix}\t{unix}\t{unix}\t{unix}\n"));
+    std::fs::create_dir_all(proc_dir.join("100/fd")).unwrap();
+    std::os::unix::fs::symlink("socket:[11]", proc_dir.join("100/fd/3")).unwrap();
+    put(&proc_dir.join("net/tcp"), &format!("head\n   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {unix}        0 11 1 0000000000000000 100 0 0 10 0\n"));
+    let (pass, _) = cookie(&ask(&app, &me, json!({"port": port})).await);
+
+    let csp = format!("frame-ancestors http://localhost:{}", app.port);
+    let got = at(&app, reqwest::Method::GET, 8443, &pass).query(&[("csp", &csp)]).send().await.unwrap();
+    assert_eq!(got.status(), 200);
+    assert_eq!(got.headers()["content-security-policy"], csp.as_str());
+}

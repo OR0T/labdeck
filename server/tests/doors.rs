@@ -16,11 +16,14 @@ use serde_json::{json, Value};
 const APP: &str = "four-made-up-words.trycloudflare.com";
 const TOOL: &str = "words-for-the-tool.trycloudflare.com";
 
-/// Notes what each run was started with and its pid, prints a name like `cloudflared`, and stays.
+/// Notes what each run was started with, the settings file it was given with its mode, and
+/// its pid; prints a name like `cloudflared`, and stays.
 fn stand_in(dir: &Path) -> PathBuf {
     let script = dir.join("cloudflared");
     let body = format!(
-        "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\ncase \"$*\" in *http-host-header*) name={TOOL}; echo \"$@\" >> \"$here/tool-asked\"; echo $$ >> \"$here/tool-pids\";; *) name={APP};; esac\n\
+        "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\nconfig=\"\"\nnext=\"\"\nfor word in \"$@\"; do [ \"$next\" ] && config=\"$word\"; next=\"\"; [ \"$word\" = --config ] && next=1; done\n\
+case \"$*\" in *http-host-header*|*--config*) name={TOOL}; echo \"$@\" >> \"$here/tool-asked\"; echo $$ >> \"$here/tool-pids\";; *) name={APP};; esac\n\
+if [ \"$config\" ]; then echo \"$config\" > \"$here/tool-config-path\"; stat -c %a \"$config\" > \"$here/tool-config-mode\"; cat \"$config\" > \"$here/tool-config\"; fi\n\
 echo \"INF |  https://$name  |\" >&2\necho \"INF Registered tunnel connection connIndex=0\" >&2\nexec sleep 1000\n"
     );
     std::fs::write(&script, body).unwrap();
@@ -111,12 +114,19 @@ async fn outside_a_tool_gets_a_tunnel_of_its_own_that_ends_at_its_relay_name() {
     opened(&app, &me, port).await;
     assert_eq!(alive(dir.path()), [true]);
 
-    // The tunnel hands every request to labdeck's own port under the tool's relay name.
+    // The tunnel hands every request to labdeck's own port under the tool's relay name. The name
+    // holds the pass, and every account can read a program's command line: it is in a file
+    // only the user can read, gone once the program has read it.
     let asked = std::fs::read_to_string(dir.path().join("tool-asked")).unwrap();
-    let words: Vec<&str> = asked.split_whitespace().collect();
-    let host = words[words.iter().position(|word| *word == "--http-host-header").unwrap() + 1];
-    assert!(host.starts_with(&format!("p{port}-")) && host.ends_with(&format!(".labdeck.localhost:{}", app.port)), "{asked}");
-    assert!(asked.contains(&format!("--url http://127.0.0.1:{}", app.port)), "{asked}");
+    assert!(!asked.contains(&format!("p{port}-")) && !asked.contains("labdeck.localhost"), "{asked}");
+    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap_or_default();
+    assert_eq!(read("tool-config-mode").trim(), "600");
+    let config = read("tool-config");
+    let host = config.lines().find_map(|line| line.strip_prefix("http-host-header: ")).unwrap_or_default().trim_matches('"').to_string();
+    let host = host.as_str();
+    assert!(host.starts_with(&format!("p{port}-")) && host.ends_with(&format!(".labdeck.localhost:{}", app.port)), "{config}");
+    assert!(config.contains(&format!("url: \"http://127.0.0.1:{}\"", app.port)), "{config}");
+    assert!(!Path::new(read("tool-config-path").trim()).exists(), "the file is taken away once read");
 
     // What comes through it: the relay name as Host, the tunnel's name as the page's origin.
     let bare = reqwest::Client::new();

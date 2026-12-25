@@ -3,8 +3,22 @@
 use super::ids::{PaneId, SessionId, WindowId};
 use super::{Result, Tmux};
 
+/// Claude Code inside tmux draws pictures only when tmux names a terminal outside that can,
+/// and tmux names none for labdeck's control client. This tells it to draw them anyway, as
+/// kitty graphics that labdeck takes out of the output and the page draws
+/// (`super::graphics`). A terminal attached by hand that cannot draw them shows the
+/// placeholders as blank cells.
+pub const PICTURES: &str = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1";
+
 pub async fn new_session(tmux: &Tmux, name: &str, path: &str) -> Result<SessionId> {
-    let out = tmux.run(&["new-session", "-d", "-P", "-F", "#{session_id}", "-s", name, "-c", path]).await?;
+    let args = ["new-session", "-d", "-P", "-F", "#{session_id}", "-e", PICTURES, "-s", name, "-c", path];
+    let out = match tmux.run(&args).await {
+        // tmux before 3.2 has no -e here; the session is made without it.
+        Err(super::TmuxError::Failed(error)) if error.contains("unknown option") => {
+            tmux.run(&[&args[..5], &args[7..]].concat()).await?
+        }
+        other => other?,
+    };
     out.trim().parse().map_err(super::TmuxError::Failed)
 }
 
@@ -19,7 +33,7 @@ pub async fn pane_path(tmux: &Tmux, pane: &PaneId) -> Result<String> {
 
 pub async fn new_window(tmux: &Tmux, session: &SessionId, path: Option<&str>) -> Result<WindowId> {
     let target = format!("{session}:");
-    let mut args = vec!["new-window", "-P", "-F", "#{window_id}", "-t", &target];
+    let mut args = vec!["new-window", "-P", "-F", "#{window_id}", "-e", PICTURES, "-t", &target];
     if let Some(path) = path {
         args.extend(["-c", path]);
     }
@@ -34,6 +48,10 @@ pub async fn kill_window(tmux: &Tmux, window: &WindowId) -> Result<()> {
     tmux.run(&["kill-window", "-t", window.as_str()]).await.map(drop)
 }
 
+pub async fn kill_pane(tmux: &Tmux, pane: &PaneId) -> Result<()> {
+    tmux.run(&["kill-pane", "-t", pane.as_str()]).await.map(drop)
+}
+
 /// Puts text into the pane the way a terminal paste does, so newlines inside
 /// it do not submit anything by themselves in programs that support pasting.
 pub async fn paste(tmux: &Tmux, pane: &PaneId, text: &str) -> Result<()> {
@@ -46,9 +64,11 @@ pub async fn paste(tmux: &Tmux, pane: &PaneId, text: &str) -> Result<()> {
     pasted.map(drop)
 }
 
-/// Sends one named key, such as `Enter`, `Escape` or `BTab`.
+/// Sends one named key, such as `Enter`, `Escape` or `BTab`, to the program in the pane. In a
+/// terminal that is scrolled back tmux would take the key for its copy mode, so that ends first.
 pub async fn send_key(tmux: &Tmux, pane: &PaneId, key: &str) -> Result<()> {
-    tmux.run(&["send-keys", "-t", pane.as_str(), key]).await.map(drop)
+    let end = format!("send-keys -t {pane} -X cancel");
+    tmux.run(&["if-shell", "-F", "-t", pane.as_str(), "#{pane_in_mode}", &end, ";", "send-keys", "-t", pane.as_str(), key]).await.map(drop)
 }
 
 /// What tmux copied within the last few seconds (a drag over a pane with the mouse on, a copy

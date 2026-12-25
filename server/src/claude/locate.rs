@@ -17,6 +17,14 @@ pub struct Located {
     pub pid: Option<u32>,
     /// What Claude Code last reported about itself, such as `busy`.
     pub status: Option<String>,
+    /// What it waits for while its status is `waiting`.
+    pub waiting_for: Option<String>,
+    /// What the session is called; empty when nothing says.
+    pub name: String,
+    pub cwd: String,
+    /// When its process began, and when it last reported another status, in seconds since the epoch.
+    pub started: i64,
+    pub status_since: i64,
 }
 
 /// What is known about a pane from tmux.
@@ -41,7 +49,22 @@ fn stat(proc_dir: &Path, pid: u32) -> Option<(u32, String)> {
     Some((fields.get(1)?.parse().ok()?, fields.get(19)?.to_string()))
 }
 
-fn safe_id(id: &str) -> bool {
+/// How long after Claude Code itself the monitors of its plugins begin, in clock ticks: 10 seconds.
+const WITH_IT: u64 = 1000;
+
+/// Whether a shell runs in the background that the session began itself. Claude Code calls itself
+/// `shell` when its turn is over and any does; the monitors its plugins begin along with it run for
+/// as long as it does, and are no work of the session. None when it cannot be told.
+fn own_shell(proc_dir: &Path, pid: u32) -> Option<bool> {
+    let begun: u64 = stat(proc_dir, pid)?.1.parse().ok()?;
+    let children = std::fs::read_to_string(proc_dir.join(format!("{pid}/task/{pid}/children"))).ok()?;
+    Some(children.split_whitespace().filter_map(|child| child.parse().ok()).any(|child: u32| {
+        let shell = std::fs::read_to_string(proc_dir.join(format!("{child}/comm"))).is_ok_and(|name| matches!(name.trim(), "bash" | "zsh" | "sh" | "dash"));
+        shell && stat(proc_dir, child).and_then(|(_, start)| start.parse::<u64>().ok()).is_some_and(|start| start > begun + WITH_IT)
+    }))
+}
+
+pub(super) fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
@@ -68,6 +91,26 @@ struct Running {
     session_id: String,
     cwd: String,
     status: Option<String>,
+    waiting_for: Option<String>,
+    name: String,
+    started: i64,
+    status_since: i64,
+}
+
+impl Running {
+    fn located(self, claude_dir: &Path) -> Located {
+        Located {
+            transcript: transcript_path(claude_dir, &self.cwd, &self.session_id),
+            session_id: self.session_id,
+            pid: Some(self.pid),
+            status: self.status,
+            waiting_for: self.waiting_for,
+            name: self.name,
+            cwd: self.cwd,
+            started: self.started,
+            status_since: self.status_since,
+        }
+    }
 }
 
 fn running_sessions(claude_dir: &Path, proc_dir: &Path) -> Vec<Running> {
@@ -90,11 +133,20 @@ fn running_sessions(claude_dir: &Path, proc_dir: &Path) -> Vec<Running> {
         if stat(proc_dir, pid).is_none_or(|(_, actual)| actual != started) {
             continue;
         }
+        let mut status = value["status"].as_str().map(str::to_string);
+        if status.as_deref() == Some("shell") && own_shell(proc_dir, pid) == Some(false) {
+            status = Some("idle".into());
+        }
+        let seconds = |field: &str| value[field].as_i64().unwrap_or(0) / 1000;
         found.push(Running {
             pid,
             session_id: session_id.to_string(),
             cwd: value["cwd"].as_str().unwrap_or("").to_string(),
-            status: value["status"].as_str().map(str::to_string),
+            status,
+            waiting_for: value["waitingFor"].as_str().map(str::to_string),
+            name: value["name"].as_str().unwrap_or("").to_string(),
+            started: seconds("startedAt"),
+            status_since: seconds("statusUpdatedAt"),
         });
     }
     found
@@ -114,32 +166,50 @@ fn newest_in_project(claude_dir: &Path, cwd: &str) -> Option<Located> {
         return None; // two sessions active in this folder; guessing could show the wrong one
     }
     let session_id = newest.file_stem()?.to_str()?.to_string();
-    Some(Located { transcript: newest, session_id, pid: None, status: None })
+    Some(Located {
+        transcript: newest,
+        session_id,
+        pid: None,
+        status: None,
+        waiting_for: None,
+        name: String::new(),
+        cwd: cwd.to_string(),
+        started: 0,
+        status_since: 0,
+    })
+}
+
+/// Which of the panes a process runs in, and how far up from it the pane's process is.
+fn pane_of(proc_dir: &Path, mut pid: u32, panes: &[PaneProcess<'_>]) -> Option<(u32, usize)> {
+    for depth in 0..16 {
+        if panes.iter().any(|p| p.pid == pid) {
+            return Some((pid, depth));
+        }
+        match stat(proc_dir, pid) {
+            Some((parent, _)) if parent > 1 => pid = parent,
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// The Claude Code session of each pane that has one, keyed by the pane's process id.
 pub fn agents(claude_dir: &Path, proc_dir: &Path, panes: &[PaneProcess<'_>]) -> HashMap<u32, Located> {
+    all(claude_dir, proc_dir, panes).0
+}
+
+/// The same, and the sessions that run in none of the panes.
+pub fn all(claude_dir: &Path, proc_dir: &Path, panes: &[PaneProcess<'_>]) -> (HashMap<u32, Located>, Vec<Located>) {
     let mut best: HashMap<u32, (usize, Located)> = HashMap::new();
+    let mut outside = Vec::new();
     for session in running_sessions(claude_dir, proc_dir) {
-        let mut pid = session.pid;
-        for depth in 0..16 {
-            if panes.iter().any(|p| p.pid == pid) {
-                // Claude can start another Claude; the pane shows the outer one.
-                if best.get(&pid).is_none_or(|(known, _)| depth < *known) {
-                    let located = Located {
-                        transcript: transcript_path(claude_dir, &session.cwd, &session.session_id),
-                        session_id: session.session_id.clone(),
-                        pid: Some(session.pid),
-                        status: session.status.clone(),
-                    };
-                    best.insert(pid, (depth, located));
-                }
-                break;
+        match pane_of(proc_dir, session.pid, panes) {
+            // Claude can start another Claude; the pane shows the outer one.
+            Some((pane, depth)) if best.get(&pane).is_none_or(|(known, _)| depth < *known) => {
+                best.insert(pane, (depth, session.located(claude_dir)));
             }
-            match stat(proc_dir, pid) {
-                Some((parent, _)) if parent > 1 => pid = parent,
-                _ => break,
-            }
+            Some(_) => {}
+            None => outside.push(session.located(claude_dir)),
         }
     }
     let mut found: HashMap<u32, Located> = best.into_iter().map(|(pid, (_, located))| (pid, located)).collect();
@@ -150,5 +220,5 @@ pub fn agents(claude_dir: &Path, proc_dir: &Path, panes: &[PaneProcess<'_>]) -> 
             }
         }
     }
-    found
+    (found, outside)
 }

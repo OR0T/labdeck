@@ -1,19 +1,20 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { connect, createServer, type AddressInfo, type Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The debug build reads web/dist from disk, so a web rebuild is enough between runs.
-const BINARY = resolve(here, "../../target/debug/labdeck");
+// A benchmark compares builds by naming the one to run.
+export const BINARY = process.env.LABDECK_E2E_BINARY ?? resolve(here, "../../target/debug/labdeck");
 const TMUX = process.env.LABDECK_TMUX ?? join(homedir(), ".local/bin/tmux");
 export const PASSWORD = "correct horse 1!";
 let counter = 0;
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((done, fail) => {
     const server = createServer();
     server.on("error", fail);
@@ -22,6 +23,56 @@ function freePort(): Promise<number> {
       server.close(() => done(port));
     });
   });
+}
+
+/** Leaves the device key a sign-in made beside the page where the page keeps it, as the sign-in
+ *  screen does. Once per sign-in: a key the page is given later by signing in itself stays. */
+async function keep(page: Page, origin: string, key: string) {
+  const given = `${Date.now()}-${Math.random()}`;
+  await page.context().addInitScript(
+    ([origin, key, given]) => {
+      if (location.origin !== origin || localStorage.getItem("labdeck.e2e-key-given") === given) return;
+      localStorage.setItem("labdeck.device-key", JSON.stringify(key));
+      localStorage.setItem("labdeck.e2e-key-given", given);
+    },
+    [origin, key, given],
+  );
+}
+
+/** The key the page keeps for its device, as a header for a request made beside the page. */
+export async function keyHeader(page: Page): Promise<Record<string, string>> {
+  return { "x-labdeck-key": await page.evaluate(() => JSON.parse(localStorage.getItem("labdeck.device-key") ?? '""') as string) };
+}
+
+/** The server under another port of this device, as the Mac app has it where 8770 is taken: the
+ *  port in the request's own headers is put right, as the app's proxy does. */
+export async function otherPort(real: number): Promise<Server> {
+  const server = createServer((client) => {
+    const own = (server.address() as AddressInfo).port;
+    const upstream = connect(real, "127.0.0.1");
+    let head: string | null = "";
+    client.on("data", (data) => {
+      if (head === null) return void upstream.write(data);
+      head += data.toString("latin1");
+      const end = head.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      const lines = head.slice(0, end).split("\r\n");
+      const upgrade = lines.some((line) => /^upgrade:/i.test(line));
+      const sent = lines
+        .filter((line) => upgrade || !/^connection:/i.test(line))
+        .map((line) => (/^(host|origin|referer):/i.test(line) ? line.replace(`:${own}`, `:${real}`) : line));
+      if (!upgrade) sent.push("Connection: close");
+      upstream.write(Buffer.from(sent.join("\r\n") + head.slice(end), "latin1"));
+      head = null;
+    });
+    upstream.on("data", (data) => client.write(data));
+    upstream.on("end", () => client.end());
+    client.on("end", () => upstream.end());
+    client.on("error", () => upstream.destroy());
+    upstream.on("error", () => client.destroy());
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  return server;
 }
 
 /** One labdeck server with its own tmux server and made-up Claude Code files. */
@@ -50,6 +101,8 @@ export class Lab {
   tmux(...args: string[]): string {
     const env = { ...process.env };
     delete env.TMUX;
+    // Run inside a session labdeck made, the private tmux would otherwise pass it on.
+    delete env.CLAUDE_CODE_FORCE_TERMINAL_IMAGES;
     return execFileSync(TMUX, ["-L", this.socket, "-f", "/dev/null", ...args], { env, encoding: "utf8" }).trimEnd();
   }
 
@@ -57,7 +110,8 @@ export class Lab {
     return this.tmux("capture-pane", "-p", "-t", target);
   }
 
-  async start() {
+  async start(): Promise<void> {
+    const given = this.port;
     this.port ||= await freePort();
     mkdirSync(this.claudeDir, { recursive: true });
     mkdirSync(this.procDir, { recursive: true });
@@ -69,17 +123,28 @@ export class Lab {
         "--state-dir", join(this.dir, "state"), "--claude-dir", this.claudeDir, "--proc-dir", this.procDir, "--pods-dir", join(this.dir, "pods"),
       ],
       // Its own home, so the file browser never starts in the real one.
-      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi(), LABDECK_AGY: "", LABDECK_CLOUDFLARED: this.fakeTunnel(), ...this.env } },
+      { stdio: "ignore", env: { ...process.env, HOME: this.home, LABDECK_PAPERS: join(this.home, "papers"), LABDECK_NVIDIA_SMI: this.fakeSmi(), LABDECK_AGY: "", LABDECK_GETENT: "", LABDECK_CLOUDFLARED: this.fakeTunnel(), ...this.env } },
     );
     for (let attempt = 0; attempt < 100; attempt++) {
       try {
-        if ((await fetch(`${this.url}/api/health`)).ok) return;
+        // Another test may have taken the port since it was found free, and its server answers here.
+        const { instance } = (await (await fetch(`${this.url}/api/health`)).json()) as { instance: string };
+        if (instance === readFileSync(join(this.dir, "state", "instance-id"), "utf8").trim()) return;
       } catch {
         // not listening yet
+      }
+      if (this.server.exitCode !== null && !given) {
+        this.port = 0;
+        return this.start();
       }
       await new Promise((r) => setTimeout(r, 50));
     }
     throw new Error("labdeck did not start");
+  }
+
+  /** The labdeck server's process id. */
+  serverPid(): number {
+    return this.server!.pid!;
   }
 
   stopServer() {
@@ -98,6 +163,7 @@ export class Lab {
       data: { code: this.setupCode(), password: PASSWORD, remember: true },
     });
     expect(response.status()).toBe(204);
+    await keep(page, this.url, response.headers()["x-labdeck-key"]);
   }
 
   /** The app under the name that makes it one site with the tools it relays. */
@@ -109,6 +175,7 @@ export class Lab {
   async signInOneSite(page: Page) {
     const response = await page.request.post(`${this.oneSite}/api/auth/login`, { data: { password: PASSWORD, remember: true } });
     expect(response.status()).toBe(204);
+    await keep(page, this.oneSite, response.headers()["x-labdeck-key"]);
   }
 
   /** A stand-in for nvidia-smi that prints the files next to it; with empty files the machine has no GPU. */
@@ -174,7 +241,7 @@ export class Lab {
   }
 
   /** A review server (tex-mcp or html-mcp) of mine, listening on a loopback port. */
-  review(pid: number, comm: "tex-mcp" | "html-mcp" | "sunlight" | "sunlight-server", port: number, uid = process.getuid!()) {
+  review(pid: number, comm: "tex-mcp" | "html-mcp" | "sunlight" | "sunlight-server" | "datadeck", port: number, uid = process.getuid!()) {
     this.process({ pid, comm, uid });
     const inode = 5000 + pid;
     mkdirSync(join(this.procDir, String(pid), "fd"), { recursive: true });
@@ -193,7 +260,7 @@ export class Lab {
   }
 
   /** Pretends Claude Code runs in a pane; returns the transcript path to append to. */
-  claude(target: string, options: { pid?: number; status?: string; session?: string } = {}): string {
+  claude(target: string, options: { pid?: number; status?: string; waitingFor?: string; session?: string } = {}): string {
     const pid = options.pid ?? 4242;
     const panePid = this.tmux("display-message", "-p", "-t", target, "#{pane_pid}");
     const start = 700000 + pid;
@@ -207,7 +274,7 @@ export class Lab {
     mkdirSync(join(this.claudeDir, "sessions"), { recursive: true });
     writeFileSync(
       join(this.claudeDir, "sessions", `${pid}.json`),
-      JSON.stringify({ pid, sessionId: session, cwd, procStart: String(start), status: options.status ?? "busy" }),
+      JSON.stringify({ pid, sessionId: session, cwd, procStart: String(start), status: options.status ?? "busy", waitingFor: options.waitingFor }),
     );
     const project = join(this.claudeDir, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
     mkdirSync(project, { recursive: true });

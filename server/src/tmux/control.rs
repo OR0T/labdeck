@@ -6,16 +6,19 @@
 //! `%begin` … `%end`, which is what keeps a screen capture exactly in step
 //! with the output that follows it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Child;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 
+use super::graphics::{placeholder_ids, Found, Image, Kept};
 use super::ids::{PaneId, SessionId, WindowId};
 use super::Tmux;
 
@@ -23,6 +26,20 @@ use super::Tmux;
 const QUEUE: usize = 256;
 /// Lines of scrollback sent when a pane is opened.
 const HISTORY: u32 = 2000;
+/// The program that is asked to draw its pictures again when a page opens a pane that shows
+/// pictures labdeck never read: Claude Code sends them all again on Ctrl-L, and keeps what is typed.
+const REDRAWS: &str = "claude";
+/// How long nothing may have been typed into the pane, here or in a terminal, before Ctrl-L goes.
+pub const QUIET: Duration = Duration::from_millis(1500);
+/// How long a pane is not asked again for the same pictures, and at all.
+pub const ASK_AGAIN: Duration = Duration::from_secs(30);
+pub const ASK_GAP: Duration = Duration::from_secs(5);
+/// Pause before retrying a pane that still has missing pictures while a page is open.
+pub const RETRY_PAUSE: Duration = Duration::from_secs(3);
+/// Maximum automatic redraw asks per page opening.
+pub const MAX_REDRAW_ATTEMPTS: u32 = 3;
+
+static CLIENTS: AtomicU64 = AtomicU64::new(0);
 
 pub fn decode_output(line: &[u8]) -> Option<(PaneId, Vec<u8>)> {
     let (rest, extended) = match line.strip_prefix(b"%output ") {
@@ -61,9 +78,16 @@ fn unescape(data: &[u8]) -> Vec<u8> {
 }
 
 pub enum Event {
-    /// The pane's current contents; the viewer clears its screen and draws this.
-    Screen { cols: u32, rows: u32, data: Vec<u8> },
+    /// The pane's current contents; the viewer clears its screen and draws this, and then
+    /// has the pictures that the screen's placeholders show.
+    Screen { cols: u32, rows: u32, data: Vec<u8>, images: Vec<Arc<Image>> },
     Output(Vec<u8>),
+    /// A picture the program sent; placeholders in the output show where it goes.
+    Image(Arc<Image>),
+    /// The picture with this id covers so many cells now.
+    ImagePlace { id: u32, cols: u32, rows: u32 },
+    /// The program deleted the picture with this id.
+    ImageGone(u32),
 }
 
 #[derive(Default)]
@@ -72,6 +96,8 @@ pub struct Flags {
     pub lagged: AtomicBool,
     /// The pane or the whole session is gone.
     pub closed: AtomicBool,
+    /// The tmux client stopped, but the pane may still be there: the viewer finds the next one.
+    pub ended: AtomicBool,
 }
 
 pub struct Subscription {
@@ -132,6 +158,9 @@ enum Pending {
     Capture { pane: PaneId, viewer: u64 },
     /// The panes that still exist and their sizes, asked for after a layout change.
     Panes,
+    /// Every pane of the tmux server, asked for when the client starts; only panes already
+    /// tracked before the command went out are candidates to forget.
+    Alive(HashSet<PaneId>),
 }
 
 #[derive(Default)]
@@ -141,21 +170,52 @@ struct Shared {
     /// Windows whose size this client has set.
     sized: HashSet<WindowId>,
     next_viewer: u64,
+    /// The panes whose output this client has read, whose pictures go when they do.
+    read: HashSet<PaneId>,
+    /// When something was last typed into each pane through this client.
+    typed: HashMap<PaneId, Instant>,
+    /// When each pane was last asked to draw its pictures again, and for which.
+    asked: HashMap<PaneId, (Instant, BTreeSet<u32>)>,
+    /// Panes with an automatic redraw loop currently running.
+    redrawing: HashSet<PaneId>,
 }
 
 pub struct Session {
     pub id: SessionId,
+    me: Weak<Session>,
+    /// Told when tmux's sessions change and when this client ends.
+    changed: Arc<Notify>,
+    started: Instant,
     commands: mpsc::UnboundedSender<(String, Pending)>,
     shared: Mutex<Shared>,
     alive: AtomicBool,
     child: Mutex<Option<Child>>,
+    /// The pictures panes have sent, which tmux does not keep.
+    pictures: Arc<Kept>,
+    /// Tells this client's output from that of the clients before it.
+    client: u64,
+    /// True for a session's reader; false for a client that only sizes windows.
+    reads: bool,
 }
 
 impl Session {
-    pub fn start(tmux: &Tmux, id: SessionId) -> std::io::Result<Arc<Session>> {
+    /// Attaches a client that reads everything the session's panes print, for as long as the
+    /// session lasts. It never sizes a window: tmux leaves out a control client that has not
+    /// (and, with `ignore-size`, one beside a terminal), so windows keep the size their terminals give.
+    pub fn start(tmux: &Tmux, id: SessionId, pictures: Arc<Kept>, changed: Arc<Notify>) -> std::io::Result<Arc<Session>> {
+        Self::attach(tmux, id, pictures, changed, "ignore-size", true)
+    }
+
+    /// Attaches a client that sizes the session's windows for the pages that look at them, and
+    /// reads nothing: tmux sizes the windows as before once it goes.
+    pub fn start_sizer(tmux: &Tmux, id: SessionId, pictures: Arc<Kept>) -> std::io::Result<Arc<Session>> {
+        Self::attach(tmux, id, pictures, Arc::new(Notify::new()), "no-output", false)
+    }
+
+    fn attach(tmux: &Tmux, id: SessionId, pictures: Arc<Kept>, changed: Arc<Notify>, flags: &str, reads: bool) -> std::io::Result<Arc<Session>> {
         let mut child = tmux
             .command()
-            .args(["-C", "attach-session", "-t", id.as_str()])
+            .args(["-C", "attach-session", "-f", flags, "-t", id.as_str()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -164,13 +224,26 @@ impl Session {
         let mut stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let (commands, mut queue) = mpsc::unbounded_channel::<(String, Pending)>();
-        let session = Arc::new(Session {
+        let session = Arc::new_cyclic(|me| Session {
             id,
+            me: me.clone(),
+            changed,
+            started: Instant::now(),
             commands,
             shared: Mutex::new(Shared::default()),
             alive: AtomicBool::new(true),
             child: Mutex::new(Some(child)),
+            pictures,
+            client: CLIENTS.fetch_add(1, Ordering::SeqCst) + 1,
+            reads,
         });
+        // The pictures of panes that ended while no client was reading are forgotten.
+        if reads {
+            let candidates = session.pictures.panes();
+            if !candidates.is_empty() {
+                session.send("list-panes -a -F '#{pane_id}'".into(), Pending::Alive(candidates));
+            }
+        }
 
         // One writer, so the order of `pending` always matches the order tmux reads commands in.
         let writer = Arc::downgrade(&session);
@@ -199,6 +272,11 @@ impl Session {
 
     pub fn alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+
+    /// How long this client has been reading.
+    pub fn age(&self) -> Duration {
+        self.started.elapsed()
     }
 
     pub fn viewers(&self) -> usize {
@@ -250,7 +328,7 @@ impl Session {
         };
         self.snapshot(pane, id);
         if !self.alive() {
-            flags.closed.store(true, Ordering::SeqCst);
+            flags.ended.store(true, Ordering::SeqCst);
             self.remove_viewer(pane, id);
         }
         Subscription { id, events, flags }
@@ -281,6 +359,7 @@ impl Session {
 
     /// Types bytes into a pane.
     pub fn input(&self, pane: &PaneId, bytes: &[u8]) {
+        self.shared().typed.insert(pane.clone(), Instant::now());
         for chunk in bytes.chunks(512) {
             let mut line = String::with_capacity(24 + chunk.len() * 3);
             line.push_str("send-keys -t ");
@@ -369,34 +448,76 @@ impl Session {
                 }
             } else if line.starts_with(b"%exit") {
                 return;
-            } else if line.starts_with(b"%layout-change")
-                || line.starts_with(b"%window-close")
-                || line.starts_with(b"%unlinked-window-close")
-            {
-                // A pane may have gone or changed size; find out about the watched ones.
-                if !self.shared().viewers.is_empty() {
-                    let format = "#{pane_id} #{pane_width} #{pane_height}";
-                    self.send(format!("list-panes -s -t {} -F '{format}'", self.id), Pending::Panes);
+            } else if let Some(rest) = line.strip_prefix(b"%session-changed ") {
+                // With `detach-on-destroy off` tmux moves the client to another session when its
+                // own ends; that one has a client of its own.
+                let now = rest.split(|b| *b == b' ').next().unwrap_or_default();
+                if now != self.id.as_str().as_bytes() {
+                    return;
                 }
+            } else if line.starts_with(b"%sessions-changed") {
+                if self.reads {
+                    self.changed.notify_one();
+                }
+            } else if self.reads
+                && (line.starts_with(b"%layout-change")
+                    || line.starts_with(b"%window-close")
+                    || line.starts_with(b"%unlinked-window-close"))
+            {
+                // A pane may have gone or changed size: its pictures go with it, and a viewer draws again.
+                let format = "#{pane_id} #{pane_width} #{pane_height}";
+                self.send(format!("list-panes -s -t {} -F '{format}'", self.id), Pending::Panes);
             }
         }
     }
 
     fn deliver(&self, pane: &PaneId, data: Vec<u8>) {
+        if !self.alive() {
+            return;
+        }
         let mut shared = self.shared();
+        if !shared.read.contains(pane) {
+            shared.read.insert(pane.clone());
+        }
+        // Pictures are taken out even where nobody watches, so a viewer who comes later has them.
+        let (data, mut found) = self.pictures.feed(pane, self.client, data);
+        if found.len() > 1 {
+            // Of several placements of one picture in a row of output, the last is what counts.
+            let mut later = HashSet::new();
+            found.reverse();
+            found.retain(|one| {
+                let (id, place) = match one {
+                    Found::Place { id, .. } => (*id, true),
+                    Found::Image(image) => (image.id, false),
+                    Found::Gone(id) => (*id, false),
+                };
+                let last = later.insert(id);
+                !place || last
+            });
+            found.reverse();
+        }
         // Output of panes nobody watches is dropped here. Asking tmux not to send it
         // (`refresh-client -A pane:off`) would make tmux stop reading the pane, which
         // freezes whatever program is printing in it.
         let Some(list) = shared.viewers.get_mut(pane) else { return };
         let last = list.len().saturating_sub(1);
-        let mut data = Some(data);
+        let mut data = (!data.is_empty()).then_some(data);
         let mut lagging = false;
         for (index, viewer) in list.iter().enumerate() {
             if !viewer.live {
                 continue; // its screen capture, still on the way, already contains this output
             }
-            let chunk = if index == last { data.take().unwrap_or_default() } else { data.clone().unwrap_or_default() };
-            if viewer.sender.try_send(Event::Output(chunk)).is_err() {
+            let mut events: Vec<Event> = found
+                .iter()
+                .map(|found| match found {
+                    Found::Image(image) => Event::Image(image.clone()),
+                    Found::Place { id, cols, rows } => Event::ImagePlace { id: *id, cols: *cols, rows: *rows },
+                    Found::Gone(id) => Event::ImageGone(*id),
+                })
+                .collect();
+            let chunk = if index == last { data.take() } else { data.clone() };
+            events.extend(chunk.map(Event::Output));
+            if events.into_iter().any(|event| viewer.sender.try_send(event).is_err()) {
                 viewer.flags.lagged.store(true, Ordering::SeqCst);
                 lagging = true;
             }
@@ -444,6 +565,7 @@ impl Session {
                 }
             }
             Pending::Capture { pane, viewer } => {
+                let images = self.pictures.images(&pane);
                 let found = shared.viewers.get_mut(&pane).and_then(|l| l.iter_mut().find(|v| v.id == viewer));
                 let Some(v) = found else { return };
                 let (true, Some(info)) = (ok, v.info) else {
@@ -451,7 +573,30 @@ impl Session {
                     return;
                 };
                 v.live = true;
-                let _ = v.sender.try_send(Event::Screen { cols: info.cols, rows: info.rows, data: screen(&data, info) });
+                // Pictures on the screen that labdeck never read: drawn while it was not reading.
+                let known: HashSet<u32> = images.iter().map(|image| image.id).collect();
+                let missing: BTreeSet<u32> =
+                    placeholder_ids(&data, info.rows as usize).into_iter().filter(|id| !known.contains(id)).collect();
+                let _ = v.sender.try_send(Event::Screen { cols: info.cols, rows: info.rows, data: screen(&data, info), images });
+                if !missing.is_empty() {
+                    match Self::ask(&mut shared, &pane, missing.clone()) {
+                        Ok(asked_at) => {
+                            if let Some(me) = self.me.upgrade() {
+                                tokio::spawn(me.redraw(pane, missing, asked_at));
+                            }
+                        }
+                        Err(reason) => {
+                            tracing::info!(pane = %pane, missing_count = missing.len(), reason, "picture redraw skipped");
+                        }
+                    }
+                }
+            }
+            Pending::Alive(candidates) => {
+                if ok {
+                    let text = String::from_utf8_lossy(&data);
+                    let alive: HashSet<&str> = text.lines().map(str::trim).collect();
+                    self.pictures.retain(|pane| !candidates.contains(pane) || alive.contains(pane.as_str()));
+                }
             }
             Pending::Panes => {
                 if !ok {
@@ -465,6 +610,14 @@ impl Session {
                         Some((parts.next()?, (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?)))
                     })
                     .collect();
+                let ended: Vec<PaneId> = shared.read.iter().filter(|p| !present.contains_key(p.as_str())).cloned().collect();
+                for pane in ended {
+                    self.pictures.forget(&pane);
+                    shared.read.remove(&pane);
+                    shared.typed.remove(&pane);
+                    shared.asked.remove(&pane);
+                    shared.redrawing.remove(&pane);
+                }
                 let gone: Vec<PaneId> =
                     shared.viewers.keys().filter(|p| !present.contains_key(p.as_str())).cloned().collect();
                 for pane in gone {
@@ -489,18 +642,197 @@ impl Session {
         }
     }
 
-    /// The tmux client is gone: the session ended, or tmux itself did.
+    /// Whether to ask the pane for these pictures now: not twice for the same ones within
+    /// `ASK_AGAIN`, not more often than `ASK_GAP`, and not while a redraw loop is already running.
+    fn ask(shared: &mut Shared, pane: &PaneId, missing: BTreeSet<u32>) -> Result<Instant, &'static str> {
+        if shared.redrawing.contains(pane) {
+            return Err("in_progress");
+        }
+        let now = Instant::now();
+        if let Some((when, ids)) = shared.asked.get(pane) {
+            let since = now.saturating_duration_since(*when);
+            if since < ASK_GAP || (since < ASK_AGAIN && missing.is_subset(ids)) {
+                return Err("rate_limited");
+            }
+        }
+        shared.asked.insert(pane.clone(), (now, missing));
+        shared.redrawing.insert(pane.clone());
+        Ok(now)
+    }
+
+    fn clear_asked_if(&self, pane: &PaneId, asked_at: Instant) {
+        let mut shared = self.shared();
+        if shared.asked.get(pane).is_some_and(|(when, _)| *when == asked_at) {
+            shared.asked.remove(pane);
+        }
+    }
+
+    fn has_viewers(&self, pane: &PaneId) -> bool {
+        self.shared().viewers.get(pane).is_some_and(|list| !list.is_empty())
+    }
+
+    /// True when the pane is running Claude Code directly (`pane_current_command == "claude"`) or
+    /// behind a shell wrapper (a live `claude` process in the tty's foreground process group).
+    async fn is_claude_pane(&self, pane: &PaneId) -> bool {
+        let Ok(reply) = self
+            .request(format!("display-message -p -t {pane} '#{{pane_tty}} #{{pane_current_command}}'"))
+            .await
+        else {
+            return false;
+        };
+        let line = reply.trim_end_matches(['\r', '\n']);
+        let (tty, command) = line.split_once(' ').unwrap_or(("", line));
+        pane_is_claude(command.trim(), tty.trim()).await
+    }
+
+    /// True while someone is typing into `pane` through labdeck or in a non-control terminal on the session.
+    async fn is_typing(&self, pane: &PaneId) -> bool {
+        if self.shared().typed.get(pane).is_some_and(|when| when.elapsed() < QUIET) {
+            return true;
+        }
+        let format = "#{client_control_mode} #{client_activity}";
+        let clients = self.request(format!("list-clients -t {} -F '{format}'", self.id)).await.unwrap_or_default();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        // tmux keeps a client's last key in whole seconds.
+        let quiet_for = QUIET.as_secs() + 1;
+        clients.lines().any(|line| {
+            let mut parts = line.split_whitespace();
+            parts.next() == Some("0") && parts.next().and_then(|t| t.parse::<u64>().ok()).is_some_and(|t| t + quiet_for > now)
+        })
+    }
+
+    fn missing_count(&self, pane: &PaneId, missing: &BTreeSet<u32>) -> usize {
+        let known: HashSet<u32> = self.pictures.images(pane).into_iter().map(|i| i.id).collect();
+        missing.iter().filter(|id| !known.contains(id)).count()
+    }
+
+    /// Asks the program in the pane to draw again (Ctrl-L), once nothing has been typed into the
+    /// pane for `QUIET`, through labdeck or in a terminal attached to the session. Retries after a
+    /// pause while pictures remain missing and a page is watching, up to `MAX_REDRAW_ATTEMPTS`.
+    async fn redraw(self: Arc<Self>, pane: PaneId, missing: BTreeSet<u32>, asked_at: Instant) {
+        struct Guard<'a> {
+            session: &'a Session,
+            pane: &'a PaneId,
+        }
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.session.shared().redrawing.remove(self.pane);
+            }
+        }
+        let _guard = Guard { session: &self, pane: &pane };
+
+        if !self.is_claude_pane(&pane).await {
+            self.clear_asked_if(&pane, asked_at);
+            tracing::info!(pane = %pane, reason = "not_claude", "picture redraw skipped");
+            return;
+        }
+
+        let mut sent_any = false;
+        for attempt in 1..=MAX_REDRAW_ATTEMPTS {
+            if attempt > 1 {
+                tokio::time::sleep(RETRY_PAUSE).await;
+                if !self.alive() {
+                    tracing::info!(pane = %pane, attempt, reason = "reader_stopped", "picture redraw skipped");
+                    return;
+                }
+                if !self.has_viewers(&pane) {
+                    tracing::info!(pane = %pane, attempt, reason = "no_viewers", "picture redraw skipped");
+                    return;
+                }
+                if self.missing_count(&pane, &missing) == 0 {
+                    tracing::info!(pane = %pane, attempt, reason = "already_arrived", "picture redraw skipped");
+                    return;
+                }
+            }
+
+            let mut waited = false;
+            let mut quiet = false;
+            for _ in 0..60 {
+                if !self.alive() {
+                    tracing::info!(pane = %pane, attempt, reason = "reader_stopped", "picture redraw skipped");
+                    return;
+                }
+                if self.missing_count(&pane, &missing) == 0 {
+                    tracing::info!(pane = %pane, attempt, reason = "already_arrived", "picture redraw skipped");
+                    return;
+                }
+                if !self.is_typing(&pane).await {
+                    quiet = true;
+                    break;
+                }
+                waited = true;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            if !quiet {
+                if !sent_any {
+                    self.clear_asked_if(&pane, asked_at);
+                }
+                tracing::info!(pane = %pane, attempt, reason = "busy_typing", "picture redraw skipped");
+                return;
+            }
+            let still_missing = self.missing_count(&pane, &missing);
+            if still_missing == 0 {
+                tracing::info!(pane = %pane, attempt, reason = "already_arrived", "picture redraw skipped");
+                return;
+            }
+            if attempt > 1 && !self.has_viewers(&pane) {
+                tracing::info!(pane = %pane, attempt, reason = "no_viewers", "picture redraw skipped");
+                return;
+            }
+            // Still the same program: Ctrl-L means something else to most others.
+            if (waited || attempt > 1) && !self.is_claude_pane(&pane).await {
+                if !sent_any {
+                    self.clear_asked_if(&pane, asked_at);
+                }
+                tracing::info!(pane = %pane, attempt, reason = "pane_changed", "picture redraw skipped");
+                return;
+            }
+            let trigger = if attempt == 1 { "open" } else { "retry" };
+            tracing::info!(pane = %pane, missing_count = still_missing, attempt, trigger, "picture redraw asked");
+            self.send(format!("send-keys -t {pane} -H 0c"), Pending::Ignore);
+            sent_any = true;
+        }
+    }
+
+    /// Asks Claude Code in `pane` to redraw right away (triggered by clicking or tapping a missing
+    /// picture frame). Still refuses non-Claude panes and skips while the owner is actively typing.
+    pub fn request_redraw(self: &Arc<Self>, pane: &PaneId) {
+        let session = self.clone();
+        let pane = pane.clone();
+        tokio::spawn(async move {
+            if !session.alive() {
+                tracing::info!(pane = %pane, trigger = "user", reason = "reader_stopped", "picture redraw skipped");
+                return;
+            }
+            if !session.is_claude_pane(&pane).await {
+                tracing::info!(pane = %pane, trigger = "user", reason = "not_claude", "picture redraw skipped");
+                return;
+            }
+            if session.is_typing(&pane).await {
+                tracing::info!(pane = %pane, trigger = "user", reason = "busy_typing", "picture redraw skipped");
+                return;
+            }
+            tracing::info!(pane = %pane, trigger = "user", "picture redraw asked");
+            session.send(format!("send-keys -t {pane} -H 0c"), Pending::Ignore);
+        });
+    }
+
+    /// The tmux client is gone: the session ended, tmux itself did, or the client was stopped.
+    /// Its viewers find the next client, or that the pane is gone.
     fn ended(&self) {
         self.alive.store(false, Ordering::SeqCst);
         let mut shared = self.shared();
         for (_, list) in shared.viewers.drain() {
             for v in list {
-                v.flags.closed.store(true, Ordering::SeqCst);
+                v.flags.ended.store(true, Ordering::SeqCst);
             }
         }
         shared.pending.clear();
         drop(shared);
+        self.changed.notify_one();
         if let Some(mut child) = self.child.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            // Still attached elsewhere when tmux moved it to another session.
+            let _ = child.start_kill();
             tokio::spawn(async move {
                 let _ = child.wait().await;
             });
@@ -536,4 +868,125 @@ fn screen(capture: &[u8], info: Info) -> Vec<u8> {
         out.extend_from_slice(sequence.as_bytes());
     }
     out
+}
+
+async fn pane_is_claude(command: &str, tty: &str) -> bool {
+    if command == REDRAWS {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if tty.is_empty() {
+            return false;
+        }
+        let tty = tty.to_string();
+        tokio::task::spawn_blocking(move || foreground_has_command(Path::new("/proc"), Path::new(&tty), REDRAWS))
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = tty;
+        false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn foreground_has_command(proc_dir: &Path, tty: &Path, command: &str) -> bool {
+    let Some(tty_nr) = tty_device(tty) else { return false };
+    tty_foreground_has(proc_dir, tty_nr, command)
+}
+
+/// Encodes a tty character device's `(major, minor)` the way Linux writes `tty_nr` in `/proc/<pid>/stat`.
+#[cfg(target_os = "linux")]
+fn tty_device(tty: &Path) -> Option<i32> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let meta = std::fs::metadata(tty).ok()?;
+    if !meta.file_type().is_char_device() {
+        return None;
+    }
+    let rdev = meta.rdev();
+    let major = libc::major(rdev);
+    let minor = libc::minor(rdev);
+    let encoded = ((minor & 0xff) | (major << 8) | ((minor & !0xff) << 12)) as i32;
+    (encoded != 0).then_some(encoded)
+}
+
+#[cfg(target_os = "linux")]
+fn tty_foreground_has(proc_dir: &Path, tty_nr: i32, command: &str) -> bool {
+    if tty_nr == 0 {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(proc_dir) else { return false };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.as_encoded_bytes().iter().all(u8::is_ascii_digit) || name.is_empty() {
+            continue;
+        }
+        let Ok(stat) = std::fs::read(entry.path().join("stat")) else { continue };
+        if stat_matches_foreground(&stat, tty_nr, command) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when a `/proc/<pid>/stat` line is a live process named `command` in the foreground
+/// process group of `tty_nr` (`pgrp == tpgid`, matching `ps` stat flag `+`).
+#[cfg(target_os = "linux")]
+fn stat_matches_foreground(stat: &[u8], tty_nr: i32, command: &str) -> bool {
+    let Some(open) = stat.iter().position(|&b| b == b'(') else { return false };
+    let Some(close) = stat.iter().rposition(|&b| b == b')') else { return false };
+    if open >= close || &stat[open + 1..close] != command.as_bytes() {
+        return false;
+    }
+    let Ok(rest) = std::str::from_utf8(&stat[close + 1..]) else { return false };
+    let mut fields = rest.split_ascii_whitespace();
+    let Some(state) = fields.next() else { return false };
+    if matches!(state, "Z" | "X" | "T" | "t") {
+        return false;
+    }
+    let _ppid = fields.next();
+    let Some(Ok(pgrp)) = fields.next().map(str::parse::<i32>) else { return false };
+    let _session = fields.next();
+    let Some(Ok(proc_tty)) = fields.next().map(str::parse::<i32>) else { return false };
+    let Some(Ok(tpgid)) = fields.next().map(str::parse::<i32>) else { return false };
+    pgrp > 0 && proc_tty == tty_nr && tpgid == pgrp
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    fn write_proc(dir: &Path, pid: u32, line: &str) {
+        let p = dir.join(pid.to_string());
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("stat"), line).unwrap();
+    }
+
+    #[test]
+    fn foreground_claude_behind_bash_wrapper_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        // Wrapper bash (pid 100, pgrp 100) and child claude (pid 101, pgrp 100) in foreground (tpgid 100) on tty 34820.
+        write_proc(dir.path(), 100, "100 (bash) S 1 100 100 34820 100 0\n");
+        write_proc(dir.path(), 101, "101 (claude) S 100 100 100 34820 100 0\n");
+        assert!(tty_foreground_has(dir.path(), 34820, REDRAWS));
+        assert!(!tty_foreground_has(dir.path(), 34821, REDRAWS));
+    }
+
+    #[test]
+    fn background_zombie_stopped_and_other_programs_do_not_match() {
+        let dir = tempfile::tempdir().unwrap();
+        // Plain bash in foreground (tpgid 200).
+        write_proc(dir.path(), 200, "200 (bash) S 1 200 200 34820 200 0\n");
+        // Background claude on the same tty (pgrp 201 != tpgid 200).
+        write_proc(dir.path(), 201, "201 (claude) S 200 201 200 34820 200 0\n");
+        // Stopped and zombie claude entries in foreground pgrp must not match.
+        write_proc(dir.path(), 202, "202 (claude) T 200 200 200 34820 200 0\n");
+        write_proc(dir.path(), 203, "203 (claude) Z 200 200 200 34820 200 0\n");
+        // Another program with spaces and parens in comm.
+        write_proc(dir.path(), 204, "204 (vim (edit)) S 200 200 200 34820 200 0\n");
+        write_proc(dir.path(), 205, "205 (agy) S 200 200 200 34820 200 0\n");
+        assert!(!tty_foreground_has(dir.path(), 34820, REDRAWS));
+    }
 }

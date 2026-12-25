@@ -32,7 +32,6 @@ pub struct TunnelSnapshot {
     pub url: Option<String>,
     pub message: Option<String>,
     pub last_error: Option<String>,
-    pub sunlight_notice: Option<String>,
 }
 
 impl Default for TunnelSnapshot {
@@ -47,7 +46,6 @@ impl Default for TunnelSnapshot {
             url: None,
             message: None,
             last_error: None,
-            sunlight_notice: None,
         }
     }
 }
@@ -383,7 +381,6 @@ async fn run_supervisor(
                     url: Some(url),
                     message: Some(format!("{host}의 기존 터널을 공유 중 (localhost:{remote_port})")),
                     last_error: None,
-                    sunlight_notice: None,
                 },
             );
 
@@ -411,7 +408,6 @@ async fn run_supervisor(
                                     url: None,
                                     message: Some(format!("기존 터널이 닫혀 {host}에 직접 터널을 엽니다…")),
                                     last_error: None,
-                                    sunlight_notice: None,
                                 },
                             );
                             break;
@@ -444,7 +440,6 @@ async fn run_supervisor(
                                         url: None,
                                         message: Some("연결이 해제되었습니다.".into()),
                                         last_error: None,
-                                        sunlight_notice: None,
                                     },
                                 );
                                 break;
@@ -479,7 +474,6 @@ async fn run_supervisor(
                         url: None,
                         message: Some("로컬 포트를 열지 못했습니다.".into()),
                         last_error: Some(err),
-                        sunlight_notice: None,
                     },
                 );
                 if !wait_or_control(&mut rx, Duration::from_secs(5), &mut target, &mut backoff_secs).await {
@@ -487,14 +481,6 @@ async fn run_supervisor(
                 }
                 continue;
             }
-        };
-
-        let sunlight_notice = if port_fallback {
-            Some(format!(
-                "포트 {remote_port}이 이미 사용 중이어서 localhost:{local_port}로 연결합니다. Sunlight를 프레임 안에서 열려면 Sunlight의 config.ini frame_ancestors에 http://localhost:{local_port} 를 추가해 주세요."
-            ))
-        } else {
-            None
         };
 
         let (ssh_local_port, mut proxy) = if port_fallback {
@@ -515,7 +501,6 @@ async fn run_supervisor(
                                 url: None,
                                 message: Some("로컬 프록시를 시작하지 못했습니다.".into()),
                                 last_error: Some(err),
-                                sunlight_notice,
                             },
                         );
                         if !wait_or_control(&mut rx, Duration::from_secs(3), &mut target, &mut backoff_secs).await {
@@ -538,7 +523,6 @@ async fn run_supervisor(
                             url: None,
                             message: Some("임시 포트를 열지 못했습니다.".into()),
                             last_error: Some(err),
-                            sunlight_notice,
                         },
                     );
                     if !wait_or_control(&mut rx, Duration::from_secs(3), &mut target, &mut backoff_secs).await {
@@ -569,7 +553,6 @@ async fn run_supervisor(
                 url: None,
                 message: Some(format!("{host}에 SSH 터널을 여는 중…")),
                 last_error: None,
-                sunlight_notice: sunlight_notice.clone(),
             },
         );
 
@@ -614,7 +597,6 @@ async fn run_supervisor(
                         url: None,
                         message: Some("ssh를 실행하지 못했습니다.".into()),
                         last_error: Some(err.to_string()),
-                        sunlight_notice,
                     },
                 );
                 if !wait_or_control(&mut rx, Duration::from_secs(backoff_secs), &mut target, &mut backoff_secs).await {
@@ -684,7 +666,6 @@ async fn run_supervisor(
                             url: None,
                             message: Some(format!("연결이 끊어졌습니다. {backoff_secs}초 뒤 다시 연결합니다…")),
                             last_error: Some(detail),
-                            sunlight_notice: sunlight_notice.clone(),
                         },
                     );
                     break;
@@ -708,7 +689,6 @@ async fn run_supervisor(
                                     url: Some(url),
                                     message: Some(format!("{host}에 연결됨 (localhost:{local_port})")),
                                     last_error: None,
-                                    sunlight_notice: sunlight_notice.clone(),
                                 },
                             );
                         }
@@ -730,7 +710,6 @@ async fn run_supervisor(
                                             "{host}에 SSH는 연결되었으나 원격 포트 {remote_port}에서 labdeck이 응답하지 않습니다. 대기 중…"
                                         )),
                                         last_error: None,
-                                        sunlight_notice: sunlight_notice.clone(),
                                     },
                                 );
                             }
@@ -758,7 +737,6 @@ async fn run_supervisor(
                                         url: None,
                                         message: Some("로컬 터널 포트를 열지 못해 다른 포트로 다시 시도합니다…".into()),
                                         last_error: None,
-                                        sunlight_notice: sunlight_notice.clone(),
                                     },
                                 );
                                 break;
@@ -796,7 +774,6 @@ async fn run_supervisor(
                                     url: None,
                                     message: Some("연결이 해제되었습니다.".into()),
                                     last_error: None,
-                                    sunlight_notice: None,
                                 },
                             );
                             break;

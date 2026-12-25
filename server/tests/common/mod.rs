@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 pub mod claude;
+pub mod person;
 pub mod tmux;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,6 +12,8 @@ use labdeck::auth::Clock;
 use labdeck::config::Config;
 
 pub const PASSWORD: &str = "correct horse 1!";
+/// The header a page sends its device key in, beside the cookie.
+pub const KEY_HEADER: &str = "x-labdeck-key";
 
 pub struct TestClock(AtomicI64);
 
@@ -68,16 +71,22 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         proc_dir: proc_dir.path().to_path_buf(),
         pods_dir: Some(state_dir.path().join("pods")),
         pods_name: "ncloud".into(),
+        pods_hide_after: Default::default(),
         home: state_dir.path().to_path_buf(),
         account: state_dir.path().to_path_buf(),
         upload_limit: labdeck::config::UPLOAD_LIMIT,
         nvidia_smi: None,
+        getent: None,
         agy: None,
         public_host: None,
         tool_ports: Vec::new(),
         cloudflared: None,
+        xpra: None,
+        xpra_html: None,
+        xpra_displays: 300,
         update: false,
         sunlight_site: None,
+        leaves_sunlight: false,
         gpu_wait: labdeck::config::GPU_WAIT,
         disks: vec![state_dir.path().to_path_buf()],
         sample_gap: labdeck::config::SAMPLE_GAP,
@@ -85,6 +94,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         papers_dir: state_dir.path().join("papers"),
         ping: labdeck::config::PING,
         door_wait: std::time::Duration::ZERO,
+        reopen_wait: std::time::Duration::from_millis(50),
     };
     adjust(&mut config);
     let instance = labdeck::config::prepare_state_dir(&config.state_dir).unwrap();
@@ -99,31 +109,53 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
     TestApp { port, base_url: format!("http://127.0.0.1:{port}"), client: client(), state_dir, claude_dir, proc_dir, state, clock }
 }
 
+/// A signed-in device as its browser holds it: the cookie, which goes to every port of the host,
+/// and the key its page keeps for its own origin.
+#[derive(Clone)]
+pub struct Session {
+    pub cookie: String,
+    pub key: String,
+}
+
+impl Session {
+    /// What a sign-in answered.
+    pub fn from(response: &reqwest::Response) -> Session {
+        let header = |name: &str| response.headers()[name].to_str().unwrap().to_string();
+        Session { cookie: header("set-cookie").split(';').next().unwrap().to_string(), key: header(KEY_HEADER) }
+    }
+
+    /// The request with both, as labdeck's page sends it.
+    pub fn on(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        request.header("cookie", &self.cookie).header(KEY_HEADER, &self.key)
+    }
+}
+
 pub type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 impl TestApp {
-    /// A session cookie for a new device. The password must already be set.
-    pub async fn cookie(&self) -> String {
+    /// A new device as its browser holds it. The password must already be set.
+    pub async fn session(&self) -> Session {
         let body = serde_json::json!({"password": PASSWORD, "remember": false});
         let response = client().post(self.url("/api/auth/login")).json(&body).send().await.unwrap();
         assert_eq!(response.status(), 204);
-        let header = response.headers()[reqwest::header::SET_COOKIE].to_str().unwrap();
-        header.split(';').next().unwrap().to_string()
+        Session::from(&response)
     }
 
-    pub fn ws_request(&self, path: &str, cookie: Option<&str>) -> tokio_tungstenite::tungstenite::handshake::client::Request {
+    /// The device's cookie goes as a cookie, and its key in the address, as the page sends it.
+    pub fn ws_request(&self, path: &str, session: Option<&Session>) -> tokio_tungstenite::tungstenite::handshake::client::Request {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-        let mut request = format!("ws://127.0.0.1:{}{}", self.port, path).into_client_request().unwrap();
-        if let Some(cookie) = cookie {
-            request.headers_mut().insert("cookie", cookie.parse().unwrap());
+        let key = session.filter(|session| !session.key.is_empty()).map(|session| format!("{}key={}", if path.contains('?') { '&' } else { '?' }, session.key));
+        let mut request = format!("ws://127.0.0.1:{}{}{}", self.port, path, key.unwrap_or_default()).into_client_request().unwrap();
+        if let Some(session) = session {
+            request.headers_mut().insert("cookie", session.cookie.parse().unwrap());
         }
         request
     }
 
     /// Opens a WebSocket as a signed-in device.
     pub async fn ws(&self, path: &str) -> Ws {
-        let cookie = self.cookie().await;
-        tokio_tungstenite::connect_async(self.ws_request(path, Some(&cookie))).await.unwrap().0
+        let session = self.session().await;
+        tokio_tungstenite::connect_async(self.ws_request(path, Some(&session))).await.unwrap().0
     }
 
     pub fn setup_code(&self) -> String {
@@ -132,20 +164,26 @@ impl TestApp {
 
     /// Sets the password with a fresh setup code and returns a signed-in client.
     pub async fn login(&self) -> reqwest::Client {
-        let client = client();
         let body = serde_json::json!({"code": self.setup_code(), "password": PASSWORD, "remember": true});
-        let response = client.post(self.url("/api/auth/setup")).json(&body).send().await.unwrap();
-        assert_eq!(response.status(), 204);
-        client
+        self.signed_in("/api/auth/setup", body).await
     }
 
     /// Signs in another device with the existing password.
     pub async fn login_again(&self) -> reqwest::Client {
-        let client = client();
         let body = serde_json::json!({"password": PASSWORD, "remember": false});
-        let response = client.post(self.url("/api/auth/login")).json(&body).send().await.unwrap();
+        self.signed_in("/api/auth/login", body).await
+    }
+
+    /// A client that keeps the cookie it is given, and sends the key it is given with every
+    /// request, as the page does.
+    async fn signed_in(&self, path: &str, body: serde_json::Value) -> reqwest::Client {
+        let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
+        let first = reqwest::Client::builder().cookie_provider(jar.clone()).build().unwrap();
+        let response = first.post(self.url(path)).json(&body).send().await.unwrap();
         assert_eq!(response.status(), 204);
-        client
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(KEY_HEADER, response.headers()[KEY_HEADER].clone());
+        reqwest::Client::builder().cookie_provider(jar).default_headers(headers).build().unwrap()
     }
 
     pub fn url(&self, path: &str) -> String {

@@ -61,6 +61,13 @@ test("remember me keeps the sign-in across a browser restart", async ({ lab, pag
   await reopened.goto(lab.url);
   await expect(landed(reopened, viewport)).toBeVisible();
   await later.close();
+
+  // The cookie is sent to every port of localhost; without the key the page keeps it opens nothing.
+  const cookieOnly = await browser.newContext({ storageState: { cookies: (await context.storageState()).cookies, origins: [] } });
+  const leaked = await cookieOnly.newPage();
+  await leaked.goto(lab.url);
+  await expect(leaked).toHaveURL(/\/login$/);
+  await cookieOnly.close();
 });
 
 test("forgotten password leads to the setup code form", async ({ lab, page, context, viewport }) => {
@@ -94,7 +101,8 @@ test("settings list devices and can sign out the others", async ({ lab, signedIn
   await expect(devices.filter({ hasText: "이 기기" })).toHaveCount(1);
   await page.getByRole("button", { name: "다른 기기 모두 로그아웃" }).click();
   await expect(devices).toHaveCount(1);
-  expect((await otherPage.request.get(`${lab.url}/api/auth/devices`)).status()).toBe(401);
+  const key = { "x-labdeck-key": response.headers()["x-labdeck-key"] };
+  expect((await otherPage.request.get(`${lab.url}/api/auth/devices`, { headers: key })).status()).toBe(401);
   await other.close();
 });
 
@@ -180,8 +188,12 @@ test("a lost connection shows a notice and recovers by itself", async ({ lab, si
 test("being signed out from elsewhere returns an open terminal to the sign-in screen", async ({ lab, signedIn: page }) => {
   await page.goto(`${lab.url}/s/main`);
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
-  // A plain fetch, so only the closing sockets can tell the page.
-  expect(await page.evaluate(async () => (await fetch("/api/auth/devices/all", { method: "DELETE" })).status)).toBe(204);
+  // A plain fetch, so only the closing sockets can tell the page. It sends the key the page keeps.
+  const signOutAll = async () => {
+    const key = JSON.parse(localStorage.getItem("labdeck.device-key") ?? '""') as string;
+    return (await fetch("/api/auth/devices/all", { method: "DELETE", headers: { "x-labdeck-key": key } })).status;
+  };
+  expect(await page.evaluate(signOutAll)).toBe(204);
   await expect(page).toHaveURL(/\/login$/, { timeout: 3000 });
   await expect(page.getByLabel("비밀번호", { exact: true })).toBeVisible();
 });

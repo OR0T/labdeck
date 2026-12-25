@@ -43,6 +43,34 @@
   gap: 14px;
   padding: 16px;
 }
+/* Beside the list of parts, lines short enough to read across. */
+.settings .tool-main > * {
+  max-width: 720px;
+}
+.settings .settings-form {
+  gap: 10px;
+  padding: 12px;
+  align-items: flex-start;
+}
+.settings .settings-form p {
+  margin: 0;
+  font-size: 13px;
+}
+.settings .settings-form .field,
+.settings .settings-form form {
+  width: min(320px, 100%);
+}
+.settings .settings-form form {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.settings .settings-form form.totp {
+  width: 100%;
+}
+.row-name {
+  font-weight: 600;
+}
 .stepper {
   display: flex;
   align-items: center;
@@ -133,19 +161,6 @@
 .dense-row .state.permission {
   color: var(--waiting);
   font-weight: 600;
-}
-.search {
-  width: 100%;
-  min-height: 44px;
-  margin: 10px 0 12px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--line);
-  font-size: 16px;
-}
-.search:focus {
-  outline: 2px solid var(--accent);
 }
 .empty-note {
   color: var(--muted);
