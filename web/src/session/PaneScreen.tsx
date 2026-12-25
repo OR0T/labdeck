@@ -112,6 +112,25 @@ function selectionWaits(term: Xterm): () => void {
   };
 }
 
+/** What this needs of the emulator's own colours, which it offers no other way to reach. */
+interface Colours {
+  colors: { foreground: { rgba: number }; background: object; contrastCache: { setColor(bg: number, fg: number, drawn: object): void } };
+  onChangeColors(listener: () => void): unknown;
+}
+
+/**
+ * Reversed text keeps the background's colour. Asked for a minimum contrast, the emulator's DOM
+ * renderer takes such text for foreground on foreground and draws it a middling grey; the colour
+ * it looks up for that pair is put there first, and again when the colours change.
+ */
+function keepReversed(term: Xterm) {
+  const theme = (term as unknown as { _core?: { _themeService?: Colours } })._core?._themeService;
+  if (!theme?.onChangeColors || !theme.colors.contrastCache) return;
+  const put = () => theme.colors.contrastCache.setColor(theme.colors.foreground.rgba, theme.colors.foreground.rgba, theme.colors.background);
+  put();
+  theme.onChangeColors(put);
+}
+
 /** Renderer names that mean WebGL is drawn on the processor, or that hide what draws it. */
 const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render|^webkit webgl$|^mozilla$/i;
 
@@ -290,6 +309,9 @@ export function PaneScreen(props: Props) {
       // Also the width of the scrollbar, which the fit calculation leaves free.
       overviewRuler: { width: 6 },
       theme: terminalColours(),
+      // A program colours the ground under its text for a light or a dark terminal of its own
+      // choice, and the text would be lost on it in the other: it is then drawn lighter or darker.
+      minimumContrastRatio: 4.5,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -297,6 +319,7 @@ export function PaneScreen(props: Props) {
     term.unicode.activeVersion = "11";
     term.open(element);
     drawNow.current = selectionWaits(term);
+    keepReversed(term);
     // Drawn with WebGL again, its cursor blinks again.
     let isOn = now.current.current ?? true;
     const gpu = drawOnGpu(term, element, () => current.current?.(isOn));
