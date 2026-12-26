@@ -12,8 +12,9 @@
   border: 0;
 }
 
-/* Keep full-screen windows' title bar overlaid in overview so .win-body never resizes or reflows terminals. */
-.desk-area[data-overview="true"] .win[data-full="true"] > .win-bar {
+/* Keep full-screen windows' title bar overlaid in overview so .win-body never resizes or reflows terminals.
+   A kept bar has its room there as it has outside. */
+.desk-area[data-overview="true"] .win[data-full="true"]:not([data-bar-kept]) > .win-bar {
   position: absolute;
   transform: translateY(0);
   box-shadow: none;

@@ -15,6 +15,7 @@ export const strings = {
     minimise: "최소화",
     full: "최대화",
     showTitleBar: "제목 막대 보이기",
+    keepTitleBar: "제목 막대 고정",
     screen: "전체 화면",
     resize: "크기 바꾸기",
     sides: { left: "왼쪽", right: "오른쪽", top: "위", bottom: "아래", "top-left": "왼쪽 위", "top-right": "오른쪽 위", "bottom-left": "왼쪽 아래", "bottom-right": "오른쪽 아래" },

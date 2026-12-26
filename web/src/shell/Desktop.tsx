@@ -12,13 +12,14 @@ import type { Library } from "../papers/Papers";
 import { listed, type Review } from "../reviews/Reviews";
 import { screenRoutes } from "../screens/routes";
 import { waitingAgent } from "../screens/Sessions";
+import { PinMark } from "../session/PinTabs";
 import { sessionPath } from "../session/select";
 import { strings } from "../strings";
 import { Mark } from "./marks";
 import { Menu, type Entry } from "./Menu";
 import { Dialog } from "../ui/Dialog";
 import { chosenDockSide, dockKept, keepDock, onDock, withMouse } from "./dock";
-import { BAR_TOUCH_PULL_PX, FullBar } from "./fullBar";
+import { BAR_TOUCH_PULL_PX, barKept, FullBar, keepBar, onBarKept } from "./fullBar";
 import { useFullScreen } from "./fullScreen";
 import { useWide } from "./useWide";
 import { arrive, DURATION, leave } from "./motion";
@@ -143,7 +144,9 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
   }, [under]);
   const unseen = under && hide && !spot && !inCard;
   // A full window hides its title bar until the pointer rests at the top edge, touch reveals it,
-  // or a button / menu / drag inside it holds it open.
+  // or a button / menu / drag inside it holds it open. Kept by its pin, it does not hide.
+  const kept = useSyncExternalStore(onBarKept, barKept);
+  const hides = win.full && !kept && !spot && !inCard;
   const [barShown, setBarShown] = useState(false);
   const pointerOverBar = useRef(false);
   const barPointerDown = useRef(false);
@@ -152,22 +155,22 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
 
   useEffect(() => {
     const ctrl = fullBar.current!;
-    if (!win.full || spot || inCard) {
+    if (!hides) {
       ctrl.reset();
       return;
     }
     ctrl.enterFull(pointerOverBar.current);
-  }, [win.full, Boolean(spot), inCard]);
+  }, [hides]);
   useEffect(() => () => fullBar.current?.reset(), []);
   useEffect(() => {
-    if (!win.full || spot || inCard || !barEl.current) return;
+    if (!hides || !barEl.current) return;
     const el = barEl.current;
     const syncMenu = () => fullBar.current?.setMenuOpen(Boolean(el.querySelector('[aria-expanded="true"]')));
     syncMenu();
     const observer = new MutationObserver(syncMenu);
     observer.observe(el, { attributes: true, subtree: true, attributeFilter: ["aria-expanded"] });
     return () => observer.disconnect();
-  }, [win.full, Boolean(spot), inCard]);
+  }, [hides]);
 
   // Out of its icon when it opens and when it comes back from the Dock.
   useLayoutEffect(() => {
@@ -349,7 +352,8 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
       data-covered={unseen || undefined}
       data-in-card={inCard ? card!.space : undefined}
       data-card-dragging={inCard && card!.dragging ? "true" : undefined}
-      data-bar-shown={win.full && !spot && !inCard ? barShown : undefined}
+      data-bar-shown={hides ? barShown : undefined}
+      data-bar-kept={(win.full && kept) || undefined}
       hidden={!visible && !inCard}
       style={{
         ...(win.full ? { left: 0, top: 0, width: area.w, height: area.h } : { left: win.x, top: win.y, width: win.w, height: win.h }),
@@ -365,7 +369,7 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
       onPointerDownCapture={() => !spot && !inCard && !isFront && change((now) => desk.front(now, win.id))}
       onPointerDown={carry}
     >
-      {win.full && !spot && (
+      {win.full && !kept && !spot && (
         <div
           className="win-bar-edge"
           onPointerEnter={(event) => event.pointerType === "mouse" && fullBar.current?.edgeEnter()}
@@ -388,19 +392,19 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
           pointerOverBar.current = true;
-          if (win.full && !spot) fullBar.current?.barEnter();
+          if (hides) fullBar.current?.barEnter();
         }}
         onPointerLeave={(event) => {
           if (event.pointerType !== "mouse") return;
           pointerOverBar.current = false;
-          if (win.full && !spot) fullBar.current?.barLeave(event.relatedTarget instanceof HTMLIFrameElement);
+          if (hides) fullBar.current?.barLeave(event.relatedTarget instanceof HTMLIFrameElement);
         }}
         onPointerDownCapture={() => {
           barPointerDown.current = true;
           setTimeout(() => (barPointerDown.current = false), 0);
         }}
         onFocus={(event) => {
-          if (!win.full || spot) return;
+          if (!hides) return;
           const keyboard = !barPointerDown.current || (event.target instanceof Element && event.target.matches(":focus-visible"));
           if (keyboard) fullBar.current?.setFocused(true);
         }}
@@ -431,16 +435,21 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
           </button>
         </div>
         <div className="win-title ellipsis">{title}</div>
+        {win.full && !spot && (
+          <button type="button" className="win-pin" aria-pressed={kept} aria-label={t.keepTitleBar} title={t.keepTitleBar} onClick={() => keepBar(!kept)} onDoubleClick={(event) => event.stopPropagation()}>
+            <PinMark pinned={kept} />
+          </button>
+        )}
       </header>
       <div
         className="win-body shell-main"
         // On its way from the bar to a tab under it, the pointer keeps both where they are.
         onPointerOver={(event) => {
-          if (event.pointerType === "mouse" && win.full && !spot && fullBar.current?.shown && (event.target as Element).closest(".session-tabs")) fullBar.current.barEnter();
+          if (event.pointerType === "mouse" && hides && fullBar.current?.shown && (event.target as Element).closest(".session-tabs")) fullBar.current.barEnter();
         }}
         onPointerOut={(event) => {
           const tabs = (event.target as Element).closest(".session-tabs");
-          if (event.pointerType === "mouse" && win.full && !spot && tabs && !tabs.contains(event.relatedTarget as Node | null)) fullBar.current?.barLeave();
+          if (event.pointerType === "mouse" && hides && tabs && !tabs.contains(event.relatedTarget as Node | null)) fullBar.current?.barLeave();
         }}
       >
         <Away.Provider value={!visible && !inCard}>

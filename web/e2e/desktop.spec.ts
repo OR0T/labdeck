@@ -1512,3 +1512,76 @@ test("the menu bar stands under the band an iPad draws below its status bar, how
   await told(0);
   await expect.poll(barAt).toBe(28);
 });
+
+test("the title bar of full windows is kept by its pin, in room of its own, until it is let go", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page, "/s/main?view=term");
+  const termWin = win(page, "main");
+  const term = termWin.getByTestId("terminal");
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  const away = () => page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  const pin = termWin.getByRole("button", { name: "제목 막대 고정" });
+  const body = async () => { const at = (await termWin.locator(".win-body").boundingBox())!; return [at.y, at.y + at.height].map(Math.round); };
+  const screen = async () => { const at = (await term.boundingBox())!; return Math.round(at.y + at.height); };
+  const [top, bottom] = [Math.round(area.y), Math.round(area.y + area.height)];
+
+  // Only a window that hides its bar has the pin.
+  await expect(term).toHaveAttribute("data-rows", /\d+/);
+  await expect(pin).toHaveCount(0);
+  await away();
+  await fill(page);
+  await expect(termWin).toHaveAttribute("data-bar-shown", "false");
+  await expect.poll(body).toEqual([top, bottom]);
+  await page.waitForTimeout(400);
+  const rows = Number(await term.getAttribute("data-rows"));
+  const end = await screen();
+
+  // A finger calls the bar and presses the pin: what the window shows gives up the bar's room, and
+  // its last line stays where it was.
+  const handle = (await termWin.locator(".win-bar-handle").boundingBox())!;
+  await fingerBy(page, handle.x + handle.width / 2, handle.y + handle.height / 2, 0, 0, 4);
+  await expect(termWin).toHaveAttribute("data-bar-shown", "true");
+  await expect.poll(() => termWin.locator(".win-bar").evaluate((el) => el.getAnimations().length)).toBe(0);
+  const at = (await pin.boundingBox())!;
+  await fingerBy(page, at.x + at.width / 2, at.y + at.height / 2, 0, 0, 4);
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  const kept = async () => {
+    await expect.poll(body).toEqual([top + 32, bottom]);
+    await expect.poll(screen).toBe(end);
+    await expect.poll(async () => Number(await term.getAttribute("data-rows"))).toBeLessThan(rows);
+    expect(Math.round((await termWin.locator(".win-bar").boundingBox())!.y)).toBe(top);
+    await expect(termWin.locator(".win-bar-handle")).toHaveCount(0);
+  };
+  await kept();
+  // Longer than the bar stays when it is only called.
+  await page.waitForTimeout(3500);
+  await kept();
+
+  // Showing all windows at once does not change the size of what is in it.
+  const size = () => termWin.locator(".win-body").evaluate((el) => (el as HTMLElement).offsetHeight);
+  const before = await size();
+  await page.keyboard.press("Control+Alt+ArrowUp");
+  await expect(page.locator(".desk-area")).toHaveAttribute("data-overview", "true");
+  expect(await page.locator(".win-body").first().evaluate((el) => (el as HTMLElement).offsetHeight)).toBe(before);
+  await page.keyboard.press("Control+Alt+ArrowUp");
+  await kept();
+
+  // The choice is this device's: it is there after the page is loaded again. The keyboard in the
+  // bar moves nothing.
+  await page.reload();
+  await kept();
+  await pin.focus();
+  await page.keyboard.press("Shift+Tab");
+  await kept();
+  await termWin.locator(".win-lights .full").click();
+  await expect(termWin).toHaveAttribute("data-full", "false");
+  await expect(pin).toHaveCount(0);
+  await fill(page);
+  await kept();
+
+  await pin.click();
+  await away();
+  await expect(termWin).toHaveAttribute("data-bar-shown", "false");
+  await expect.poll(body).toEqual([top, bottom]);
+  await expect.poll(async () => Number(await term.getAttribute("data-rows"))).toBe(rows);
+  await expect(termWin.locator(".win-bar-handle")).toBeVisible();
+});

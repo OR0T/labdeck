@@ -253,7 +253,7 @@
 }
 /* A full window hides its title bar so content takes the whole height; the bar slides over the
    content without resizing it when called from the top edge, by touch, or by keyboard focus. */
-.win[data-full="true"] > .win-bar {
+.win[data-full="true"]:not([data-bar-kept]) > .win-bar {
   position: absolute;
   top: 0;
   left: 0;
@@ -266,8 +266,8 @@
     transform 180ms cubic-bezier(0.2, 0.9, 0.25, 1),
     box-shadow 180ms ease;
 }
-.win[data-full="true"][data-bar-shown="true"] > .win-bar,
-.win[data-full="true"] > .win-bar:has(:focus-visible) {
+.win[data-full="true"][data-bar-shown="true"]:not([data-bar-kept]) > .win-bar,
+.win[data-full="true"]:not([data-bar-kept]) > .win-bar:has(:focus-visible) {
   transform: translateY(0);
   pointer-events: auto;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
@@ -278,10 +278,10 @@
   transition: transform 180ms cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 .win[data-full="true"][data-bar-shown="true"] > .win-body > *,
-.win[data-full="true"]:has(> .win-bar :focus-visible) > .win-body > * {
+.win[data-full="true"]:not([data-bar-kept]):has(> .win-bar :focus-visible) > .win-body > * {
   transform: translateY(32px);
 }
-.desk-area[data-overview="true"] .win[data-full="true"] > .win-bar {
+.desk-area[data-overview="true"] .win[data-full="true"]:not([data-bar-kept]) > .win-bar {
   position: relative;
   transform: none;
   box-shadow: none;
@@ -330,7 +330,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .win[data-full="true"] > .win-bar,
+  .win[data-full="true"]:not([data-bar-kept]) > .win-bar,
   .win[data-full="true"] > .win-body > *,
   .win-bar-handle::after {
     transition: none;
@@ -419,6 +419,26 @@
   .win-lights button::before {
     inset: 7px;
   }
+}
+/* The pin of a full window's bar: down, the bar stays. */
+.win-pin {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  width: 32px;
+  height: 28px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+.win-pin[aria-pressed="true"] {
+  color: var(--accent);
 }
 .win-title {
   grid-column: 2;
