@@ -1487,10 +1487,28 @@ test("a full window reaches the screen's bottom edge past an iPad's home bar, wh
     await expect(page.locator(".desk")).toHaveAttribute("data-dock", side);
     await expect.poll(async () => { const at = (await windows(page).first().boundingBox())!; return at.y + at.height; }).toBe(page.viewportSize()!.height);
   }
+});
 
-  // What iPadOS draws of its status bar in an app on the home screen reaches further than it tells.
-  expect((await bar(page).boundingBox())!.y).toBe(32);
-  await page.addStyleTag({ content: ":root { --status-bar: calc(env(safe-area-inset-top, 0px) + min(20px, env(safe-area-inset-top, 0px))); }" });
-  expect((await bar(page).boundingBox())!.y).toBe(52);
-  await expect.poll(async () => { const at = (await windows(page).first().boundingBox())!; return [at.y, at.y + at.height]; }).toEqual([80, page.viewportSize()!.height]);
+test("the menu bar stands under the band an iPad draws below its status bar, however the app is told of the bar", async ({ lab, signedIn: page }) => {
+  const session = await page.context().newCDPSession(page);
+  const told = (top: number) => session.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, bottom: 20 } });
+  const barAt = async () => (await bar(page).boundingBox())!.y;
+  const height = page.viewportSize()!.height;
+
+  // A browser's own page, with nothing of the device's over it.
+  await desktop(lab, page);
+  await fill(page);
+  expect(await barAt()).toBe(0);
+
+  // The page lies under the status bar and is told of its 32 px: the band reaches to 60.
+  await told(32);
+  await expect.poll(barAt).toBe(60);
+  await expect.poll(async () => { const at = (await windows(page).first().boundingBox())!; return [at.y, at.y + at.height]; }).toEqual([88, height]);
+
+  // From the home screen: the page may begin under the status bar and be told of none.
+  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  await page.reload();
+  await expect.poll(barAt).toBe(60);
+  await told(0);
+  await expect.poll(barAt).toBe(28);
 });
