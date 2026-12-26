@@ -615,7 +615,6 @@
 .desk[data-dock="right"] {
   --dock-across: 70px;
   grid-template-rows: auto minmax(0, 1fr);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .desk[data-dock="left"] {
   grid-template-columns: auto minmax(0, 1fr);

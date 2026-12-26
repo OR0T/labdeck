@@ -1472,3 +1472,19 @@ test("keyboard users can reach and operate a full window's hidden bar buttons, a
   await page.keyboard.press("Enter");
   await expect(today).toHaveAttribute("data-full", "false");
 });
+
+test("a full window reaches the screen's bottom edge past an iPad's home bar, whichever side the Dock is on", async ({ lab, signedIn: page }) => {
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 32, bottom: 20 } });
+  await desktop(lab, page);
+  await fill(page);
+  await expect(windows(page).first()).toHaveAttribute("data-full", "true");
+  for (const side of ["bottom", "left", "right"]) {
+    await page.evaluate((side) => {
+      localStorage.setItem("labdeck.dock", JSON.stringify(side));
+      window.dispatchEvent(new Event("labdeck:dock"));
+    }, side);
+    await expect(page.locator(".desk")).toHaveAttribute("data-dock", side);
+    await expect.poll(async () => { const at = (await windows(page).first().boundingBox())!; return at.y + at.height; }).toBe(page.viewportSize()!.height);
+  }
+});
