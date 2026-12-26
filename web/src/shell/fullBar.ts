@@ -3,6 +3,25 @@
 // stays while a bar menu is open, a bar button has keyboard focus, or the bar is being dragged,
 // and stays for 3 s when revealed by touch (short drag down or tap on the slim top handle).
 
+// Kept by its pin, it does none of this: it stays, in room of its own. Each device keeps its own
+// choice, for all its full windows.
+
+import { readPref, writePref } from "../prefs";
+
+const CHANGED = "labdeck:full-bar";
+
+export const barKept = (): boolean => readPref<boolean>("fullBarPinned", false) === true;
+
+export function keepBar(kept: boolean) {
+  writePref("fullBarPinned", kept);
+  window.dispatchEvent(new Event(CHANGED));
+}
+
+export function onBarKept(changed: () => void) {
+  window.addEventListener(CHANGED, changed);
+  return () => window.removeEventListener(CHANGED, changed);
+}
+
 export const BAR_SHOW_DELAY_MS = 150;
 export const BAR_HIDE_DELAY_MS = 350;
 /** From the bar into a page in a frame, whose tabs under the bar take a moment to reach: where the

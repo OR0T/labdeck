@@ -28,7 +28,7 @@ All appearance settings are saved per device in Settings (설정):
 - Adjacent windows share a resizable divider; drag the border between them to resize both at once.
 - Each window keeps its own position, so terminals, files, and papers can stay open side by side.
 - Window layout and contents are saved on the server for your account, so switching devices resumes where you left off.
-- A filled window hides its title bar. Rest the pointer at the top edge, or on a touch screen tap or pull down the handle there, to bring it back.
+- A filled window hides its title bar. Rest the pointer at the top edge, or on a touch screen tap or pull down the handle there, to bring it back. The pin at the right end of the bar keeps it: it then stays above the contents of every filled window on this device, until you press the pin again.
 
 ### Windows you cannot see
 
