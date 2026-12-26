@@ -164,7 +164,7 @@
   align-items: center;
   gap: 8px;
   min-height: 46px;
-  padding: calc(6px + env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  padding: calc(6px + var(--status-bar)) max(10px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line);
 }
 .tool-bar h1 {

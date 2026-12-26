@@ -203,6 +203,19 @@
   box-sizing: border-box;
 }
 
+/* The room the device's status bar takes at the top. On an iPad, an app on the home screen is told of
+   32 points, and the frosted band iPadOS draws there reaches some 28 further, over the menu bar. */
+:root {
+  --status-bar: env(safe-area-inset-top, 0px);
+}
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) and (min-width: 600px) {
+    :root {
+      --status-bar: calc(env(safe-area-inset-top, 0px) + min(20px, env(safe-area-inset-top, 0px)));
+    }
+  }
+}
+
 html,
 body,
 #root {

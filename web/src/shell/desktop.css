@@ -7,7 +7,7 @@
   --dock-across: 75px;
   position: relative;
   height: var(--app-height, 100%);
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--status-bar);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;

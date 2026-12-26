@@ -19,7 +19,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: calc(4px + env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 4px
+  padding: calc(4px + var(--status-bar)) max(8px, env(safe-area-inset-right, 0px)) 4px
     max(8px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line);
 }
