@@ -1487,4 +1487,10 @@ test("a full window reaches the screen's bottom edge past an iPad's home bar, wh
     await expect(page.locator(".desk")).toHaveAttribute("data-dock", side);
     await expect.poll(async () => { const at = (await windows(page).first().boundingBox())!; return at.y + at.height; }).toBe(page.viewportSize()!.height);
   }
+
+  // What iPadOS draws of its status bar in an app on the home screen reaches further than it tells.
+  expect((await bar(page).boundingBox())!.y).toBe(32);
+  await page.addStyleTag({ content: ":root { --status-bar: calc(env(safe-area-inset-top, 0px) + min(20px, env(safe-area-inset-top, 0px))); }" });
+  expect((await bar(page).boundingBox())!.y).toBe(52);
+  await expect.poll(async () => { const at = (await windows(page).first().boundingBox())!; return [at.y, at.y + at.height]; }).toEqual([80, page.viewportSize()!.height]);
 });

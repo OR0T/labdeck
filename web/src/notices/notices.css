@@ -1,6 +1,6 @@
 .notice-stack {
   position: fixed;
-  top: calc(10px + env(safe-area-inset-top, 0px));
+  top: calc(10px + var(--status-bar));
   left: max(12px, env(safe-area-inset-left, 0px));
   right: max(12px, env(safe-area-inset-right, 0px));
   z-index: 40;
