@@ -1,0 +1,79 @@
+.arc-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px max(12px, var(--side-right)) 24px max(12px, var(--side-left));
+  -webkit-overflow-scrolling: touch;
+}
+.arc-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.arc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 132px;
+  align-items: start;
+  line-height: 1.5;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.arc-name {
+  /* The mark keeps its column beside a name that wraps. */
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 7px 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--ink);
+}
+.arc-folder {
+  line-height: inherit;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.arc-mark {
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+}
+.arc-link {
+  flex: none;
+  padding-left: 4px;
+}
+.arc-link,
+.arc-date {
+  color: var(--muted);
+}
+.arc-size,
+.arc-date {
+  padding-top: 7px;
+}
+.arc-size {
+  text-align: right;
+}
+.arc-date {
+  font-size: 12px;
+}
+.arc-more {
+  margin-top: 8px;
+}
+@media (max-width: 600px) {
+  /* The date goes under the name, which keeps the width. */
+  .arc-row {
+    grid-template-columns: minmax(0, 1fr) 72px;
+    row-gap: 0;
+  }
+  .arc-date {
+    grid-column: 1 / -1;
+    padding: 0 0 6px 16px;
+  }
+  .arc-date:empty {
+    display: none;
+  }
+}
