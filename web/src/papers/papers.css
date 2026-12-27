@@ -35,7 +35,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  padding: calc(4px + var(--status-bar)) max(8px, env(safe-area-inset-right, 0px)) 4px max(8px, env(safe-area-inset-left, 0px));
+  padding: calc(4px + var(--status-bar)) max(8px, var(--side-right)) 4px max(8px, var(--side-left));
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }

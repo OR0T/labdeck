@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, test } from "./fixtures";
+import { append, expect, say, test } from "./fixtures";
 
 test.skip(({ viewport }) => (viewport?.width ?? 0) >= 900, "phones only");
 
@@ -48,4 +48,54 @@ test("the bar over a page, a session and a file is no taller than its signs", as
   } finally {
     tool.close();
   }
+});
+
+test("a list goes on under the menu, and its last row can be brought clear of it", async ({ lab, signedIn: page }) => {
+  for (let i = 10; i < 40; i++) lab.inHome(`many/file-${i}.txt`, "hello\n");
+  await page.goto(`${lab.url}/files?path=${encodeURIComponent(`${lab.home}/many`)}`);
+  await expect(page.getByText("file-10.txt")).toBeVisible();
+  const list = page.locator(".files-canvas");
+  const box = (await list.boundingBox())!;
+  expect(Math.round(box.y + box.height)).toBe(page.viewportSize()!.height);
+  await list.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  const last = page.getByTestId("file-row").filter({ hasText: "file-39.txt" });
+  await expect(last).toBeVisible();
+  const menu = (await page.locator(".tabbar").boundingBox())!;
+  const row = (await last.boundingBox())!;
+  expect(row.y + row.height).toBeLessThanOrEqual(menu.y);
+});
+
+test("a talk goes on under the bars, and its end stays over the box as the box grows", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0", { status: "idle" });
+  for (let i = 0; i < 12; i++) append(transcript, say.user(`question ${i}`), say.assistant(`answer ${i}\n\nmore\n\nand more`));
+  await page.goto(`${lab.url}/s/main`);
+  const list = page.getByTestId("conversation-list");
+  await expect(list.getByText("answer 11")).toBeVisible();
+  const box = (await list.boundingBox())!;
+  expect([Math.round(box.y), Math.round(box.y + box.height)]).toEqual([0, page.viewportSize()!.height]);
+  const clear = async () => {
+    const last = (await page.getByTestId("item").last().boundingBox())!;
+    const field = (await page.getByTestId("composer-field").boundingBox())!;
+    return field.y - (last.y + last.height);
+  };
+  await expect.poll(clear).toBeGreaterThanOrEqual(0);
+  await page.getByLabel("메시지").first().fill("one\ntwo\nthree\nfour\nfive");
+  await expect.poll(async () => (await page.getByTestId("composer-field").boundingBox())!.height).toBeGreaterThan(120);
+  await expect.poll(clear).toBeGreaterThanOrEqual(0);
+  // The start of the talk can be read below the head.
+  await list.evaluate((el) => el.scrollTo(0, 0));
+  const head = (await page.locator(".session-top").boundingBox())!;
+  await expect.poll(async () => (await page.getByText("question 0", { exact: true }).boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(head.y + head.height);
+});
+
+test("held on its side, a phone gives its bars all but the room of the corners", async ({ lab, signedIn: page }) => {
+  await page.setViewportSize({ width: 852, height: 393 });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setSafeAreaInsetsOverride" as never, { insets: { top: 0, bottom: 21, left: 59, right: 59 } } as never);
+  await page.goto(`${lab.url}/s/main`);
+  const back = (await page.locator(".session-head .head-btn").first().boundingBox())!;
+  expect(Math.round(back.x)).toBe(20);
+  await page.goto(`${lab.url}/sessions`);
+  const menu = (await page.locator(".tabbar").boundingBox())!;
+  expect([Math.round(menu.x), Math.round(menu.x + menu.width)]).toEqual([20, 832]);
 });

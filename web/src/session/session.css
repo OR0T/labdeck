@@ -15,12 +15,27 @@
   flex-direction: column;
   background: var(--surface);
 }
+/* On a phone a talk goes on under what is over it. A terminal has whole lines, and stays below. */
+.shell.phone .session:has(> .session-body > .chat) {
+  position: relative;
+}
+.shell.phone .session:has(> .session-body > .chat) > .session-top {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 6;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+.shell.phone .session-top .tabrow {
+  background: none;
+}
 .session-head {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: calc(4px + var(--status-bar)) max(8px, env(safe-area-inset-right, 0px)) 4px
-    max(8px, env(safe-area-inset-left, 0px));
+  padding: calc(4px + var(--status-bar)) max(8px, var(--side-right)) 4px
+    max(8px, var(--side-left));
   border-bottom: 1px solid var(--line);
 }
 .session-head h1 {
@@ -89,7 +104,7 @@
   display: flex;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 0 max(8px, env(safe-area-inset-left, 0px));
+  padding: 0 max(8px, var(--side-left));
 }
 .tabs::-webkit-scrollbar {
   display: none;

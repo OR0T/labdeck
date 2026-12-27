@@ -164,7 +164,7 @@
   align-items: center;
   gap: 8px;
   min-height: 46px;
-  padding: calc(6px + var(--status-bar)) max(10px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  padding: calc(6px + var(--status-bar)) max(10px, var(--side-right)) 6px max(12px, var(--side-left));
   border-bottom: 1px solid var(--line);
 }
 .tool-bar h1 {
@@ -194,7 +194,7 @@
 .tool-side {
   flex: none;
   width: 190px;
-  padding: 10px 8px;
+  padding: 10px 8px calc(10px + var(--under, 0px)) max(8px, var(--side-left));
   overflow-y: auto;
   border-right: 1px solid var(--line);
   display: flex;
@@ -207,7 +207,26 @@
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 14px 24px;
+  padding: 0 14px calc(24px + var(--under, 0px));
+}
+/* On a phone the page goes on under the bar as well. */
+.shell-main.with-tabs .tool {
+  position: relative;
+}
+.shell-main.with-tabs .tool-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 5;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+.shell-main.with-tabs .tool-side {
+  padding-top: calc(10px + var(--bar-height));
+}
+.shell-main.with-tabs .tool-main {
+  padding-top: calc(var(--above, 0px) + var(--bar-height));
+  scroll-padding-top: var(--bar-height);
 }
 /* A list that starts without a label over it. */
 .tool-main > .group:first-child,

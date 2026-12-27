@@ -47,7 +47,7 @@ export function TableFile({ path, opened, shape, onEdit }: { path: string; opene
   if (view === "source") return <LineViewer key="source" path={path} opened={opened} start="start" extra={tabs} onEdit={onEdit} />;
   if (!wide) return <p className="empty-note">{strings.loading}</p>;
   const header = (
-    <div className="tx-head" style={{ paddingLeft: "calc(var(--gutter) + max(8px, env(safe-area-inset-left, 0px)) + 10px)" }}>
+    <div className="tx-head" style={{ paddingLeft: "calc(var(--gutter) + max(8px, var(--side-left)) + 10px)" }}>
       {shape.columns.map((name, i) => (
         <span key={i} className="tx-cell" style={{ width: `${wide[i] + 2}ch` }} title={name}>
           {name}

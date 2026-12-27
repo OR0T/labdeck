@@ -8,7 +8,8 @@
 }
 .agents .tool-main {
   background: var(--bg);
-  padding: 12px 14px 24px;
+  --above: 12px;
+  padding: var(--above) 14px calc(24px + var(--under, 0px));
 }
 .agents .notice {
   margin: 0 0 10px;

@@ -17,8 +17,8 @@
   flex: none;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
-  padding: calc(6px + var(--status-bar)) max(10px, env(safe-area-inset-right, 0px)) 6px
-    max(10px, env(safe-area-inset-left, 0px));
+  padding: calc(6px + var(--status-bar)) max(10px, var(--side-right)) 6px
+    max(10px, var(--side-left));
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -966,8 +966,18 @@
   height: 44px;
 }
 
-.shell.phone .files-shell {
-  padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+/* On a phone the list goes on under the menu, and what is counted of it stands over it. */
+.shell.phone .files-toolbar {
+  order: -2;
+}
+.shell.phone .files-status {
+  order: -1;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+}
+.shell.phone :is(.files-canvas, .files-trash-list, .files-search-list) {
+  padding-bottom: var(--under, 0px);
+  scroll-padding-bottom: var(--under, 0px);
 }
 
 /* FileView styles (preserved and enhanced) */
@@ -981,8 +991,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: calc(4px + var(--status-bar)) max(8px, env(safe-area-inset-right, 0px)) 4px
-    max(8px, env(safe-area-inset-left, 0px));
+  padding: calc(4px + var(--status-bar)) max(8px, var(--side-right)) 4px
+    max(8px, var(--side-left));
   border-bottom: 1px solid var(--line);
 }
 .fileview-head h1 {
@@ -1019,7 +1029,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  padding: 6px max(12px, var(--side-right)) 6px max(12px, var(--side-left));
   border-bottom: 1px solid var(--line);
 }
 .fileview-tools .spacer {
@@ -1034,7 +1044,7 @@
   min-height: 0;
   margin: 0;
   overflow: auto;
-  padding: 12px max(12px, env(safe-area-inset-right, 0px)) 24px max(12px, env(safe-area-inset-left, 0px));
+  padding: 12px max(12px, var(--side-right)) 24px max(12px, var(--side-left));
   font-family: var(--font-term);
   font-size: 12.5px;
   line-height: 1.5;
@@ -1049,7 +1059,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px));
+  padding: 16px max(16px, var(--side-right)) 32px max(16px, var(--side-left));
 }
 .fileview-md > * {
   max-width: 720px;
@@ -1092,7 +1102,7 @@
   width: min(480px, 90%);
 }
 .shell.phone .fileview {
-  padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--foot);
 }
 
 /* Context menu */
@@ -1475,7 +1485,7 @@
 .files-shell.is-phone .transfers-panel {
   left: 8px;
   right: 8px;
-  bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  bottom: var(--under, 8px);
   width: auto;
 }
 
@@ -1633,7 +1643,7 @@
   width: 100%;
   border: 0;
   resize: none;
-  padding: 12px max(14px, env(safe-area-inset-right, 0px)) 24px max(14px, env(safe-area-inset-left, 0px));
+  padding: 12px max(14px, var(--side-right)) 24px max(14px, var(--side-left));
   background: var(--surface);
   color: var(--ink);
   font-family: var(--font-term);

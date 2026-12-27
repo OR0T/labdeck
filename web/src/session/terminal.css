@@ -36,7 +36,7 @@
 }
 .term-tools {
   background: var(--term-bar);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--foot);
 }
 .chips,
 .keyrow {
@@ -44,7 +44,7 @@
   gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 6px max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
+  padding: 6px max(8px, var(--side-right)) 0 max(8px, var(--side-left));
 }
 .chips::-webkit-scrollbar,
 .keyrow::-webkit-scrollbar {
@@ -85,7 +85,7 @@
 .term-line {
   display: flex;
   gap: 6px;
-  padding: 6px max(8px, env(safe-area-inset-right, 0px)) 8px max(8px, env(safe-area-inset-left, 0px));
+  padding: 6px max(8px, var(--side-right)) 8px max(8px, var(--side-left));
 }
 .term-line input {
   flex: 1;
