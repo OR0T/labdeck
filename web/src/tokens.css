@@ -204,17 +204,18 @@
 }
 
 /* The room the device's status bar takes at the top. An iPad draws a frosted band 28 px further down
-   than the status bar it tells of, over whatever stands there. In an app on its home screen the page
+   than the status bar it tells of, over whatever stands there. The menu bar's own space above its
+   names may lie under the band, so it moves down by 22. In an app on its home screen the page
    may also begin under the status bar and be told of none (main.tsx marks such an app). */
 :root {
   --status-bar: env(safe-area-inset-top, 0px);
 }
 @media (min-width: 600px) {
   :root {
-    --status-bar: calc(env(safe-area-inset-top, 0px) + min(28px, env(safe-area-inset-top, 0px)));
+    --status-bar: calc(env(safe-area-inset-top, 0px) + min(22px, env(safe-area-inset-top, 0px)));
   }
   :root[data-home-screen] {
-    --status-bar: calc(env(safe-area-inset-top, 0px) + 28px);
+    --status-bar: calc(env(safe-area-inset-top, 0px) + 22px);
   }
 }
 
