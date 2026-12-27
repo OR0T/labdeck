@@ -9,6 +9,7 @@ mod content;
 mod gds;
 mod info;
 mod listing;
+mod npy;
 mod office;
 mod ops;
 mod safety;
@@ -55,6 +56,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/files/office/rows", get(office::rows))
         .route("/api/files/office/media", get(office::media))
         .route("/api/files/archive", get(archive::list))
+        .route("/api/files/npy", get(npy::show))
         .route("/api/files/attach", post(attach).layer(DefaultBodyLimit::disable()))
         .route("/api/files/ticket", post(ticket))
         .route("/api/files/zip-ticket", post(zip::zip_ticket))

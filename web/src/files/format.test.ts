@@ -53,6 +53,7 @@ describe("viewAs", () => {
     for (const name of ["a.gds", "A.GDS2", "b.gdsii", "c.gds.gz", "C.GDS.GZ", "d.oas"]) expect(viewAs(name), name).toBe("gds");
     for (const name of ["a.gz", "a.tar.xz", "x.log.gz", "d.oas.gz", "a.gds.map", "gds", ".gds", ".gds.gz"]) expect(viewAs(name), name).toBe("text");
     for (const name of ["a.zip", "b.JAR", "c.whl", "d.tar", "e.tar.gz", "f.tgz"]) expect(viewAs(name), name).toBe("archive");
+    for (const name of ["a.npy", "b.NPZ"]) expect(viewAs(name), name).toBe("numpy");
     for (const name of ["a.PPTX", "b.hwpx", "c.xlsm", "d.dotx"]) expect(viewAs(name), name).toBe("office");
     for (const name of ["a.doc", "b.hwp", "c.xls"]) expect(viewAs(name), name).toBe("oldOffice");
   });

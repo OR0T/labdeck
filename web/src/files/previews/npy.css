@@ -1,0 +1,48 @@
+.npy-bar {
+  flex-wrap: wrap;
+}
+.npy-choose {
+  max-width: 100%;
+  min-height: 36px;
+  font-size: 13px;
+}
+.npy-note {
+  margin: 0;
+  padding: 6px max(12px, var(--side-right)) 6px max(12px, var(--side-left));
+  font-size: 12px;
+  color: var(--muted);
+}
+.npy-box {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.npy-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: var(--font-term);
+  font-size: 12.5px;
+}
+.npy-table th,
+.npy-table td {
+  padding: 4px 10px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: pre;
+}
+.npy-table th {
+  background: var(--well);
+  color: var(--muted);
+  font-weight: 700;
+}
+.npy-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.npy-table tbody th {
+  position: sticky;
+  left: 0;
+}

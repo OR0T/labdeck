@@ -15,6 +15,7 @@ const TextFile = later(() => import("./text/TextFile"), loading);
 const GdsView = later(() => import("./gds/GdsView"), loading);
 const OfficeView = later(() => import("./office/OfficeView"), loading);
 const ArchiveView = later(() => import("./previews/ArchiveView"), loading);
+const NpyView = later(() => import("./previews/NpyView"), loading);
 export const ZoomButtons = later(async () => ({ default: (await import("../pdf/PdfPages")).ZoomButtons }));
 
 const t = strings.files;
@@ -664,6 +665,7 @@ const VIEWERS: Record<ViewKind, ComponentType<ViewerProps>> = {
   office: ({ path }) => <OfficeView path={path} old={false} />,
   oldOffice: ({ path }) => <OfficeView path={path} old />,
   archive: ({ path }) => <ArchiveView path={path} />,
+  numpy: ({ path }) => <NpyView path={path} />,
   csv: AnyText,
   text: AnyText,
 };

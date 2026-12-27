@@ -36,6 +36,7 @@ Quick Look and the file view show these, and the arrow keys step through a folde
 | `docx`, `pptx`, `xlsx` (and their macro and template forms), `hwpx` | Read-only view | |
 | `doc`, `ppt`, `xls`, `xlsb`, `hwp` and their templates | Download only | |
 | Archives (`zip`, `jar`, `whl`, `tar`, `tar.gz`, `tgz`) | The list of what is inside, as folders, with sizes and dates. Nothing is unpacked | 20,000 entries. A `tar.gz` is read up to 1 GiB unpacked, and any archive for 10 seconds. `xz`, `zst`, `bz2`, `7z` and `rar` are download only |
+| NumPy (`npy`, `npz`) | The type, shape and order of an array and its first values as a table; of an array of more than two dimensions, its first 2-D slice. Nothing is unpickled | 100 rows by 50 columns, 1,000 arrays of a `npz`. Values of object and structured arrays are not shown |
 
 Text files up to 2 MiB can be edited in place, in UTF-8 or CP949. labdeck does not save over a file that changed on disk without asking. Symbolic links and `.gz` files cannot be edited. UTF-16 files are not shown.
 

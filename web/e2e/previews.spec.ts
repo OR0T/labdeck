@@ -58,3 +58,23 @@ test("a broken archive says so", async ({ lab, signedIn: page }) => {
   await page.goto(view(lab, file(lab, "broken.zip", "PK\x03\x04 and no more")));
   await expect(page.getByRole("alert")).toHaveText("파일이 손상되었거나 형식이 맞지 않습니다.");
 });
+
+/** A .npy of the given type and shape. */
+function npy(descr: string, shape: string, values: Buffer): Buffer {
+  const header = Buffer.from(`{'descr': '${descr}', 'fortran_order': False, 'shape': ${shape}, }\n`);
+  return Buffer.concat([Buffer.from([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0, header.length & 255, header.length >> 8]), header, values]);
+}
+
+test("the arrays of a .npz are chosen and shown as a table that scrolls in its box", async ({ lab, signedIn: page }) => {
+  const values = Buffer.alloc(3 * 200 * 80 * 8);
+  for (let i = 0; i < 3 * 200 * 80; i++) values.writeDoubleLE(i / 7, i * 8);
+  const path = file(lab, "made-up.npz", zip({ "weights.npy": npy("<f8", "(3, 200, 80)", values), "who.npy": npy("|O", "(2,)", Buffer.from("pickle")) }));
+  await page.goto(view(lab, path));
+  await expect(page.getByText("첫 2차원 조각 [0, :, :] · 200행 × 80열 가운데 처음 100행 × 50열")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "0.14285714285714285" })).toBeVisible();
+  const box = page.getByLabel("배열 값");
+  expect(await box.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await look(page, "npz");
+  await page.getByRole("combobox", { name: "배열 고르기" }).selectOption({ index: 1 });
+  await expect(page.getByText("객체(object) 배열은 값을 보여 줄 수 없습니다")).toBeVisible();
+});
