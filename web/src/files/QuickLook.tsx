@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { strings } from "../strings";
 import { FilePreviewBody, forgetDraft, ZoomButtons } from "./FilePreviewBody";
 import { viewAs } from "./format";
@@ -122,11 +122,7 @@ export function QuickLook({
                 </button>
               </div>
             )}
-            {kind === "pdf" && (
-              <Suspense fallback={null}>
-                <ZoomButtons zoom={zoom} onZoom={setZoom} />
-              </Suspense>
-            )}
+            {kind === "pdf" && <ZoomButtons zoom={zoom} onZoom={setZoom} />}
             {kind === "pdf" && (
               <button type="button" className="tb-btn" onClick={() => void openInTab(path)}>
                 {t.newTab}

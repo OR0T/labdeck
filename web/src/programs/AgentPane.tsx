@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { api } from "../api";
 import { useEvents } from "../events-context";
 import { strings } from "../strings";
@@ -7,9 +7,10 @@ import { Alert } from "./parts";
 import { placeIn } from "./state";
 import type { ProgramsOverview, Workspace } from "./types";
 import { reason, type Change } from "./usePrograms";
+import { later } from "../later";
 
-const Terminal = lazy(() => import("../session/Terminal"));
-const Conversation = lazy(() => import("../session/Conversation"));
+const Terminal = later(() => import("../session/Terminal"));
+const Conversation = later(() => import("../session/Conversation"));
 
 const t = strings.programs;
 
@@ -83,13 +84,11 @@ export function AgentPane({ workspace, agents, change, onEnd }: { workspace: Wor
         </div>
       )}
       <div className="session-body">
-        <Suspense fallback={null}>
-          {chat ? (
-            <Conversation key={agent.pane} pane={agent.pane} state={pane?.agent?.state ?? null} onOpenTerminal={() => setInTerminal(true)} />
-          ) : (
-            <Terminal key={agent.pane} pane={agent.pane} />
-          )}
-        </Suspense>
+        {chat ? (
+          <Conversation key={agent.pane} pane={agent.pane} state={pane?.agent?.state ?? null} onOpenTerminal={() => setInTerminal(true)} />
+        ) : (
+          <Terminal key={agent.pane} pane={agent.pane} />
+        )}
       </div>
     </div>
   );

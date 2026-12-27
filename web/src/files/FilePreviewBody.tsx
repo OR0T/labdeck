@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { keyed, withKey } from "../api";
@@ -6,13 +6,15 @@ import { strings } from "../strings";
 import { baseName, contentUrl, extensionOf, fileSize, viewAs, type ViewKind } from "./format";
 import { isHighlightable, parseCsv, tokenizeCode } from "./preview";
 import { putAway } from "../shell/seen";
+import { later } from "../later";
 import "../session/conversation.css";
 
-const PdfPages = lazy(() => import("../pdf/PdfPages"));
-const TextFile = lazy(() => import("./text/TextFile"));
-const GdsView = lazy(() => import("./gds/GdsView"));
-const OfficeView = lazy(() => import("./office/OfficeView"));
-export const ZoomButtons = lazy(() => import("../pdf/PdfPages").then((m) => ({ default: m.ZoomButtons })));
+const loading = () => <p className="empty-note">{strings.loading}</p>;
+const PdfPages = later(() => import("../pdf/PdfPages"), loading);
+const TextFile = later(() => import("./text/TextFile"), loading);
+const GdsView = later(() => import("./gds/GdsView"), loading);
+const OfficeView = later(() => import("./office/OfficeView"), loading);
+export const ZoomButtons = later(async () => ({ default: (await import("../pdf/PdfPages")).ZoomButtons }));
 
 const t = strings.files;
 const PIECE = 256 * 1024;
@@ -666,9 +668,5 @@ const VIEWERS: Record<ViewKind, ComponentType<ViewerProps>> = {
 
 export function FilePreviewBody(props: FilePreviewBodyProps) {
   const Viewer = VIEWERS[viewAs(baseName(props.path))];
-  return (
-    <Suspense fallback={<p className="empty-note">{strings.loading}</p>}>
-      <Viewer key={props.path} {...props} name={baseName(props.path)} url={keyed(contentUrl(props.path))} />
-    </Suspense>
-  );
+  return <Viewer key={props.path} {...props} name={baseName(props.path)} url={keyed(contentUrl(props.path))} />;
 }

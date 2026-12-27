@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError, idPath, type Pane, type Snapshot, type TmuxWindow } from "../api";
 import { useEvents } from "../events-context";
@@ -16,10 +16,11 @@ import { SessionTabs } from "../screens/SessionTabs";
 
 // The terminal emulator is the heaviest part of the app; fetch it when a terminal is first shown.
 import { folderUrl } from "../files/format";
+import { later } from "../later";
 
-const Terminal = lazy(() => import("./Terminal"));
-const WindowTiles = lazy(() => import("./WindowTiles"));
-const Conversation = lazy(() => import("./Conversation"));
+const Terminal = later(() => import("./Terminal"));
+const WindowTiles = later(() => import("./WindowTiles"));
+const Conversation = later(() => import("./Conversation"));
 
 const t = strings.session;
 /** How long after a tmux key the column follows what tmux shows in front. */
@@ -219,18 +220,14 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
       />
       <div className="session-body">
         {whole ? (
-          <Suspense fallback={null}>
-            <WindowTiles key={window.id} window={window} onTmux={onTmux} />
-          </Suspense>
+          <WindowTiles key={window.id} window={window} onTmux={onTmux} />
         ) : view === "chat" ? (
-          <Suspense fallback={null}>
-            <Conversation key={pane.id} pane={pane.id} state={pane.agent?.state ?? null} onOpenTerminal={() => show({ view: "term" })} />
-          </Suspense>
+          <Conversation key={pane.id} pane={pane.id} state={pane.agent?.state ?? null} onOpenTerminal={() => show({ view: "term" })} />
         ) : (
-          <Suspense fallback={null}>
+          <>
             {beside?.native && <div className="native-note">{t.nativeNote}</div>}
             <Terminal key={pane.id} pane={pane.id} mode={beside?.native ? "native" : undefined} onTmux={onTmux} />
-          </Suspense>
+          </>
         )}
       </div>
 

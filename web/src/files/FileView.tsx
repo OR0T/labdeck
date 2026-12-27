@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
 import { FilePreviewBody, forgetDraft, ZoomButtons } from "./FilePreviewBody";
@@ -43,11 +43,7 @@ export default function FileView() {
           ‹
         </Link>
         <h1 className="ellipsis">{safeDisplayName(name)}</h1>
-        {kind === "pdf" && (
-          <Suspense fallback={null}>
-            <ZoomButtons zoom={zoom} onZoom={setZoom} />
-          </Suspense>
-        )}
+        {kind === "pdf" && <ZoomButtons zoom={zoom} onZoom={setZoom} />}
         {kind === "pdf" && (
           <button type="button" className="btn" onClick={() => void openInTab(path)}>
             {t.newTab}

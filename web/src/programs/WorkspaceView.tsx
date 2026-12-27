@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useEvents } from "../events-context";
@@ -17,12 +17,13 @@ import { contents, DIVIDER_PX, doing, leftWidth, marked, placeIn, WIDE_PX, works
 import type { ProgramFavourite, ProgramsOverview, Workspace } from "./types";
 import { reason, usePrograms, type Change } from "./usePrograms";
 import { useLately, useStop } from "./useStop";
+import { later } from "../later";
 import "../session/session.css";
 import "../shell/split.css";
 import "./programs.css";
 
-const Terminal = lazy(() => import("../session/Terminal"));
-const WindowTiles = lazy(() => import("../session/WindowTiles"));
+const Terminal = later(() => import("../session/Terminal"));
+const WindowTiles = later(() => import("../session/WindowTiles"));
 
 const t = strings.programs;
 const TABS: Tab[] = ["terminal", "tool", "agent"];
@@ -236,13 +237,11 @@ function Opened({ workspace, data, failed, change }: { workspace: Workspace; dat
                   </div>
                 )}
                 {workspace.terminal ? (
-                  <Suspense fallback={null}>
-                    {place && place.window.panes.length > 1 ? (
-                      <WindowTiles key={place.window.id} window={place.window} />
-                    ) : (
-                      <Terminal key={workspace.terminal.pane} pane={workspace.terminal.pane} />
-                    )}
-                  </Suspense>
+                  place && place.window.panes.length > 1 ? (
+                    <WindowTiles key={place.window.id} window={place.window} />
+                  ) : (
+                    <Terminal key={workspace.terminal.pane} pane={workspace.terminal.pane} />
+                  )
                 ) : (
                   <div className="ws-note" role="status">
                     <p>{t.terminalClosed}</p>
