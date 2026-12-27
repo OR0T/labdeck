@@ -235,6 +235,13 @@ test("the composer is one field with its buttons inside it, and stop shows only 
   expect(await inside("보내기")).toBe(true);
   expect(await inside("첨부")).toBe(true);
   expect((await page.locator(".composer").boundingBox())!.height).toBeLessThanOrEqual(100);
+  // One line is one pill: attach, the text and send stand side by side.
+  const at = async (locator: ReturnType<Page["locator"]>) => (await locator.boundingBox())!;
+  const [plus, text, send] = [await at(page.getByRole("button", { name: "첨부", exact: true })), await at(box(page)), await at(page.getByRole("button", { name: "보내기" }))];
+  expect(plus.x + plus.width).toBeLessThanOrEqual(text.x);
+  expect(text.x + text.width).toBeLessThanOrEqual(send.x);
+  expect((await at(field)).height).toBeLessThanOrEqual(58);
+  await expect(box(page)).toHaveAttribute("placeholder", "명령은 / 입력하세요");
   await expect(page.getByRole("button", { name: "중단" })).toHaveCount(0);
   lab.claude("main:0.0", { status: "busy" });
   append(transcript, say.user("다음"));
@@ -333,12 +340,12 @@ test("the mode button says which mode Claude Code is in", async ({ lab, signedIn
   lab.tmux("send-keys", "-t", "main:0.0", "cat", "Enter");
   await open(lab, page);
   const button = page.getByRole("button", { name: "모드 바꾸기" });
-  await expect(button).toHaveText("모드 · 기본");
+  await expect(button).toHaveText("기본");
   await expect(button).toHaveAttribute("data-mode", "default");
   // Claude Code says its mode under the input box; changed there, it shows here by itself.
   lab.tmux("send-keys", "-t", "main:0.0", "-l", "  ⏸ plan mode on (shift+tab to cycle)");
   lab.tmux("send-keys", "-t", "main:0.0", "Enter");
-  await expect(button).toHaveText("모드 · 계획");
+  await expect(button).toHaveText("계획");
   await expect(button).toHaveAttribute("data-mode", "plan");
   await expect(button).toHaveAccessibleName("모드 바꾸기 (지금: 계획)");
 });
@@ -379,4 +386,18 @@ test("when the pane goes on with another session the new one is shown", async ({
   append(lab.claude("main:0.0", { session: "sess-next" }), say.user("새 세션의 말"));
   await expect(page.getByText("새 세션의 말")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("옛 세션의 말")).toHaveCount(0);
+});
+
+test("an answer stands on the page with no box round it, as wide as the column", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.user("진행"), say.assistant("### 결과\n\n끝났습니다."));
+  await open(lab, page);
+  const answer = page.locator(".item-assistant");
+  await expect(answer).toBeVisible();
+  const look = await answer.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const row = getComputedStyle(el.parentElement!);
+    return { ground: style.backgroundColor, size: style.fontSize, short: el.parentElement!.clientWidth - parseFloat(row.paddingLeft) - parseFloat(row.paddingRight) - el.clientWidth };
+  });
+  expect(look).toEqual({ ground: "rgba(0, 0, 0, 0)", size: "17px", short: 0 });
+  await expect(page.getByText("사용자 응답 대기 중")).toHaveCount(0);
 });

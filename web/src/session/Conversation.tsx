@@ -80,7 +80,8 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     const timer = setTimeout(() => setStarting(0), START_MS);
     return () => clearTimeout(timer);
   }, [starting]);
-  const working = state === "working" || (starting > 0 && state !== "question" && state !== "permission");
+  const waiting = state === "question" || state === "permission";
+  const working = state === "working" || (starting > 0 && !waiting);
 
   // What still has not shown once Claude is idle never will: a command that writes nothing.
   useEffect(() => {
@@ -191,7 +192,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     const height = Math.min(end.current.height, el.scrollHeight);
     const view = Math.max(end.current.view, el.clientHeight);
     if (height - el.scrollTop - view < NEAR_BOTTOM_PX) toEnd(el);
-  }, [total, items.length, working]);
+  }, [total, items.length, working, waiting]);
 
   // Put away, the list forgets where it was and cannot be scrolled: put there once it is seen.
   useLayoutEffect(() => {
@@ -299,6 +300,12 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
             <i />
             <i />
             <span className="visually-hidden">{t.working}</span>
+          </div>
+        )}
+        {waiting && (
+          <div className="chat-waiting" role="status">
+            <i aria-hidden="true" />
+            {t.waiting}
           </div>
         )}
       </div>
