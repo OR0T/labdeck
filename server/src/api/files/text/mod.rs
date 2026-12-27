@@ -4,6 +4,7 @@
 
 mod index;
 mod outline;
+mod report;
 mod scan;
 mod severity;
 mod sniff;
@@ -51,6 +52,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/files/text/outline", get(outline_of))
         .route("/api/files/text/series", get(series))
         .route("/api/files/text/raw", get(raw))
+        .route("/api/files/report", get(report::report))
 }
 
 /// Runs `work` on the file at `path`, off the async threads.
@@ -95,10 +97,12 @@ async fn open(State(state): State<AppState>, Authed(_): Authed, Query(q): Query<
         let whole = source.size <= HEAD as u64;
         let tail = if whole { Vec::new() } else { source.read(source.size - HEAD as u64, HEAD).map_err(io_error)? };
         let found = sniff::sniff(&name, &head, &tail, whole);
+        let report = (found.kind != "binary").then(|| report::recognise(&head)).flatten();
         Ok(Json(json!({
             "kind": found.kind,
             "dialect": found.dialect,
             "table": found.table,
+            "report": report,
             "size": source.size,
             "id": source.id,
             "gz": source.gz,

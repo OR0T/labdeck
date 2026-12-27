@@ -121,3 +121,83 @@ test("a broken notebook opens in the text viewer", async ({ lab, signedIn: page 
   await expect(page.locator(".nb-cells")).toHaveCount(0);
   await expect(page.locator("body")).toContainText('"nbformat": 4');
 });
+
+/** A made-up DRC summary with `clean` rules that found nothing before those that did. */
+function drc(rules: [string, number][], total: number): string {
+  return [
+    "=================================================================================",
+    "=== CALIBRE::DRC-H SUMMARY REPORT",
+    "===",
+    "--------------------------------------------------------------------------------",
+    "--- RULECHECK RESULTS STATISTICS",
+    "---",
+    ...rules.map(([name, n]) => `RULECHECK ${name} ........ TOTAL Result Count = ${n} (${n})`),
+    "--------------------------------------------------------------------------------",
+    "--- SUMMARY",
+    "---",
+    `TOTAL DRC RuleChecks Executed:   ${rules.length}`,
+    `TOTAL DRC Results Generated:     ${total} (${total})`,
+    "",
+  ].join("\n");
+}
+
+test("a DRC summary says it failed, lists the rules and leads to their lines", async ({ lab, signedIn: page }) => {
+  const clean: [string, number][] = Array.from({ length: 300 }, (_, i) => [`CLEAN.${i}`, 0]);
+  const path = file(lab, "made-up.drc.summary", drc([...clean, ["M1.W.1", 2], ["VIA1.ENCLOSURE.WITH.A.VERY.LONG.RULE.NAME.THAT.WRAPS.ON.A.PHONE.1", 40]], 42));
+  await page.goto(view(lab, path));
+  await expect(page.getByRole("status").filter({ hasText: "실패" })).toContainText("위반 42건");
+  const items = page.locator(".rep-item");
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toContainText("VIA1");
+  await look(page, "drc");
+  await items.filter({ hasText: "M1.W.1" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".tx-hit")).toContainText("RULECHECK M1.W.1");
+  await page.getByRole("button", { name: "요약 보기" }).click();
+  await expect(items).toHaveCount(2);
+  await page.getByRole("button", { name: "원문", exact: true }).click();
+  await expect(page.getByTestId("file-text")).toContainText("TOTAL DRC Results Generated");
+});
+
+test("a clean DRC summary passes and a Netgen result without its final line is unknown", async ({ lab, signedIn: page }) => {
+  await page.goto(view(lab, file(lab, "clean.sum", drc([["M1.W.1", 0]], 0))));
+  await expect(page.getByRole("status")).toContainText("통과");
+  await look(page, "drc-pass");
+  const netgen = "Subcircuit summary:\nCircuit 1: inv |Circuit 2: inv\nNetlists match uniquely.\n";
+  await page.goto(view(lab, file(lab, "comp.out", netgen)));
+  await expect(page.getByRole("status")).toContainText("통과 여부를 알 수 없음");
+});
+
+test("an LVS report and a lyrdb show their failures", async ({ lab, signedIn: page }) => {
+  const stars = "*".repeat(74);
+  const lvs = [
+    "##          C A L I B R E    S Y S T E M        ##",
+    "##             L V S   R E P O R T              ##",
+    "", stars, "                      OVERALL COMPARISON RESULTS", stars,
+    "                                #     INCORRECT     #",
+    stars, "                         INCORRECT NETS", "DISC#  LAYOUT NAME          SOURCE NAME", stars,
+    "  1    Net 5 (1.200,3.400)                              a_long_made_up_net_name_of_the_source_netlist",
+    "",
+  ].join("\n");
+  await page.goto(view(lab, file(lab, "made_up.lvs.rep", lvs)));
+  await expect(page.getByRole("status")).toContainText("실패INCORRECT");
+  await expect(page.locator(".rep-item")).toContainText("INCORRECT NETS #1");
+  await look(page, "lvs");
+  const lyrdb = "<?xml version=\"1.0\"?><report-database><categories><category><name>M1.W</name><description>width below 0.1</description></category></categories><items><item><category>'M1.W'</category></item></items></report-database>";
+  await page.goto(view(lab, file(lab, "made-up.lyrdb", lyrdb)));
+  await expect(page.getByRole("status")).toContainText("위반 1건");
+  await expect(page.locator(".rep-item")).toContainText("width below 0.1");
+  await look(page, "lyrdb");
+});
+
+test("Quick Look shows a preview", async ({ lab, signedIn: page }, info) => {
+  file(lab, "made-up.zip", zip({ "inside.txt": "hello" }));
+  await page.goto(`${lab.url}/files?path=${encodeURIComponent(join(lab.dir, "work"))}`);
+  const row = page.getByText("made-up.zip").first();
+  // A tap opens on a phone, so the row is chosen with the keys.
+  if (info.project.name === "phone") return test.skip();
+  await row.click();
+  await page.keyboard.press("Space");
+  const look = page.getByRole("dialog");
+  await expect(look.getByLabel("압축 파일 목록")).toContainText("inside.txt");
+});
