@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use crate::tmux::ids::{PaneId, SessionId};
 use crate::tmux::list::{self, Snapshot};
-use crate::tmux::{ops, Result, Tmux, TmuxError};
+use crate::tmux::ops::{self, plain};
+use crate::tmux::{Result, Tmux, TmuxError};
 
 /// The programs that take a command line.
 const SHELLS: [&str; 9] = ["bash", "zsh", "sh", "dash", "csh", "tcsh", "ksh", "mksh", "fish"];
@@ -37,13 +38,6 @@ impl Env<'_> {
             ("QT_AUTO_SCREEN_SCALE_FACTOR", "1".to_string()),
         ]
     }
-}
-
-/// tmux reads names and folders as formats, where `#` begins something, and takes a `;` at the
-/// end of a word for the end of the command.
-fn plain(text: &str) -> String {
-    let text = text.replace('#', "##");
-    text.strip_suffix(';').map(|rest| format!("{rest}\\;")).unwrap_or(text)
 }
 
 /// The name of a session for a workspace's name: `.` and `:` are not allowed in one, and a name
@@ -118,8 +112,7 @@ pub async fn renew(tmux: &Tmux, pane: &PaneId, part: &str, display: &str) -> Res
 }
 
 pub async fn rename(tmux: &Tmux, session: &SessionId, name: &str) -> Result<()> {
-    let name = plain(&free_name(tmux, name, Some(session)).await?);
-    tmux.run(&["rename-session", "-t", session.as_str(), "--", &name]).await.map(drop)
+    ops::rename_session(tmux, session, &free_name(tmux, name, Some(session)).await?).await
 }
 
 /// A pane of a workspace, as tmux has it now.

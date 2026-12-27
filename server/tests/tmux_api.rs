@@ -188,6 +188,27 @@ async fn sessions_and_windows_labdeck_makes_let_claude_code_draw_pictures() {
 }
 
 #[tokio::test]
+async fn session_can_be_renamed() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-session", "-d", "-s", "a"]);
+    let (app, client) = app_on(&tmux).await;
+    let snap = snapshot(&app, &client).await;
+    let sid = session(&snap, "a")["id"].as_str().unwrap().to_string();
+    let rename = |name: &str| client.patch(app.url(&format!("/api/tmux/sessions/{sid}"))).json(&json!({"name": name})).send();
+    // What tmux would read as a format, an option or the end of the command is only a name.
+    for name in ["-빌드 2", "#S;", "b"] {
+        assert_eq!(rename(name).await.unwrap().status(), 204, "{name}");
+        assert_eq!(session(&snapshot(&app, &client).await, name)["id"], sid.as_str());
+    }
+    for name in ["", "a.b", "a:b"] {
+        assert_eq!(rename(name).await.unwrap().status(), 400, "{name}");
+    }
+    assert_eq!(rename("base").await.unwrap().status(), 409);
+    assert_eq!(rename("b").await.unwrap().status(), 204);
+    assert_eq!(session(&snapshot(&app, &client).await, "b")["id"], sid.as_str());
+}
+
+#[tokio::test]
 async fn session_can_be_deleted() {
     let tmux = TestTmux::start();
     tmux.run(&["new-session", "-d", "-s", "gone"]);

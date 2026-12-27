@@ -1,6 +1,6 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -17,7 +17,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/tmux", get(snapshot))
         .route("/api/tmux/sessions", post(create_session))
-        .route("/api/tmux/sessions/{session}", delete(delete_session))
+        .route("/api/tmux/sessions/{session}", patch(rename_session).delete(delete_session))
         .route("/api/tmux/sessions/{session}/windows", post(create_window))
         .route("/api/tmux/windows/{window}", patch(rename_window).delete(delete_window))
         .route("/api/tmux/prefix", get(prefix_keys))
@@ -78,6 +78,18 @@ async fn create_session(
     // Read from now on, even when it is the first session of a new tmux server.
     state.terminals.changed();
     Ok((StatusCode::CREATED, Json(json!({"id": id}))))
+}
+
+async fn rename_session(
+    State(state): State<AppState>,
+    Authed(_): Authed,
+    Path(session): Path<SessionId>,
+    Body(body): Body<Rename>,
+) -> Result<StatusCode, ApiError> {
+    check_name(&body.name, &['.', ':'])?;
+    ops::rename_session(&state.tmux, &session, &body.name).await.map_err(tmux_error)?;
+    state.hub.refresh();
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_session(

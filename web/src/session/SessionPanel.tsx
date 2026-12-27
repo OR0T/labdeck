@@ -34,6 +34,7 @@ type Asking =
   | { kind: "window-menu"; window: TmuxWindow }
   | { kind: "rename"; window: TmuxWindow }
   | { kind: "close"; window: TmuxWindow }
+  | { kind: "rename-session" }
   | { kind: "remove" };
 
 /** What one column shows. Empty parts fall back to what was shown last, then to tmux's own choice. */
@@ -256,6 +257,7 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
               {t.openBeside}
             </button>
           )}
+          <button onClick={() => setAsking({ kind: "rename-session" })}>{t.renameSession}</button>
           <button className="danger" onClick={() => setAsking({ kind: "remove" })}>
             {t.remove}
           </button>
@@ -272,10 +274,22 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
       )}
       {asking?.kind === "rename" && (
         <RenameDialog
-          window={asking.window}
+          title={t.rename}
+          label={t.windowName}
+          now={asking.window.name}
           error={error}
           onClose={close}
           onSave={(next) => run(() => api.patch(`/api/tmux/windows/${idPath(asking.window.id)}`, { name: next }))}
+        />
+      )}
+      {asking?.kind === "rename-session" && (
+        <RenameDialog
+          title={t.renameSession}
+          label={t.sessionName}
+          now={session.name}
+          error={error}
+          onClose={close}
+          onSave={(next) => run(() => api.patch(`/api/tmux/sessions/${idPath(session.id)}`, { name: next }))}
         />
       )}
       {asking?.kind === "close" && (
@@ -328,17 +342,26 @@ function Alert({ text }: { text: string }) {
   );
 }
 
-function RenameDialog({ window, error, onClose, onSave }: { window: TmuxWindow; error: string; onClose: () => void; onSave: (name: string) => void }) {
-  const [name, setName] = useState(window.name);
+interface Renaming {
+  title: string;
+  label: string;
+  now: string;
+  error: string;
+  onClose: () => void;
+  onSave: (name: string) => void;
+}
+
+function RenameDialog({ title, label, now, error, onClose, onSave }: Renaming) {
+  const [name, setName] = useState(now);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSave(name);
   };
   return (
-    <Dialog title={t.rename} onClose={onClose}>
+    <Dialog title={title} onClose={onClose}>
       <form onSubmit={submit}>
         <label className="field">
-          <span>{t.windowName}</span>
+          <span>{label}</span>
           <input value={name} onChange={(e) => setName(e.target.value)} autoFocus autoCapitalize="off" autoCorrect="off" spellCheck={false} />
         </label>
         {error && <Alert text={error} />}

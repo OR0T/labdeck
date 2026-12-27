@@ -27,6 +27,7 @@ For file attachments, `/` command suggestions, and waiting-session notices in Cl
 ## Tabs and input
 
 - On a wide screen or in a desktop window, each tmux session appears as a tab above the terminal, with a `+` button at the end to create a new session. Returning to a tab restores its window, pane, and whether the whole split window was shown. The tab row also holds the chat/terminal switch and the session menu.
+- Rename session (세션 이름 바꾸기) in the session menu gives the tmux session another name. The programs in it keep running, and every screen that shows it follows the new name, also when the session is renamed in tmux itself.
 - With a mouse, the tab row collapses into a thin edge until the pointer touches it or the window title bar. The pin button keeps it visible; each device remembers its pin state across all terminal windows.
 - On a wide screen, typing goes directly to the terminal and the on-screen key row and input line stay hidden. Turn on Key row under the terminal (터미널 아래 키 줄) in Settings (설정) to show them.
 - Text input passes through labdeck's own text field so Hangul arrives as complete syllables.
