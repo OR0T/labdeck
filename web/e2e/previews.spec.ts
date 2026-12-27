@@ -78,3 +78,46 @@ test("the arrays of a .npz are chosen and shown as a table that scrolls in its b
   await page.getByRole("combobox", { name: "배열 고르기" }).selectOption({ index: 1 });
   await expect(page.getByText("객체(object) 배열은 값을 보여 줄 수 없습니다")).toBeVisible();
 });
+
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAKCAIAAAAy3EnLAAAAFElEQVR4nGPQK91GEmIY1TA0NQAAFRzXodhisdIAAAAASUVORK5CYII=";
+
+test("a notebook shows its cells and outputs without running or inlining anything", async ({ lab, signedIn: page }) => {
+  const notebook = {
+    nbformat: 4,
+    metadata: { language_info: { file_extension: ".py" } },
+    cells: [
+      { cell_type: "markdown", source: ["# Made-up study\n", "<img src=x onerror=\"document.title='ran'\">"] },
+      {
+        cell_type: "code",
+        execution_count: 7,
+        source: "import made_up\nprint('a very long line ' * 20)",
+        outputs: [
+          { output_type: "stream", name: "stdout", text: ["\u001b[32mgreen\u001b[0m words\n"] },
+          { output_type: "display_data", data: { "image/png": PIXEL } },
+          { output_type: "display_data", data: { "text/html": "<b id='inside'>framed</b><script>parent.document.title='ran'</script>" } },
+          { output_type: "error", ename: "ValueError", evalue: "no", traceback: ["\u001b[31mValueError\u001b[0m: no"] },
+        ],
+      },
+    ],
+  };
+  await page.goto(view(lab, file(lab, "study.ipynb", JSON.stringify(notebook))));
+  await expect(page.getByRole("heading", { name: "Made-up study" })).toBeVisible();
+  await expect(page.getByText("[7]")).toBeVisible();
+  await expect(page.getByText("green words")).toBeVisible();
+  await expect(page.locator(".nb-picture")).toHaveJSProperty("naturalWidth", 16);
+  await expect(page.frameLocator(".nb-frame").locator("#inside")).toHaveText("framed");
+  await expect(page.locator("#inside")).toHaveCount(0);
+  await expect(page.getByText("ValueError: no")).toBeVisible();
+  await expect(page).not.toHaveTitle("ran");
+  await look(page, "notebook");
+  await page.getByRole("button", { name: "원문" }).click();
+  await expect(page.locator(".nb-cells")).toHaveCount(0);
+  await page.getByRole("button", { name: "노트북 보기" }).click();
+  await expect(page.locator(".nb-cells")).toBeVisible();
+});
+
+test("a broken notebook opens in the text viewer", async ({ lab, signedIn: page }) => {
+  await page.goto(view(lab, file(lab, "broken.ipynb", '{"nbformat": 4, "cells": [')));
+  await expect(page.locator(".nb-cells")).toHaveCount(0);
+  await expect(page.locator("body")).toContainText('"nbformat": 4');
+});

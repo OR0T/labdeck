@@ -71,7 +71,7 @@ export function QuickLook({
         e.preventDefault();
         e.stopPropagation();
         tryClose();
-      } else if (e.key.startsWith("Arrow") && (target?.tagName === "SELECT" || target?.closest?.(".gds-over, .slides, .tx-tree, .workbook, .arc-list, .npy-box"))) {
+      } else if (e.key.startsWith("Arrow") && (target?.tagName === "SELECT" || target?.closest?.(".gds-over, .slides, .tx-tree, .workbook, .arc-list, .npy-box, .nb-cells"))) {
         // What has the focus moves by the arrows itself.
         return;
       } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
