@@ -17,6 +17,19 @@ pub struct Choice {
     /// "Type something else", or its like under a plan, with nothing typed yet: it is answered
     /// with a text.
     pub typed: bool,
+    /// It is what a question was answered with before it was left.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chosen: bool,
+}
+
+/// Which tab of a question is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Ask {
+    /// Counted from 1; one past `of` on the tab that hands the answers in.
+    pub at: usize,
+    pub of: usize,
+    /// Its tab is marked.
+    pub answered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -31,6 +44,12 @@ pub struct Menu {
     pub next: bool,
     /// It is a "Submit": the question is the only one.
     pub last: bool,
+    /// None for anything but a question; of several, known only once `place` has seen the colours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Ask>,
+    /// ←/→ go to another question from where the pointer is.
+    #[serde(skip)]
+    pub switch: bool,
     /// What the pointer is on.
     #[serde(skip)]
     pub at: At,
@@ -117,7 +136,7 @@ pub fn parse(screen: &str) -> Option<Menu> {
             };
             let label = label.trim().to_string();
             let typed = label.starts_with("Type something") || label == "Tell Claude what to change";
-            choices.push(Choice { number, label, hint: String::new(), checked, typed });
+            choices.push(Choice { number, label, hint: String::new(), checked, typed, chosen: false });
         } else if let (true, Some(word @ ("Next" | "Submit"))) = (i + 1 == footer, choices.last().and_then(|c| c.checked).map(|_| line.trim_start_matches([' ', '❯']))) {
             under = word;
             if line.trim_start().starts_with('❯') {
@@ -147,7 +166,81 @@ pub fn parse(screen: &str) -> Option<Menu> {
         context.insert(0, "…".into());
     }
     let field = keys.contains("ctrl+g to edit");
-    Some(Menu { title, context, choices, next: !under.is_empty(), last: under == "Submit", at, field })
+    let head = context.first().map_or("", String::as_str);
+    if asks(head) {
+        for choice in choices.iter_mut().filter(|choice| choice.checked.is_none()) {
+            if let Some(label) = choice.label.strip_suffix(" ✔") {
+                choice.label = label.to_string();
+                choice.chosen = true;
+            }
+        }
+    }
+    let ask = head.starts_with("Ask ·").then_some(Ask { at: 1, of: 1, answered: false });
+    let switch = keys.contains("←/→ to switch");
+    Some(Menu { title, context, choices, next: !under.is_empty(), last: under == "Submit", ask, switch, at, field })
+}
+
+/// Whether the line on top of a menu is a question's.
+pub fn asks(head: &str) -> bool {
+    head.starts_with("Ask ·") || head.starts_with("Ask  ")
+}
+
+/// The line as it reads, and for each of its characters whether it is drawn reversed or on a ground.
+fn styled(line: &str) -> (String, Vec<bool>) {
+    let (mut text, mut marks) = (String::new(), Vec::new());
+    let (mut reversed, mut ground) = (false, false);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            text.push(c);
+            marks.push(reversed || ground);
+            continue;
+        }
+        let sequence: String = chars.by_ref().skip_while(|&c| c == '[').take_while(|&c| c != 'm').collect();
+        let mut codes = sequence.split(';').map(|code| code.parse::<u32>().unwrap_or(0));
+        while let Some(code) = codes.next() {
+            match code {
+                0 => (reversed, ground) = (false, false),
+                7 => reversed = true,
+                27 => reversed = false,
+                40..=47 | 100..=107 => ground = true,
+                49 => ground = false,
+                // A colour of its own takes the numbers after it.
+                38 | 48 => {
+                    ground |= code == 48;
+                    let more = if codes.next() == Some(2) { 3 } else { 1 };
+                    codes.by_ref().take(more).for_each(drop);
+                }
+                _ => {}
+            }
+        }
+    }
+    (text, marks)
+}
+
+/// Says which of several questions is shown, from the screen with its colours
+/// (`capture-pane -e`): "Ask  Color ✔   Toppings   Submit", the current tab reversed.
+pub fn place(menu: &mut Menu, screen: &str) {
+    let Some(head) = menu.context.first().filter(|head| head.starts_with("Ask  ")) else { return };
+    let found = screen.lines().rev().map(styled).find(|(text, _)| text.trim() == head);
+    let Some((text, marks)) = found else { return };
+    let marks: Vec<bool> = marks.into_iter().skip(text.chars().take_while(|c| c.is_whitespace()).count() + 3).collect();
+    // The names stand two spaces or more apart.
+    let tabs: Vec<&str> = head[3..].split("  ").map(str::trim).filter(|tab| !tab.is_empty()).collect();
+    if tabs.len() < 2 || tabs.last() != Some(&"Submit") {
+        return;
+    }
+    let Some(marked) = marks.iter().enumerate().position(|(i, &mark)| mark && head.chars().nth(3 + i).is_some_and(|c| c != ' ')) else { return };
+    let mut from = 0;
+    let rest: String = head.chars().skip(3).collect();
+    for (index, tab) in tabs.iter().enumerate() {
+        let Some(start) = rest[from..].find(tab).map(|i| i + from) else { return };
+        from = start + tab.len();
+        if marked < rest[..from].chars().count() {
+            menu.ask = Some(Ask { at: index + 1, of: tabs.len() - 1, answered: index + 1 < tabs.len() && tab.ends_with('✔') });
+            return;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -513,5 +606,35 @@ mod tests {
         }
         let split = NARROW.replace("· esc to cancel", "· esc to\n  cancel");
         assert_eq!(parse(&split).unwrap().title, title);
+    }
+
+    #[test]
+    fn the_current_tab_of_several_is_the_one_drawn_reversed() {
+        let ask = |plain: &str, styled: &str| {
+            let mut menu = parse(plain).unwrap();
+            assert_eq!(menu.ask, None, "plain text does not say");
+            place(&mut menu, styled);
+            menu.ask.map(|ask| (ask.at, ask.of, ask.answered))
+        };
+        // As 2.1.358 draws them.
+        let styled = |head: &str| TWO_QUESTIONS.replace("  Ask  Color   Toppings   Submit", head);
+        assert_eq!(ask(TWO_QUESTIONS, &styled("  \x1b[1mAsk \x1b[7m Color \x1b[0m  Toppings   Submit")), Some((1, 2, false)));
+        assert_eq!(ask(TWO_QUESTIONS, &styled("  \x1b[1mAsk  \x1b[0mColor  \x1b[1;7m Toppings \x1b[0m  Submit")), Some((2, 2, false)));
+        assert_eq!(ask(TWO_QUESTIONS, &styled("  \x1b[1mAsk  \x1b[0mColor   Toppings  \x1b[48;5;24m Submit \x1b[49m")), Some((3, 2, false)));
+        assert_eq!(ask(TWO_QUESTIONS, TWO_QUESTIONS), None, "no tab stands out");
+        let marked = CHECK_BOXES.replace("Color ✔   Toppings ✔   Submit", "Color ✔  \x1b[1;7m Toppings ✔ \x1b[0m  Submit");
+        assert_eq!(ask(CHECK_BOXES, &marked), Some((2, 2, true)));
+        assert!(parse(TWO_QUESTIONS).unwrap().switch && !parse(ON_NEXT).unwrap().switch);
+        assert_eq!(parse(ONE_QUESTION).unwrap().ask, Some(Ask { at: 1, of: 1, answered: false }));
+        assert_eq!(parse(PERMISSION).unwrap().ask, None);
+    }
+
+    #[test]
+    fn what_a_question_was_answered_with_is_said_apart_from_its_name() {
+        let menu = parse(&ONE_QUESTION.replace("2. Banana", "2. Banana ✔")).unwrap();
+        assert_eq!(labels(&menu)[1], "Banana");
+        assert_eq!(menu.choices.iter().map(|c| c.chosen).collect::<Vec<_>>(), vec![false, true, false, false]);
+        let allow = parse(&PERMISSION.replace("4. No", "4. No ✔")).unwrap();
+        assert_eq!(labels(&allow)[3], "No ✔", "only a question is marked so");
     }
 }

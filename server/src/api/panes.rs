@@ -168,7 +168,13 @@ async fn keys(
 
 async fn screen_menu(state: &AppState, pane: &PaneId) -> Result<Option<Menu>, ApiError> {
     let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
-    Ok(claude::menu::parse(&screen))
+    let mut menu = claude::menu::parse(&screen);
+    // Which of several questions is shown is said by colour alone.
+    if let Some(menu) = menu.as_mut().filter(|menu| menu.ask.is_none() && menu.context.first().is_some_and(|head| claude::menu::asks(head))) {
+        let styled = state.tmux.run(&["capture-pane", "-p", "-e", "-t", pane.as_str()]).await.map_err(tmux_error)?;
+        claude::menu::place(menu, &styled);
+    }
+    Ok(menu)
 }
 
 /// The menu Claude Code waits on in this pane, read off its screen; null when there is none.
@@ -190,6 +196,32 @@ struct Answer {
     text: Option<String>,
     #[serde(default)]
     next: bool,
+    /// Escape, which the menu says cancels it.
+    #[serde(default)]
+    close: bool,
+    /// To another question of several.
+    go: Option<Go>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Go {
+    Back,
+    Forward,
+    /// Forward from a question that has no answer, which so stays without one.
+    Skip,
+}
+
+/// Whether two looks show the same menu; a question's tab gets its mark once an answer is in.
+fn same_menu(a: &Menu, b: &Menu) -> bool {
+    let unmarked = |menu: &Menu| {
+        let mut context = menu.context.clone();
+        if let Some(head) = context.first_mut().filter(|head| claude::menu::asks(head)) {
+            *head = head.replace(" ✔", "");
+        }
+        context
+    };
+    a.title == b.title && unmarked(a) == unmarked(b)
 }
 
 /// The most characters of a typed answer.
@@ -222,7 +254,8 @@ async fn point(state: &AppState, pane: &PaneId, mut shown: Menu, to: At) -> Resu
 /// Takes a choice of the menu on screen: its number, sent only while the menu is still the one
 /// the app showed and that number carries the same label, so a tap made on an older screen never
 /// lands on another choice or allows another command; for "Type something else", with the text; or, with `next`, the line under the
-/// choices of a check-box question. Gives the menu after it.
+/// choices of a check-box question; with `close`, Escape; with `go`, an arrow to another question.
+/// Gives the menu after it.
 async fn answer(
     State(state): State<AppState>,
     Authed(_): Authed,
@@ -242,7 +275,28 @@ async fn answer(
 async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Value>, ApiError> {
     let _one = state.answering.lock().await;
     let shown = screen_menu(state, pane).await?.filter(|menu| menu.title == body.title && menu.context == body.context).ok_or_else(moved)?;
-    let key = if body.next {
+    let key = if body.close {
+        "Escape".to_string()
+    } else if let Some(go) = body.go {
+        let ask = shown.ask.filter(|ask| ask.of > 1).ok_or_else(moved)?;
+        let there = match go {
+            Go::Back => ask.at > 1,
+            Go::Forward => ask.at <= ask.of,
+            Go::Skip => ask.at <= ask.of && !ask.answered && !shown.choices.iter().any(|c| c.chosen || c.checked == Some(true)),
+        };
+        if !there {
+            return Err(moved());
+        }
+        // In the field and under the choices the arrows mean something else.
+        let mut shown = shown;
+        if !shown.switch {
+            shown = point(state, pane, shown, At::Choice(1)).await?;
+        }
+        if !shown.switch {
+            return Err(moved());
+        }
+        if matches!(go, Go::Back) { "Left" } else { "Right" }.to_string()
+    } else if body.next {
         if !shown.next {
             return Err(moved());
         }
@@ -263,7 +317,7 @@ async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Val
                 ops::paste(&state.tmux, pane, text).await.map_err(tmux_error)?;
                 tokio::time::sleep(Duration::from_millis(150)).await;
                 let now = screen_menu(state, pane).await?;
-                if !now.is_some_and(|now| now.field && now.at == open.at && now.title == open.title && now.context == open.context) {
+                if !now.is_some_and(|now| now.field && now.at == open.at && same_menu(&now, &open)) {
                     return Err(moved());
                 }
                 "Enter".to_string()

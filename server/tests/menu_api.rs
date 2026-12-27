@@ -67,6 +67,15 @@ impl World {
         self.claude_pane(&script, &shown, self.dir.path().join("answer.log"))
     }
 
+    /// A form of two questions, the second with check boxes, as form.py draws it.
+    fn form_pane(&self) -> (String, PathBuf) {
+        let shown = self.dir.path().join("question.json");
+        let questions = json!([{"tab": "점심", "title": "점심은?", "options": ["밥", "면"]}, {"tab": "곁들임", "title": "곁들일 것은?", "options": ["차", "과일"], "under": "Next"}]);
+        std::fs::write(&shown, json!({ "questions": questions }).to_string()).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/common/form.py");
+        self.claude_pane(&script, &shown, self.dir.path().join("answer.log"))
+    }
+
     fn claude_pane(&self, script: &Path, shown: &Path, log: PathBuf) -> (String, PathBuf) {
         let program = format!("python3 {} {} {}", script.display(), shown.display(), log.display());
         self.tmux.run(&["new-window", "-d", "-t", "base:", "-n", "m", &program]);
@@ -249,5 +258,73 @@ async fn a_tap_meant_for_one_permission_prompt_does_not_allow_the_next() {
     // An answer that does not say what it is for is not taken.
     let bare = w.client.post(w.url(&pane)).json(&json!({"number": 1, "label": "Yes"})).send().await.unwrap();
     assert!(bare.status().is_client_error());
+    assert_eq!(keys(&log), "");
+}
+
+#[tokio::test]
+async fn the_questions_of_a_form_are_gone_through_and_handed_in() {
+    let w = world().await;
+    let (pane, log) = w.form_pane();
+    let menu = w.menu(&pane).await;
+    assert_eq!(menu["ask"], json!({"at": 1, "of": 2, "answered": false}));
+    assert_eq!(w.answer(&pane, json!({"go": "back"})).await.status(), 409, "there is none before the first");
+    let after = |response: reqwest::Response| async { response.json::<Value>().await.unwrap()["menu"].clone() };
+    let second = after(w.answer(&pane, json!({"go": "forward"})).await).await;
+    assert_eq!((&second["title"], &second["ask"]["at"]), (&json!("곁들일 것은?"), &json!(2)));
+    let first = after(w.answer(&pane, json!({"go": "back"})).await).await;
+    assert_eq!(first["ask"]["at"], 1);
+    // A choice answers its question and goes on; back there it is marked, and it cannot be skipped.
+    let second = after(w.answer(&pane, json!({"number": 2, "label": "면"})).await).await;
+    assert_eq!(second["ask"]["at"], 2);
+    let first = after(w.answer(&pane, json!({"go": "back"})).await).await;
+    assert_eq!((&first["ask"]["answered"], &first["choices"][1]["label"], &first["choices"][1]["chosen"]), (&json!(true), &json!("면"), &json!(true)));
+    assert_eq!(w.answer(&pane, json!({"go": "skip"})).await.status(), 409);
+    let second = after(w.answer(&pane, json!({"go": "forward"})).await).await;
+    // Skipping the last question goes to where the answers are handed in.
+    let review = after(w.answer(&pane, json!({"go": "skip"})).await).await;
+    assert_eq!(second["ask"]["at"], 2);
+    assert_eq!((&review["ask"]["at"], &review["choices"][0]["label"]), (&json!(3), &json!("Submit answers")));
+    assert_eq!(w.answer(&pane, json!({"go": "forward"})).await.status(), 409);
+    assert_eq!(w.answer(&pane, json!({"number": 1, "label": "Submit answers"})).await.status(), 200);
+    w.tmux.wait_for(&pane, "answered");
+    assert_eq!(keys(&log), "{\"점심\": \"면\"}\n");
+}
+
+#[tokio::test]
+async fn an_own_answer_is_the_first_tick_of_a_question_in_a_form() {
+    let w = world().await;
+    let (pane, log) = w.form_pane();
+    assert_eq!(w.answer(&pane, json!({"go": "forward"})).await.status(), 200);
+    // Its tab gets a mark as soon as the text is in, and the Enter still goes with it.
+    let response = w.answer(&pane, json!({"number": 3, "label": "Type something else", "text": "견과"})).await;
+    assert_eq!(response.status(), 200);
+    let menu = response.json::<Value>().await.unwrap()["menu"].clone();
+    assert_eq!((&menu["ask"]["answered"], &menu["choices"][2]["checked"]), (&json!(true), &json!(true)));
+    // The pointer is under the choices, where the arrows do not switch.
+    let first = w.answer(&pane, json!({"go": "back"})).await;
+    assert_eq!(first.json::<Value>().await.unwrap()["menu"]["ask"]["at"], 1);
+    assert_eq!(keys(&log), "");
+}
+
+#[tokio::test]
+async fn closing_sends_escape_only_to_the_menu_that_was_shown() {
+    let w = world().await;
+    let (pane, log) = w.question_pane("어느 쪽?", &["A", "B"], None);
+    let stale = w.answer(&pane, json!({"close": true, "title": "Do you want to proceed?"})).await;
+    assert_eq!(stale.status(), 409);
+    assert_eq!(keys(&log), "");
+    assert_eq!(w.answer(&pane, json!({"close": true})).await.status(), 200);
+    w.tmux.wait_for(&pane, "answered");
+    assert_eq!(keys(&log), "\"cancelled\"\n");
+}
+
+#[tokio::test]
+async fn a_single_question_has_no_other_to_go_to() {
+    let w = world().await;
+    let (pane, log) = w.question_pane("어느 쪽?", &["A", "B"], None);
+    assert_eq!(w.menu(&pane).await["ask"], json!({"at": 1, "of": 1, "answered": false}));
+    for go in ["back", "forward", "skip"] {
+        assert_eq!(w.answer(&pane, json!({ "go": go })).await.status(), 409, "{go}");
+    }
     assert_eq!(keys(&log), "");
 }
