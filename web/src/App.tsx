@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { screenRoutes } from "./screens/routes";
 import { Desktop } from "./shell/Desktop";
@@ -87,15 +87,13 @@ function Signed({ onSignedOut }: { onSignedOut: () => void }) {
     <>
       <ConnectionBanner />
       <Notices />
-      <Suspense fallback={null}>
-        {desktop ? (
-          <Desktop onSignedOut={onSignedOut} />
-        ) : (
+      {desktop ? (
+        <Desktop onSignedOut={onSignedOut} />
+      ) : (
         <Routes>
           <Route element={wide ? <WideShell /> : <PhoneShell />}>{screenRoutes(onSignedOut)}</Route>
         </Routes>
-        )}
-      </Suspense>
+      )}
     </>
   );
 }

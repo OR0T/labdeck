@@ -1,22 +1,23 @@
-import { lazy, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Navigate, Route } from "react-router-dom";
+import { later } from "../later";
 
 // Each screen is fetched when first opened, so the first paint stays small.
-const Sessions = lazy(() => import("./Sessions"));
-const SessionView = lazy(() => import("./SessionView"));
-const Files = lazy(() => import("../files/Files"));
-const Machine = lazy(() => import("../machine/Machine"));
-const Reviews = lazy(() => import("../reviews/Reviews"));
-const ReviewFrame = lazy(() => import("../reviews/ReviewFrame"));
-const Papers = lazy(() => import("../papers/Papers"));
-const Reader = lazy(() => import("../papers/Reader"));
-const OpenInReader = lazy(() => import("../papers/Papers").then((m) => ({ default: m.OpenInReader })));
-const FileView = lazy(() => import("../files/FileView"));
-const Programs = lazy(() => import("../programs/Programs"));
-const ProgramView = lazy(() => import("../programs/ProgramView"));
-const WorkspaceView = lazy(() => import("../programs/WorkspaceView"));
-const Agents = lazy(() => import("../agents/Agents"));
-const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
+const Sessions = later(() => import("./Sessions"));
+const SessionView = later(() => import("./SessionView"));
+const Files = later(() => import("../files/Files"));
+const Machine = later(() => import("../machine/Machine"));
+const Reviews = later(() => import("../reviews/Reviews"));
+const ReviewFrame = later(() => import("../reviews/ReviewFrame"));
+const Papers = later(() => import("../papers/Papers"));
+const Reader = later(() => import("../papers/Reader"));
+const OpenInReader = later(async () => ({ default: (await import("../papers/Papers")).OpenInReader }));
+const FileView = later(() => import("../files/FileView"));
+const Programs = later(() => import("../programs/Programs"));
+const ProgramView = later(() => import("../programs/ProgramView"));
+const WorkspaceView = later(() => import("../programs/WorkspaceView"));
+const Agents = later(() => import("../agents/Agents"));
+const Settings = later(async () => ({ default: (await import("./Settings")).Settings }));
 
 /** Every screen of the app, for whatever frames them: a shell, or a window of the desktop. */
 export function screenRoutes(onSignedOut: () => void): ReactNode {
