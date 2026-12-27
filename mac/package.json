@@ -1,7 +1,7 @@
 {
   "name": "labdeck-mac",
   "private": true,
-  "version": "1.6.2",
+  "version": "1.6.3",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
