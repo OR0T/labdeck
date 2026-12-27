@@ -251,6 +251,41 @@ async fn point(state: &AppState, pane: &PaneId, mut shown: Menu, to: At) -> Resu
     Err(moved())
 }
 
+/// Whether the field for an own answer holds a text: of a question it is the last choice.
+fn written(menu: &Menu) -> bool {
+    let question = menu.ask.is_some_and(|ask| ask.at <= ask.of);
+    let pointed = menu.field && menu.choices.iter().any(|c| menu.at == At::Choice(c.number) && !c.typed);
+    pointed || (question && menu.choices.last().is_some_and(|c| !c.typed))
+}
+
+/// Refuses when any question of the menu holds an own answer, looking at each in turn: Escape
+/// would put the text into Claude Code's message box, ahead of what is sent next.
+async fn closable(state: &AppState, pane: &PaneId, mut shown: Menu) -> Result<(), ApiError> {
+    let refuse = || ApiError::conflict("own_answer", "직접 쓴 답이 있어 여기서는 닫지 않습니다. 닫으면 그 글이 터미널의 입력칸에 남습니다.");
+    let Some(ask) = shown.ask.filter(|ask| ask.of > 1) else {
+        return if written(&shown) { Err(refuse()) } else { Ok(()) };
+    };
+    // This one, then back to the first, then on to the last.
+    let mut steps = (1..ask.at).map(|_| "Left").chain((1..ask.of).map(|_| "Right"));
+    let mut at = ask.at;
+    loop {
+        if written(&shown) {
+            return Err(refuse());
+        }
+        let Some(key) = steps.next() else { return Ok(()) };
+        at = if key == "Left" { at - 1 } else { at + 1 };
+        if !shown.switch {
+            shown = point(state, pane, shown, At::Choice(1)).await?;
+        }
+        if !shown.switch {
+            return Err(moved());
+        }
+        ops::send_key(&state.tmux, pane, key).await.map_err(tmux_error)?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shown = screen_menu(state, pane).await?.filter(|menu| menu.ask.is_some_and(|ask| ask.at == at)).ok_or_else(moved)?;
+    }
+}
+
 /// Takes a choice of the menu on screen: its number, sent only while the menu is still the one
 /// the app showed and that number carries the same label, so a tap made on an older screen never
 /// lands on another choice or allows another command; for "Type something else", with the text; or, with `next`, the line under the
@@ -276,6 +311,7 @@ async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Val
     let _one = state.answering.lock().await;
     let shown = screen_menu(state, pane).await?.filter(|menu| menu.title == body.title && menu.context == body.context).ok_or_else(moved)?;
     let key = if body.close {
+        closable(state, pane, shown).await?;
         "Escape".to_string()
     } else if let Some(go) = body.go {
         let ask = shown.ask.filter(|ask| ask.of > 1).ok_or_else(moved)?;
