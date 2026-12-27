@@ -81,7 +81,8 @@ export function MenuSheet({ pane, onOpenTerminal }: Props) {
   const which = menu ? JSON.stringify([menu.title, menu.context.map((line) => line.replaceAll(" ✔", ""))]) : "";
   const [settled, setSettled] = useState("");
   useEffect(() => {
-    if (!which) return;
+    // Gone, it is new again when it comes back, even with the same words.
+    if (!which) return setSettled("");
     const timer = setTimeout(() => setSettled(which), SETTLE_MS);
     return () => clearTimeout(timer);
   }, [which]);

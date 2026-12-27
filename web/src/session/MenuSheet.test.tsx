@@ -41,3 +41,20 @@ test("closing is not offered while the field holds a text", async () => {
   await screen.findByRole("button", { name: "쓰던 답" });
   expect(screen.queryByRole("button", { name: "닫기 (취소)" })).toBeNull();
 });
+
+test("the same menu, gone and back, takes no tap at once either", async () => {
+  vi.useFakeTimers();
+  const get = vi.spyOn(api, "get").mockResolvedValue({ menu: permission });
+  render(<MenuSheet pane="%1" onOpenTerminal={() => {}} />);
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  get.mockResolvedValue({ menu: null });
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.queryByRole("button", { name: "Yes" })).toBeNull();
+  get.mockResolvedValue({ menu: permission });
+  await act(() => vi.advanceTimersByTimeAsync(1600));
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  const yes = screen.getByRole("button", { name: "Yes" }) as HTMLButtonElement;
+  expect(yes.disabled).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  expect(yes.disabled).toBe(false);
+});
