@@ -11,12 +11,15 @@ import { useDesktop } from "../shell/layout";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { ActionSheet, Dialog } from "../ui/Dialog";
+import { measured } from "../ui/measured";
 import "./session.css";
 import { SessionTabs } from "../screens/SessionTabs";
 
 // The terminal emulator is the heaviest part of the app; fetch it when a terminal is first shown.
 import { folderUrl } from "../files/format";
 import { later } from "../later";
+
+const topHeight = measured("--top-height");
 
 const Terminal = later(() => import("./Terminal"));
 const WindowTiles = later(() => import("./WindowTiles"));
@@ -162,6 +165,19 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
       show({ w: made.id, p: undefined, view: undefined });
     });
 
+  const rows = (
+    <PaneRows
+      session={session}
+      window={window}
+      pane={pane}
+      whole={whole}
+      onWhole={() => show({ p: undefined, view: "whole" })}
+      onPick={onPick}
+      onNewWindow={newWindow}
+      onWindowMenu={(w) => setAsking({ kind: "window-menu", window: w })}
+    />
+  );
+
   return (
     <div className={tabs && !pinned ? "session tabs-by-edge" : "session"} data-testid="column" data-pane={pane?.id}>
       {tabs ? (
@@ -182,42 +198,36 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
           </button>
         </SessionTabs>
       ) : (
-        <header className="session-head">
-          {beside ? (
-            <button className="head-btn" aria-label={t.closeBeside} onClick={beside.onClose}>
-              ×
+        <div className="session-top" ref={topHeight}>
+          <header className="session-head">
+            {beside ? (
+              <button className="head-btn" aria-label={t.closeBeside} onClick={beside.onClose}>
+                ×
+              </button>
+            ) : (
+              <Link className="head-btn" to="/sessions" aria-label={t.back}>
+                ‹
+              </Link>
+            )}
+            <h1 className="ellipsis">{session.name}</h1>
+            {pane.agent && (
+              <div className="seg" role="group" aria-label={t.view}>
+                <button aria-pressed={view === "chat" && !whole} onClick={() => show({ view: undefined })}>
+                  {t.chat}
+                </button>
+                <button aria-pressed={view === "term" && !whole} onClick={() => show({ view: "term" })}>
+                  {t.terminal}
+                </button>
+              </div>
+            )}
+            <button className="head-btn" aria-label={t.menu} onClick={() => setAsking({ kind: "session-menu" })}>
+              ⋯
             </button>
-          ) : (
-            <Link className="head-btn" to="/sessions" aria-label={t.back}>
-              ‹
-            </Link>
-          )}
-          <h1 className="ellipsis">{session.name}</h1>
-          {pane.agent && (
-            <div className="seg" role="group" aria-label={t.view}>
-              <button aria-pressed={view === "chat" && !whole} onClick={() => show({ view: undefined })}>
-                {t.chat}
-              </button>
-              <button aria-pressed={view === "term" && !whole} onClick={() => show({ view: "term" })}>
-                {t.terminal}
-              </button>
-            </div>
-          )}
-          <button className="head-btn" aria-label={t.menu} onClick={() => setAsking({ kind: "session-menu" })}>
-            ⋯
-          </button>
-        </header>
+          </header>
+          {rows}
+        </div>
       )}
-      <PaneRows
-        session={session}
-        window={window}
-        pane={pane}
-        whole={whole}
-        onWhole={() => show({ p: undefined, view: "whole" })}
-        onPick={onPick}
-        onNewWindow={newWindow}
-        onWindowMenu={(w) => setAsking({ kind: "window-menu", window: w })}
-      />
+      {tabs && rows}
       <div className="session-body">
         {whole ? (
           <WindowTiles key={window.id} window={window} onTmux={onTmux} />

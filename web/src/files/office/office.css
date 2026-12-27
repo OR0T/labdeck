@@ -552,6 +552,9 @@
   border-top: 1px solid var(--line);
   padding: 0 8px env(safe-area-inset-bottom, 0px);
 }
+.shell.phone .workbook-tabs {
+  padding-bottom: 0;
+}
 
 .workbook-tabs button {
   flex: none;

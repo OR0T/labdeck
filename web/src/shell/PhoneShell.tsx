@@ -16,9 +16,9 @@ const TABS: [string, App, string][] = [
 ];
 
 export function PhoneShell() {
-  // Inside a session the whole screen belongs to it; the way out is its back button.
+  // Inside a session or a file the whole screen belongs to it; the way out is its back button.
   const path = useLocation().pathname;
-  const inSession = path.startsWith("/s/") || path === "/reviews/open" || path === "/papers/view" || path === "/programs/view" || path.startsWith("/programs/w/");
+  const inSession = path.startsWith("/s/") || path === "/files/view" || path === "/reviews/open" || path === "/papers/view" || path === "/programs/view" || path.startsWith("/programs/w/");
   return (
     <div className="shell phone">
       <main className={inSession ? "shell-main" : "shell-main with-tabs"}>

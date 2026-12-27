@@ -97,7 +97,7 @@
 .tx-no {
   flex: none;
   box-sizing: content-box;
-  padding: 0 10px 0 max(8px, env(safe-area-inset-left, 0px));
+  padding: 0 10px 0 max(8px, var(--side-left));
   text-align: right;
   color: var(--muted);
   opacity: 0.75;

@@ -11,27 +11,36 @@
   -webkit-overflow-scrolling: touch;
 }
 .shell.phone .shell-main.with-tabs {
-  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  /* What scrolls goes on under the menu, and ends this far above the screen's foot. */
+  --under: calc(74px + 2 * max(10px, var(--foot)));
+}
+:root[data-keyboard] .shell.phone .shell-main.with-tabs {
+  --under: 0px;
+}
+:root[data-keyboard] .tabbar {
+  display: none;
 }
 
-/* Phone: a pill that floats above the content. */
+/* Phone: a pill that floats above the content, which is seen through it. */
 .tabbar {
   position: fixed;
-  left: max(12px, env(safe-area-inset-left, 0px));
-  right: max(12px, env(safe-area-inset-right, 0px));
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  left: max(12px, var(--side-left));
+  right: max(12px, var(--side-right));
+  bottom: max(10px, var(--foot));
   display: flex;
-  background: var(--raised);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   border-radius: var(--radius-pill);
   padding: 6px;
-  box-shadow: 0 8px 24px rgba(24, 32, 38, 0.18);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent), 0 8px 24px rgba(24, 32, 38, 0.18);
   z-index: 20;
 }
 .tabbar a {
   flex: 1;
   min-height: 48px;
   border-radius: var(--radius-pill);
-  color: var(--on-raised-muted);
+  color: var(--muted);
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
@@ -62,7 +71,7 @@
   border-radius: 24px;
 }
 .tabbar a[aria-current="page"] {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
   color: var(--ink);
 }
 

@@ -1,5 +1,8 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
+import { measured } from "./measured";
 import "./tool.css";
+
+const barHeight = measured("--bar-height");
 
 interface Props {
   title: string;
@@ -28,7 +31,7 @@ export function Tool({ title, lead, note, actions, parts, side, className = "", 
   const follow = useCallback(() => {
     const box = main.current;
     if (!box || !parts) return;
-    const top = box.getBoundingClientRect().top + 24;
+    const top = box.getBoundingClientRect().top + (parseFloat(getComputedStyle(box).scrollPaddingTop) || 0) + 24;
     const ended = box.scrollTop > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
     const passed = parts.filter(({ id }) => (part(id)?.getBoundingClientRect().top ?? Infinity) <= top);
     setAt((ended ? parts : passed).at(-1)?.id ?? parts[0]?.id);
@@ -36,7 +39,7 @@ export function Tool({ title, lead, note, actions, parts, side, className = "", 
 
   return (
     <div className={`tool ${className}`}>
-      <header className="tool-bar">
+      <header className="tool-bar" ref={barHeight}>
         {lead}
         <h1>{title}</h1>
         {note && <div className="tool-note ellipsis">{note}</div>}

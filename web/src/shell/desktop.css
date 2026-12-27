@@ -31,7 +31,7 @@
   grid-row: 1;
   grid-column: 1 / -1;
   height: 28px;
-  padding: 0 max(14px, env(safe-area-inset-right, 0px)) 0 max(14px, env(safe-area-inset-left, 0px));
+  padding: 0 max(14px, var(--side-right)) 0 max(14px, var(--side-left));
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -658,11 +658,11 @@
 }
 .desk[data-dock="left"] > .dock {
   grid-column: 1;
-  margin: 8px 4px 8px calc(6px + env(safe-area-inset-left, 0px));
+  margin: 8px 4px 8px calc(6px + var(--side-left));
 }
 .desk[data-dock="right"] > .dock {
   grid-column: 2;
-  margin: 8px calc(6px + env(safe-area-inset-right, 0px)) 8px 4px;
+  margin: 8px calc(6px + var(--side-right)) 8px 4px;
 }
 /* The Dock's row or column closes under it, so the windows have all the room: the margin on the
    side of the windows takes back what the Dock takes across its edge. */
@@ -670,20 +670,20 @@
   margin-top: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-bottom, 0px));
 }
 .desk[data-dock="left"] > .dock {
-  margin-right: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-left, 0px));
+  margin-right: calc(-1 * var(--dock-across) - 6px - var(--side-left));
 }
 .desk[data-dock="right"] > .dock {
-  margin-left: calc(-1 * var(--dock-across) - 6px - env(safe-area-inset-right, 0px));
+  margin-left: calc(-1 * var(--dock-across) - 6px - var(--side-right));
 }
 /* And while it is not out, it waits past its edge. The keys on it bring it out too. */
 .desk[data-dock-out="false"] > .dock:not(:has(:focus-visible)) {
   translate: 0 calc(100% + 18px + env(safe-area-inset-bottom, 0px));
 }
 .desk[data-dock-out="false"][data-dock="left"] > .dock:not(:has(:focus-visible)) {
-  translate: calc(-100% - 18px - env(safe-area-inset-left, 0px)) 0;
+  translate: calc(-100% - 18px - var(--side-left)) 0;
 }
 .desk[data-dock-out="false"][data-dock="right"] > .dock:not(:has(:focus-visible)) {
-  translate: calc(100% + 18px + env(safe-area-inset-right, 0px)) 0;
+  translate: calc(100% + 18px + var(--side-right)) 0;
 }
 /* With a mouse it waits a moment before it goes, so that a pointer passing by does not make it blink. */
 @media (hover: hover) and (pointer: fine) {

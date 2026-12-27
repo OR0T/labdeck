@@ -145,7 +145,7 @@
 /* Folded, it keeps to the corner, out of the text's way. */
 .ink-float:has(.ink-palette.folded) {
   left: auto;
-  right: calc(14px + env(safe-area-inset-right, 0px));
+  right: calc(14px + var(--side-right));
   transform: none;
   padding: 2px 10px 2px 2px;
   gap: 4px;

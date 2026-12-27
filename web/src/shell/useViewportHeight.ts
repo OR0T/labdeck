@@ -32,6 +32,7 @@ export function useViewportHeight() {
     if (!view) return;
     const apply = () => {
       document.documentElement.style.setProperty("--app-height", `${view.height}px`);
+      document.documentElement.toggleAttribute("data-keyboard", view.scale <= 1.01 && window.innerHeight - view.height > KEYBOARD_PX);
       // Undo the scroll iOS applies to bring a focused field into view.
       if (view.offsetTop > 0) window.scrollTo(0, 0);
     };
@@ -57,6 +58,7 @@ export function useViewportHeight() {
       view.removeEventListener("resize", apply);
       view.removeEventListener("scroll", apply);
       document.documentElement.style.removeProperty("--app-height");
+      document.documentElement.removeAttribute("data-keyboard");
     };
   }, []);
 }

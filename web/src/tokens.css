@@ -219,6 +219,21 @@
   }
 }
 
+/* The room a phone's rounded corners, its camera and the bar at its foot take. Held on its side a
+   phone tells of 59 px at both sides, for a camera that stands at half the height of one of them:
+   bars and lists keep the 20 px the corners need. The keyboard covers the bar at the foot. */
+:root {
+  --side-left: max(0px, calc(env(safe-area-inset-left, 0px) - 39px));
+  --side-right: max(0px, calc(env(safe-area-inset-right, 0px) - 39px));
+  --foot: max(0px, calc(env(safe-area-inset-bottom, 0px) - 12px));
+  /* Bars the page is seen through. */
+  --glass: color-mix(in srgb, var(--surface) 84%, transparent);
+  --glass-blur: saturate(180%) blur(20px);
+}
+:root[data-keyboard] {
+  --foot: 0px;
+}
+
 html,
 body,
 #root {

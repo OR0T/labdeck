@@ -16,7 +16,10 @@ import { match, outbox, useSendError, useSent } from "./outbox";
 import { groupTools, rowHolds, type Row as RowItem } from "./toolGroups";
 import { UserItem } from "./items/UserItem";
 import { addNewer, addOlder, emptyThread, type Thread } from "./thread";
+import { measured } from "../ui/measured";
 import "./conversation.css";
+
+const footHeight = measured("--foot-height");
 
 const t = strings.chat;
 /** Closer to the end than this counts as "at the bottom". */
@@ -219,6 +222,21 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     if (status === "ready" && el && el.clientHeight && el.scrollTop < NEAR_TOP_PX) void loadOlder();
   }, [status, total, seen, loadOlder]);
 
+  // The box under the talk grows with what is written in it, and the keyboard takes from the list:
+  // whoever is at the end stays there.
+  const foot = useCallback((bar: HTMLDivElement | null) => {
+    const forget = footHeight(bar);
+    const el = list.current;
+    if (!bar || !el || typeof ResizeObserver === "undefined") return forget;
+    const sizes = new ResizeObserver(() => el.clientHeight && stick.current && toEnd(el));
+    sizes.observe(bar);
+    sizes.observe(el);
+    return () => {
+      sizes.disconnect();
+      forget?.();
+    };
+  }, []);
+
   function send(text: string) {
     outbox.send(pane, text, thread.items.at(-1)?.id ?? null);
     // A command may be done with no turn at all, so it gets no sign of its own.
@@ -289,7 +307,9 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
           {t.latest}
         </button>
       )}
-      <Composer pane={pane} state={state} onSend={send} onOpenTerminal={onOpenTerminal} />
+      <div className="chat-foot" ref={foot}>
+        <Composer pane={pane} state={state} onSend={send} onOpenTerminal={onOpenTerminal} />
+      </div>
     </div>
   );
 }
