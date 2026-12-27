@@ -14,6 +14,7 @@ pub mod live;
 pub mod machine;
 pub mod office;
 pub mod outside;
+pub mod packed;
 pub mod papers;
 pub mod ports;
 pub mod relay;

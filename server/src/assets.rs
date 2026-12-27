@@ -1,11 +1,12 @@
 //! Serves the built web app that is compiled into the binary.
 
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::{StatusCode, Uri};
+use axum::http::header::{CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, VARY};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
 
 use crate::error::ApiError;
+use crate::packed;
 
 #[derive(RustEmbed)]
 #[folder = "../web/dist"]
@@ -25,12 +26,25 @@ pub fn file(path: &str) -> Option<Response> {
     Some(([(CONTENT_TYPE, mime.as_ref().to_string()), (CACHE_CONTROL, cache.to_string())], file.data).into_response())
 }
 
-pub async fn serve(uri: Uri) -> Response {
+/// The scripts and style sheets of the app, which gzip makes a quarter as long. Its fonts and
+/// pictures are packed already.
+fn packs(path: &str) -> bool {
+    path.starts_with("assets/") && [".js", ".mjs", ".css"].iter().any(|end| path.ends_with(end))
+}
+
+pub async fn serve(uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path == "api" || path == "ws" || path.starts_with("api/") || path.starts_with("ws/") {
         return ApiError::not_found("없는 주소입니다.").into_response();
     }
-    if let Some(found) = file(path) {
+    if let Some(mut found) = file(path) {
+        if packs(path) {
+            found.headers_mut().insert(VARY, HeaderValue::from_static("accept-encoding"));
+            if let Some(data) = data(path).filter(|_| packed::takes(&headers)) {
+                found.headers_mut().insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                *found.body_mut() = packed::part(path, data).await.into();
+            }
+        }
         return found;
     }
     // Any other path is a screen inside the app; the app reads the address itself.
