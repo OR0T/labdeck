@@ -294,7 +294,7 @@ export default function Machine() {
                     {gpu.users.length > 0 && (
                       <div className="gpu-users">
                         {gpu.users.map((user) => (
-                          <span className={user.mine ? "chip mine" : "chip"} key={user.name}>
+                          <span className={user.mine ? "user-chip mine" : "user-chip"} key={user.name}>
                             {user.name} <span className="num">{fileSize(user.memory)}</span>
                           </span>
                         ))}

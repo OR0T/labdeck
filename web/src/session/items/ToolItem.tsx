@@ -51,7 +51,7 @@ export const ToolItem = memo(function ToolItem({ item }: { item: Tool }) {
         </div>
       )}
       {open && (
-        <div className="tool-body">
+        <div className="tool-detail">
           {item.diff ? <DiffView parts={item.diff} /> : <pre className="tool-pre">{JSON.stringify(item.input, null, 2)}</pre>}
           {item.result && <Output text={item.result.text} cut={item.result.truncated} error={item.result.error} />}
         </div>

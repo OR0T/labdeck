@@ -111,14 +111,14 @@
   gap: 6px;
   padding: 3px 12px 6px;
 }
-.chip {
+.user-chip {
   padding: 1px 7px;
   border-radius: var(--radius-control);
   background: var(--well);
   font-size: 12px;
   font-weight: 600;
 }
-.chip.mine,
+.user-chip.mine,
 .user-row.mine,
 .home-row.mine {
   color: var(--accent);
