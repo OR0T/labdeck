@@ -156,7 +156,7 @@ describe("pictures and artifacts", () => {
       </PaneContext.Provider>,
     );
     expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/panes/%253/conversation/image?at=10&block=0&part=1&key=");
-    expect(container.querySelector(".tool-body")).toBeNull();
+    expect(container.querySelector(".tool-detail")).toBeNull();
   });
 
   it("a picture the user sent is fetched from its place in the message", () => {

@@ -99,3 +99,15 @@ test("held on its side, a phone gives its bars all but the room of the corners",
   const menu = (await page.locator(".tabbar").boundingBox())!;
   expect([Math.round(menu.x), Math.round(menu.x + menu.width)]).toEqual([20, 832]);
 });
+
+test("the list has the same room on both sides after a talk was open", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0", { status: "idle" });
+  append(transcript, say.user("look"), say.tool("t1", "Bash", { command: "ls" }), say.result("t1", "total 0"), say.assistant("done"));
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("conversation-list").getByText("done")).toBeVisible();
+  // Within the app, so the styles the talk brought stay.
+  await page.locator(".session-head .head-btn").first().click();
+  await expect(page.getByTestId("session-row").first()).toBeVisible();
+  const list = (await page.locator(".tool-main > .group").boundingBox())!;
+  expect(Math.round(list.x)).toBe(Math.round(page.viewportSize()!.width - list.x - list.width));
+});
