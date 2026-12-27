@@ -1500,17 +1500,29 @@ test("the menu bar stands under the band an iPad draws below its status bar, how
   await fill(page);
   expect(await barAt()).toBe(0);
 
-  // The page lies under the status bar and is told of its 32 px: the band reaches to 60.
+  // The page lies under the status bar and is told of its 32 px: the band reaches to 60, and
+  // the names in the bar begin under it.
   await told(32);
-  await expect.poll(barAt).toBe(60);
-  await expect.poll(async () => { const at = (await windows(page).first().boundingBox())!; return [at.y, at.y + at.height]; }).toEqual([88, height]);
+  await expect.poll(barAt).toBe(54);
+  await expect.poll(async () => { const at = (await windows(page).first().boundingBox())!; return [at.y, at.y + at.height]; }).toEqual([82, height]);
+  const letters = await bar(page).getByRole("button", { name: "labdeck" }).evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const at = range.getBoundingClientRect();
+    const pen = document.createElement("canvas").getContext("2d")!;
+    pen.font = getComputedStyle(el).font;
+    const m = pen.measureText("l");
+    // The line's middle is the middle of the font's own box; the letter's top is its height over the baseline.
+    return at.top + (at.height - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent - m.actualBoundingBoxAscent;
+  });
+  expect(letters).toBeGreaterThanOrEqual(60);
 
   // From the home screen: the page may begin under the status bar and be told of none.
   await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
   await page.reload();
-  await expect.poll(barAt).toBe(60);
+  await expect.poll(barAt).toBe(54);
   await told(0);
-  await expect.poll(barAt).toBe(28);
+  await expect.poll(barAt).toBe(22);
 });
 
 test("the title bar of full windows is kept by its pin, in room of its own, until it is let go", async ({ lab, signedIn: page }) => {
