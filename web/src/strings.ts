@@ -526,6 +526,25 @@ export const strings = {
     emptyArchive: "비어 있는 압축 파일입니다.",
     link: "(링크)",
     more: "더 보기",
+    array: "배열 고르기",
+    shape: "모양",
+    cOrder: "C 순서",
+    fortranOrder: "포트란 순서",
+    values: "배열 값",
+    slice: (at: string) => `첫 2차원 조각 ${at}`,
+    tableOf: (rows: number, columns: number, shownRows: number, shownColumns: number) =>
+      `${rows.toLocaleString()}행 × ${columns.toLocaleString()}열` +
+      (shownRows < rows || shownColumns < columns ? ` 가운데 처음 ${shownRows}행 × ${shownColumns}열` : ""),
+    short: "읽지 못한 값은 …로 보입니다. 파일이 도중에 끝났거나 값이 너무 뒤에 있습니다.",
+    emptyArray: "값이 없는 배열입니다.",
+    noArrays: "안에 배열이 없습니다.",
+    arraysCut: (n: number) => `배열이 많아 처음 ${n.toLocaleString()}개만 보입니다.`,
+    hidden: {
+      object: "객체(object) 배열은 값을 보여 줄 수 없습니다. 파이썬에서 열어 주세요.",
+      structured: "구조체 배열은 값을 보여 줄 수 없습니다.",
+      other: "이 자료형은 값을 보여 줄 수 없습니다.",
+      broken: "이 배열은 읽을 수 없습니다.",
+    },
   },
   previewsEn: {
     reading: "Reading the file…",
@@ -537,6 +556,25 @@ export const strings = {
     emptyArchive: "The archive is empty.",
     link: "(link)",
     more: "Show more",
+    array: "Array",
+    shape: "shape",
+    cOrder: "C order",
+    fortranOrder: "Fortran order",
+    values: "Array values",
+    slice: (at: string) => `First 2-D slice ${at}`,
+    tableOf: (rows: number, columns: number, shownRows: number, shownColumns: number) =>
+      `${rows.toLocaleString()} rows × ${columns.toLocaleString()} columns` +
+      (shownRows < rows || shownColumns < columns ? `, the first ${shownRows} × ${shownColumns} shown` : ""),
+    short: "Values that could not be read show as …: the file ends before them, or they are too far in.",
+    emptyArray: "The array has no values.",
+    noArrays: "There are no arrays inside.",
+    arraysCut: (n: number) => `Only the first ${n.toLocaleString()} arrays are listed.`,
+    hidden: {
+      object: "The values of an object array cannot be shown. Open it in Python.",
+      structured: "The values of a structured array cannot be shown.",
+      other: "The values of this type cannot be shown.",
+      broken: "This array cannot be read.",
+    },
   },
   files: {
     title: "파일",
