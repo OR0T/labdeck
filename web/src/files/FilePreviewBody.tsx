@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import Markdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import Markdown from "react-markdown";
 import { keyed, withKey } from "../api";
 import { strings } from "../strings";
 import { baseName, contentUrl, extensionOf, fileSize, viewAs, type ViewKind } from "./format";
 import { isHighlightable, parseCsv, tokenizeCode } from "./preview";
 import { putAway } from "../shell/seen";
+import { MD_PLUGINS, SAFE_MD_COMPONENTS, sandboxHtml } from "./safeRender";
 import { later } from "../later";
 import "../session/conversation.css";
 
@@ -16,6 +16,7 @@ const GdsView = later(() => import("./gds/GdsView"), loading);
 const OfficeView = later(() => import("./office/OfficeView"), loading);
 const ArchiveView = later(() => import("./previews/ArchiveView"), loading);
 const NpyView = later(() => import("./previews/NpyView"), loading);
+const NotebookView = later(() => import("./previews/NotebookView"), loading);
 export const ZoomButtons = later(async () => ({ default: (await import("../pdf/PdfPages")).ZoomButtons }));
 
 const t = strings.files;
@@ -23,41 +24,6 @@ const PIECE = 256 * 1024;
 const RICH_LIMIT = 2 * 1024 * 1024;
 export const EDIT_LIMIT = 2 * 1024 * 1024;
 const HIGHLIGHT_LIMIT = 250 * 1024;
-
-const MD_PLUGINS = [remarkGfm];
-
-const SAFE_MD_COMPONENTS: Components = {
-  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
-  // Never fire network requests to external servers, other localhost ports, or /api/* from untrusted Markdown files.
-  img: ({ node: _node, src, alt }) => {
-    if (typeof src === "string" && /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(src)) {
-      return <img src={src} alt={alt ?? ""} />;
-    }
-    return <span className="md-img-blocked">{alt ? `[${alt}]` : "[image]"}</span>;
-  },
-  table: ({ node: _node, ...props }) => (
-    <div className="md-table">
-      <table {...props} />
-    </div>
-  ),
-};
-
-const HTML_PREVIEW_CSP =
-  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">`;
-
-/** Injects a strict CSP meta tag into untrusted HTML preview content so sandboxed iframes make zero network requests. */
-export function sandboxHtml(raw: string): string {
-  if (/<head[\s>]/i.test(raw)) {
-    return raw.replace(/<head([^>]*)>/i, `<head$1>${HTML_PREVIEW_CSP}`);
-  }
-  if (/<html[\s>]/i.test(raw)) {
-    return raw.replace(/<html([^>]*)>/i, `<html$1><head>${HTML_PREVIEW_CSP}</head>`);
-  }
-  if (/^\s*<!doctype[^>]*>/i.test(raw)) {
-    return raw.replace(/^(\s*<!doctype[^>]*>)/i, `$1<head>${HTML_PREVIEW_CSP}</head>`);
-  }
-  return `<head>${HTML_PREVIEW_CSP}</head>${raw}`;
-}
 
 interface TextData {
   start: number;
@@ -666,6 +632,7 @@ const VIEWERS: Record<ViewKind, ComponentType<ViewerProps>> = {
   oldOffice: ({ path }) => <OfficeView path={path} old />,
   archive: ({ path }) => <ArchiveView path={path} />,
   numpy: ({ path }) => <NpyView path={path} />,
+  notebook: (props) => <NotebookView path={props.path} original={<AnyText {...props} />} />,
   csv: AnyText,
   text: AnyText,
 };

@@ -1,0 +1,59 @@
+.nb-cells {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px max(12px, var(--side-right)) 32px max(12px, var(--side-left));
+  -webkit-overflow-scrolling: touch;
+}
+.nb-cell {
+  max-width: 860px;
+  margin: 0 auto 16px;
+}
+.nb-count {
+  font-size: 11px;
+  color: var(--muted);
+}
+.nb-code,
+.nb-output {
+  margin: 2px 0 6px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  font-family: var(--font-term);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.nb-code {
+  background: var(--well);
+  white-space: pre;
+}
+.nb-output {
+  max-height: 420px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.nb-error {
+  background: var(--bad-bg);
+  color: var(--bad-ink);
+}
+.nb-picture {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 4px 0;
+  /* Plots are often drawn for a white page. */
+  background: #fff;
+}
+.nb-frame {
+  display: block;
+  width: 100%;
+  height: 260px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.nb-note {
+  margin: 2px 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}

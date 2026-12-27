@@ -37,6 +37,7 @@ Quick Look and the file view show these, and the arrow keys step through a folde
 | `doc`, `ppt`, `xls`, `xlsb`, `hwp` and their templates | Download only | |
 | Archives (`zip`, `jar`, `whl`, `tar`, `tar.gz`, `tgz`) | The list of what is inside, as folders, with sizes and dates. Nothing is unpacked | 20,000 entries. A `tar.gz` is read up to 1 GiB unpacked, and any archive for 10 seconds. `xz`, `zst`, `bz2`, `7z` and `rar` are download only |
 | NumPy (`npy`, `npz`) | The type, shape and order of an array and its first values as a table; of an array of more than two dimensions, its first 2-D slice. Nothing is unpickled | 100 rows by 50 columns, 1,000 arrays of a `npz`. Values of object and structured arrays are not shown |
+| Jupyter notebooks (`ipynb`, format 4 and 3) | Cells in order: Markdown, code, and outputs as text, errors and PNG or JPEG pictures. Nothing runs; HTML and SVG output shows as its plain text, or in a frame that runs no scripts | Up to 8 MiB; a larger or broken notebook shows in the JSON or text viewer. An output is cut after 100,000 characters, and at most 30 frames are drawn |
 
 Text files up to 2 MiB can be edited in place, in UTF-8 or CP949. labdeck does not save over a file that changed on disk without asking. Symbolic links and `.gz` files cannot be edited. UTF-16 files are not shown.
 

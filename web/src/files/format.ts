@@ -27,7 +27,7 @@ export const join = (folder: string, name: string) => (folder.endsWith("/") ? `$
 export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
-export type ViewKind = "image" | "pdf" | "markdown" | "csv" | "html" | "video" | "audio" | "gds" | "office" | "oldOffice" | "archive" | "numpy" | "text";
+export type ViewKind = "image" | "pdf" | "markdown" | "csv" | "html" | "video" | "audio" | "gds" | "office" | "oldOffice" | "archive" | "numpy" | "notebook" | "text";
 
 const KINDS: Record<string, ViewKind> = {
   png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", svg: "image",
@@ -45,6 +45,7 @@ const KINDS: Record<string, ViewKind> = {
   xlt: "oldOffice", xlsb: "oldOffice", hwp: "oldOffice", hwt: "oldOffice",
   zip: "archive", jar: "archive", whl: "archive", tar: "archive", tgz: "archive", "tar.gz": "archive",
   npy: "numpy", npz: "numpy",
+  ipynb: "notebook",
 };
 
 /** Which viewer a file gets. "text" is also the first try for anything unknown; the server says if it is not text. */
