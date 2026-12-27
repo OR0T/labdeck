@@ -502,7 +502,7 @@
 .composer-field {
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: 4px;
   border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   border-radius: 28px;
   background: var(--surface);
@@ -539,11 +539,11 @@
 .composer-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
 }
 .composer-bar .composer-mode {
   min-height: 36px;
-  padding: 0 10px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--radius-pill);
   background: none;
@@ -690,7 +690,7 @@
 }
 .menu-title {
   font-weight: 700;
-  font-size: 16px;
+  font-size: 17px;
   overflow-wrap: anywhere;
 }
 .menu-choices {
@@ -741,6 +741,7 @@
   min-width: 0;
 }
 .menu-label {
+  font-size: 16px;
   font-weight: 700;
   overflow-wrap: anywhere;
 }

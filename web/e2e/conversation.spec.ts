@@ -401,3 +401,13 @@ test("an answer stands on the page with no box round it, as wide as the column",
   expect(look).toEqual({ ground: "rgba(0, 0, 0, 0)", size: "17px", short: 0 });
   await expect(page.getByText("사용자 응답 대기 중")).toHaveCount(0);
 });
+
+test("the pill keeps room for the text with stop and the longest mode beside it", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), say.assistant("작업 중입니다."));
+  await page.route("**/api/panes/*/mode", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ mode: "accept" }) }));
+  await open(lab, page);
+  await expect(page.getByRole("button", { name: "중단" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /모드 바꾸기/ })).toHaveText("수정 허용");
+  expect((await box(page).boundingBox())!.width).toBeGreaterThanOrEqual(140);
+  expect((await page.getByTestId("composer-field").boundingBox())!.height).toBeLessThanOrEqual(58);
+});
