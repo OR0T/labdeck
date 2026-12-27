@@ -6,6 +6,7 @@ import "@fontsource/gothic-a1/800.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./tokens.css";
+import { startAhead } from "./ahead";
 import { App } from "./App";
 import { keepBackspace } from "./backspace";
 import { followDevice } from "./theme";
@@ -15,6 +16,7 @@ if ((navigator as { standalone?: boolean }).standalone) document.documentElement
 
 followDevice();
 keepBackspace();
+startAhead();
 
 // A page opened before labdeck was updated asks for parts of the app that the update replaced,
 // and Vite says so with this event. The page loads the app as it is now, once for each version
