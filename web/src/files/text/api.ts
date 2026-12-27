@@ -29,6 +29,8 @@ export interface Opened {
   gz: boolean;
   cut: boolean;
   symlink: boolean;
+  /** The content says it is the result of an LVS or DRC run. */
+  report?: string | null;
 }
 
 export interface Page {
@@ -84,7 +86,8 @@ export function textUrl(what: string, path: string, params: Params = {}): string
     if (value === undefined || value === false) continue;
     query.set(name, value === true ? "1" : String(value));
   }
-  return `/api/files/text/${what}?${query}`;
+  // A whole address stands for itself: what is not asked under text/.
+  return `${what.startsWith("/") ? what : `/api/files/text/${what}`}?${query}`;
 }
 
 async function request(what: string, path: string, params: Params, signal?: AbortSignal): Promise<Response> {

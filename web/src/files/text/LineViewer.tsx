@@ -25,6 +25,8 @@ export interface LineViewerProps {
   opened: Opened;
   /** A log opens at its end; other files at their start. */
   start: "start" | "end";
+  /** A byte of the line to open at, instead of an end. */
+  at?: number;
   /** Draws a line's text in place of the usual colours. */
   render?: (line: Line) => ReactNode;
   header?: ReactNode;
@@ -43,7 +45,7 @@ interface Jsonish {
 
 const percent = (part: number, whole: number) => Math.min(99, Math.floor((part / Math.max(1, whole)) * 100));
 
-export function LineViewer({ path, opened, start, render, header, onPick, onEdit, extra }: LineViewerProps) {
+export function LineViewer({ path, opened, start, at: place, render, header, onPick, onEdit, extra }: LineViewerProps) {
   const isLog = opened.kind === "log" || opened.kind === "text";
   const [held, setHeld] = useState<Held>(empty);
   const [ready, setReady] = useState(false);
@@ -161,12 +163,17 @@ export function LineViewer({ path, opened, start, render, header, onPick, onEdit
   );
 
   useEffect(() => {
-    void load(start, null);
+    void load(place ?? start, null).then((done) => {
+      if (!done || place === undefined) return;
+      const line = now.current.lines.find((l) => l.e > place);
+      setHit(line ?? null);
+      if (line) aim(line.o);
+    });
     return () => {
       giveUp();
       work.current?.abort();
     };
-  }, [load, start]);
+  }, [load, start, place]);
 
   const need = useCallback(
     (side: "before" | "after") => {

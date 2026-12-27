@@ -38,6 +38,7 @@ Quick Look and the file view show these, and the arrow keys step through a folde
 | Archives (`zip`, `jar`, `whl`, `tar`, `tar.gz`, `tgz`) | The list of what is inside, as folders, with sizes and dates. Nothing is unpacked | 20,000 entries. A `tar.gz` is read up to 1 GiB unpacked, and any archive for 10 seconds. `xz`, `zst`, `bz2`, `7z` and `rar` are download only |
 | NumPy (`npy`, `npz`) | The type, shape and order of an array and its first values as a table; of an array of more than two dimensions, its first 2-D slice. Nothing is unpickled | 100 rows by 50 columns, 1,000 arrays of a `npz`. Values of object and structured arrays are not shown |
 | Jupyter notebooks (`ipynb`, format 4 and 3) | Cells in order: Markdown, code, and outputs as text, errors and PNG or JPEG pictures. Nothing runs; HTML and SVG output shows as its plain text, or in a frame that runs no scripts | Up to 8 MiB; a larger or broken notebook shows in the JSON or text viewer. An output is cut after 100,000 characters, and at most 30 frames are drawn |
+| LVS and DRC results, told by their content: Calibre LVS report, DRC summary report and ASCII results database, KLayout `.lyrdb`, Netgen LVS output | Passed, failed or unknown, then what failed, the most first. Each item opens its line in the text | See below |
 
 Text files up to 2 MiB can be edited in place, in UTF-8 or CP949. labdeck does not save over a file that changed on disk without asking. Symbolic links and `.gz` files cannot be edited. UTF-16 files are not shown.
 
@@ -51,6 +52,12 @@ labdeck picks the viewer from what the file holds and then from its name. Only t
 - **JSON** up to 8 MiB shows as a folding tree, larger files as lines. A **JSON Lines** record opens as a tree up to 512 KiB.
 - A very long line is cut at 4 KiB, with the number of bytes left out.
 - A `.gz` file is unpacked first, up to 1 GiB of its contents, and cannot be followed.
+
+### LVS and DRC results
+
+- "Passed" is shown only when the whole file was read, nothing in it says otherwise, and it shows a pass: the Calibre LVS banner says CORRECT, the DRC summary's total is 0 with every rule run, or Netgen's final result is a unique match. The Calibre results database and `.lyrdb` hold no verdict: with no violation in them they show as unknown. A file that was cut off, is still being written or cannot be read with certainty shows as unknown.
+- A Calibre DRC results database has no line that says the run is whole, so it never shows as passed. Look at the summary report.
+- A file is read for up to 20 seconds, and lines are looked at up to 4 KiB. Up to 1,000 items are listed. The original text is one button away.
 
 ### Layouts (GDSII)
 
