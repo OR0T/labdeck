@@ -25,16 +25,10 @@ export const SAFE_MD_COMPONENTS: Components = {
 export const HTML_PREVIEW_CSP =
   `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;">`;
 
-/** Injects a strict CSP meta tag into untrusted HTML preview content so sandboxed iframes make zero network requests. */
+/** The page with a strict policy, so that its frame asks nothing of the network. It stands behind the
+ *  doctype, or first of all: a browser takes what is there into the head, while a `<head>` found by
+ *  searching may be one inside a comment. */
 export function sandboxHtml(raw: string): string {
-  if (/<head[\s>]/i.test(raw)) {
-    return raw.replace(/<head([^>]*)>/i, `<head$1>${HTML_PREVIEW_CSP}`);
-  }
-  if (/<html[\s>]/i.test(raw)) {
-    return raw.replace(/<html([^>]*)>/i, `<html$1><head>${HTML_PREVIEW_CSP}</head>`);
-  }
-  if (/^\s*<!doctype[^>]*>/i.test(raw)) {
-    return raw.replace(/^(\s*<!doctype[^>]*>)/i, `$1<head>${HTML_PREVIEW_CSP}</head>`);
-  }
-  return `<head>${HTML_PREVIEW_CSP}</head>${raw}`;
+  const start = /^(?:\s|<!--(?!-?>)(?:(?!--!?>)[^])*--!?>)*<!doctype[^>]*>/i.exec(raw)?.[0] ?? "";
+  return start + HTML_PREVIEW_CSP + raw.slice(start.length);
 }
