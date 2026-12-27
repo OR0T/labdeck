@@ -12,7 +12,7 @@ use crate::events::Hub;
 use crate::tmux::Tmux;
 use crate::store::Store;
 use crate::term::Registry;
-use crate::{api, assets, events, guard, term};
+use crate::{api, assets, events, guard, packed, term};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -153,6 +153,7 @@ pub fn build(state: AppState) -> Router {
         .route("/ws/events", get(events::socket))
         .route("/ws/term", get(term::socket))
         .fallback(assets::serve)
+        .layer(middleware::from_fn(packed::answers))
         .layer(middleware::from_fn_with_state(state.clone(), guard::check))
         // Outside the guard: a relay name is not one of the app's own, and answers for itself.
         .layer(middleware::from_fn_with_state(state.clone(), crate::relay::route))
