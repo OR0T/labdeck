@@ -143,8 +143,9 @@ while True:
                 n = int(key) - 1
                 if under:
                     ticks[tab].symmetric_difference_update({n})
-                elif n == field:
+                elif n == field and not texts[tab]:
                     at = field
                 else:
-                    done(options[n])
+                    # A field with a text in it is taken by its number as any choice is.
+                    done(texts[tab] if n == field else options[n])
         draw()
