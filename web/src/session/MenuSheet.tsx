@@ -9,6 +9,10 @@ import { currentHeights, enterSends } from "./enter";
 const t = strings.chat;
 /** How often the menu is read again while it waits: Claude Code may redraw it on its own. */
 const EVERY_MS = 2000;
+/** How long a menu that just came up takes no tap: a second tap meant for the one before must not answer it. */
+const SETTLE_MS = 400;
+/** The choice that hands in the answers of several questions. */
+const HAND_IN = "Submit answers";
 
 export interface Choice {
   number: number;
@@ -17,6 +21,8 @@ export interface Choice {
   checked?: boolean;
   /** "Type something else": it is answered with a text. */
   typed: boolean;
+  /** What a question was answered with before it was left. */
+  chosen?: boolean;
 }
 
 export interface Menu {
@@ -26,7 +32,11 @@ export interface Menu {
   next: boolean;
   /** What `next` does is hand the answer in. */
   last: boolean;
+  /** A question's: which of how many is shown, from 1; one past them where they are handed in. */
+  ask?: { at: number; of: number; answered: boolean };
 }
+
+type Answer = { number: number; label: string; text?: string } | { next: true } | { close: true } | { go: "back" | "forward" | "skip" };
 
 /** An answer being written, and the question it is for. */
 interface Draft {
@@ -67,7 +77,17 @@ export function MenuSheet({ pane, onOpenTerminal }: Props) {
     return () => clearInterval(timer);
   }, [read, seen]);
 
-  async function take(shown: Menu, answer: { number: number; label: string; text?: string } | { next: true }) {
+  // Which menu this is: a tick, or the mark on a tab, does not make it another.
+  const which = menu ? JSON.stringify([menu.title, menu.context.map((line) => line.replaceAll(" ✔", ""))]) : "";
+  const [settled, setSettled] = useState("");
+  useEffect(() => {
+    if (!which) return;
+    const timer = setTimeout(() => setSettled(which), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [which]);
+  const held = busy || settled !== which;
+
+  async function take(shown: Menu, answer: Answer) {
     // What it is an answer to: another prompt may be on the screen by now.
     const body = { title: shown.title, context: shown.context, ...answer };
     setBusy(true);
@@ -76,6 +96,7 @@ export function MenuSheet({ pane, onOpenTerminal }: Props) {
       const after = await api.post<{ menu: Menu | null }>(url, body);
       setMenu(after.menu);
       if ("text" in body) write(null);
+      return after.menu;
     } catch (error) {
       // The screen changed since it was read: show what is there now.
       setNote(error instanceof ApiError ? error.message : t.menuFailed);
@@ -85,98 +106,157 @@ export function MenuSheet({ pane, onOpenTerminal }: Props) {
     }
   }
 
-  const writing = menu && draft?.title === menu.title ? draft.text : null;
-  function answer(choice: Choice) {
-    if (menu && !busy && writing?.trim()) void take(menu, { number: choice.number, label: choice.label, text: writing });
+  const ask = menu?.ask;
+  const several = !!ask && ask.of > 1;
+  // Where the answers of several questions are handed in.
+  const handIn = ask && ask.at > ask.of ? menu.choices.find((choice) => choice.label === HAND_IN) : undefined;
+  const choices = handIn ? [] : (menu?.choices ?? []);
+  const typed = choices.find((choice) => choice.typed);
+  const writing = menu && draft?.title === menu.title ? draft.text : "";
+  const written = !!typed && !!writing.trim();
+  const ticked = choices.some((choice) => choice.checked || choice.chosen);
+  /** What a question says about itself on the screen stands in the head of the card. */
+  const lines = menu ? (handIn ? [...menu.context.slice(1), menu.title] : ask ? menu.context.slice(1) : menu.context) : [];
+  const skips = several && !handIn && ask.at <= ask.of && !ask.answered && !ticked;
+  /** The button on the right does in the terminal what its name says, or it is not there. */
+  const submits = !!menu && (!!handIn || menu.next || !!typed);
+  const submitName = handIn || (menu?.next ? menu.last : !several) ? t.menuSubmit : t.menuNext;
+  const ready = !!handIn || written || (!!menu?.next && ticked);
+
+  function put(shown: Menu) {
+    return take(shown, { number: typed!.number, label: typed!.label, text: writing });
   }
-  function onKey(event: KeyboardEvent<HTMLTextAreaElement>, choice: Choice) {
+  async function submit() {
+    if (!menu || held || !ready) return;
+    if (handIn) return void take(menu, { number: handIn.number, label: handIn.label });
+    if (!written) return void take(menu, { next: true });
+    const after = await put(menu);
+    // Among check boxes the text is one more tick, which is then handed on as the others are.
+    if (menu.next && after?.next) await take(after, { next: true });
+  }
+  function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.shiftKey || !enterSends(wide, currentHeights())) return;
     // While a Hangul syllable is being composed, Enter only finishes it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    answer(choice);
+    // Among check boxes Enter only puts the text in: others may still be ticked.
+    if (menu && written && !held) void put(menu);
   }
+
+  const title = menu && <div className="menu-title">{handIn ? t.menuReview : menu.title}</div>;
+  const context = lines.length > 0 && (
+    <div className="menu-context">
+      {lines.map((line, index) => (
+        <div key={index}>{line}</div>
+      ))}
+    </div>
+  );
 
   return (
     <div className="composer menu" role="group" aria-label={t.menuLabel}>
-      {menu && (
-        <>
-          {menu.context.length > 0 && (
-            <div className="menu-context">
-              {menu.context.map((line, index) => (
-                <div key={index}>{line}</div>
-              ))}
-            </div>
-          )}
-          <div className="menu-title">{menu.title}</div>
-          <div className="menu-choices">
-            {menu.choices.map((choice) => choice.typed ? (
-              <div key={choice.number} className="menu-write">
-                <button
-                  type="button"
-                  className="menu-choice"
-                  disabled={busy}
-                  aria-expanded={writing !== null}
-                  onClick={() => {
-                    // What is written is not thrown away by a second tap.
-                    if (!writing) write(writing === null ? { title: menu.title, text: "" } : null);
-                  }}
-                >
-                  <span className="menu-label">{t.menuWrite}</span>
-                </button>
-                {writing !== null && (
-                  <div className="menu-field">
-                    <textarea
-                      autoFocus
-                      rows={2}
-                      maxLength={10_000}
-                      aria-label={t.menuAnswer}
-                      value={writing}
-                      readOnly={busy}
-                      onChange={(event) => write({ title: menu.title, text: event.target.value })}
-                      onKeyDown={(event) => onKey(event, choice)}
-                    />
-                    <button type="button" className="btn primary" disabled={busy || !writing.trim()} onClick={() => answer(choice)}>
-                      {choice.checked === undefined ? t.menuSubmit : t.menuPut}
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <button
-                key={choice.number}
-                type="button"
-                className="menu-choice"
-                disabled={busy}
-                {...(choice.checked === undefined ? {} : { role: "checkbox", "aria-checked": choice.checked })}
-                onClick={() => void take(menu, { number: choice.number, label: choice.label })}
-              >
-                {choice.checked !== undefined && <span className="menu-box" aria-hidden="true">{choice.checked ? "✓" : ""}</span>}
-                <span className="menu-text">
-                  <span className="menu-label">{choice.label}</span>
-                  {choice.hint && choice.hint !== choice.label && <span className="menu-hint">{choice.hint}</span>}
-                </span>
+      <div className="menu-card">
+        {menu && (
+          <>
+            <div className="menu-head">
+              {several && (
+                <div className="menu-pages">
+                  <button type="button" aria-label={t.menuBack} disabled={held || ask.at <= 1} onClick={() => void take(menu, { go: "back" })}>
+                    <Sign d="M14 6l-6 6 6 6" />
+                  </button>
+                  {!handIn && <span>{t.menuCount(ask.of, ask.at)}</span>}
+                  <button type="button" aria-label={t.menuForward} disabled={held || ask.at > ask.of} onClick={() => void take(menu, { go: "forward" })}>
+                    <Sign d="M10 6l6 6-6 6" />
+                  </button>
+                </div>
+              )}
+              <button type="button" className="menu-close" aria-label={t.menuClose} title={t.menuClose} disabled={held} onClick={() => void take(menu, { close: true })}>
+                <Sign d="M6 6l12 12M18 6L6 18" />
               </button>
-            ))}
+            </div>
+            <div className="menu-body">
+              {ask ? title : context}
+              {ask ? context : title}
+              <div className="menu-choices">
+                {choices.map((choice) => choice.typed ? (
+                  <div key={choice.number} className="menu-write">
+                    {choice.checked !== undefined && <Tick on={written} />}
+                    <div className="menu-field" data-value={writing}>
+                      <textarea
+                        rows={1}
+                        maxLength={10_000}
+                        aria-label={t.menuAnswer}
+                        // Under a plan it says what the text is for.
+                        placeholder={choice.label.startsWith("Type something") ? t.menuWrite : choice.label}
+                        value={writing}
+                        readOnly={busy}
+                        onChange={(event) => write({ title: menu.title, text: event.target.value })}
+                        onKeyDown={onKey}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    key={choice.number}
+                    type="button"
+                    className="menu-choice"
+                    disabled={held}
+                    {...(choice.checked === undefined ? {} : { role: "checkbox", "aria-checked": choice.checked })}
+                    {...(choice.chosen ? { "aria-current": true } : {})}
+                    onClick={() => void take(menu, { number: choice.number, label: choice.label })}
+                  >
+                    {choice.checked !== undefined && <Tick on={choice.checked} />}
+                    <span className="menu-text">
+                      <span className="menu-label">{choice.label}</span>
+                      {choice.hint && choice.hint !== choice.label && <span className="menu-hint">{choice.hint}</span>}
+                    </span>
+                    {choice.chosen && <Sign d="M5 13l4 4 10-10" />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+        {!menu && <div className="menu-waiting">{t.waitingNote}</div>}
+        {note && (
+          <div className="notice bad" role="alert">
+            {note}
           </div>
-          {menu.next && (
-            <button type="button" className="btn primary menu-next" disabled={busy} onClick={() => void take(menu, { next: true })}>
-              {menu.last ? t.menuSubmit : t.menuNext}
-            </button>
-          )}
-        </>
-      )}
-      {note && (
-        <div className="notice bad" role="alert">
-          {note}
-        </div>
-      )}
-      <div className="menu-foot">
-        <span>{menu ? "" : t.waitingNote}</span>
-        <button className="btn" onClick={onOpenTerminal}>
+        )}
+        {(skips || submits) && (
+          <div className="menu-actions">
+            {skips && (
+              <button type="button" className="menu-skip" disabled={held} onClick={() => void take(menu!, { go: "skip" })}>
+                {t.menuSkip}
+              </button>
+            )}
+            {submits && (
+              <button type="button" className="menu-submit" disabled={held || !ready} onClick={() => void submit()}>
+                {submitName}
+              </button>
+            )}
+          </div>
+        )}
+        <button type="button" className="menu-terminal" onClick={onOpenTerminal}>
           {t.answerInTerminal}
         </button>
       </div>
     </div>
+  );
+}
+
+function Sign({ d }: { d: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** A check box of a question, round as in the app. */
+function Tick({ on }: { on: boolean }) {
+  return (
+    <span className="menu-box" data-on={on} aria-hidden="true">
+      {on && <Sign d="M5 13l4 4 10-10" />}
+    </span>
   );
 }

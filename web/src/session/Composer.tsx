@@ -66,7 +66,8 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
     const line = parseFloat(style.lineHeight);
     const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
     el.style.height = `${Math.min(el.scrollHeight, line * MAX_LINES + padding)}px`;
-  }, [text, state]);
+    // The mode's button takes from the text's width.
+  }, [text, state, mode]);
 
   // Asked for once per pane, the first time a slash is typed.
   const commands = useRef<Promise<SlashCommand[]> | null>(null);
@@ -177,7 +178,17 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
           ))}
         </div>
       )}
+      {attaching && (
+        <span className="composer-note" role="status">
+          {t.attaching(attaching)}
+        </span>
+      )}
       <div className="composer-field" data-testid="composer-field">
+        <button className="composer-icon" aria-label={t.attach} disabled={!!attaching} onClick={() => picker.current?.click()}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
         <textarea
           ref={box}
           rows={1}
@@ -192,24 +203,14 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
           onBlur={() => setTimeout(() => setOffer(null), 150)}
         />
         <div className="composer-bar">
-          <button className="composer-icon" aria-label={t.attach} disabled={!!attaching} onClick={() => picker.current?.click()}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </button>
           {mode && t.modes[mode] ? (
             <button className="composer-mode" data-mode={mode} aria-label={t.modeNow(t.modes[mode])} onClick={() => key_("shift-tab")}>
-              {t.modeShort} · {t.modes[mode]}
+              {t.modeChips[mode]}
             </button>
           ) : (
-            <button className="composer-mode" onClick={() => key_("shift-tab")}>
-              {t.mode}
+            <button className="composer-mode" aria-label={t.mode} onClick={() => key_("shift-tab")}>
+              {t.modeShort}
             </button>
-          )}
-          {attaching && (
-            <span className="composer-note ellipsis" role="status">
-              {t.attaching(attaching)}
-            </span>
           )}
           <input ref={picker} className="visually-hidden" type="file" multiple aria-label={t.attachLabel} onChange={attach} />
           {/* Esc, while Claude works: as in the terminal, it stops the turn. */}
