@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useEvents } from "../events-context";
 import { readPref, removePref, writePref } from "../prefs";
+import { nameNow } from "../session/renamed";
 import { chosen, SessionPanel, type Target } from "../session/SessionPanel";
 import { strings } from "../strings";
 import "./split.css";
@@ -27,7 +28,8 @@ export function Split({ target, onChange }: { target: Target; onChange: (next: T
   const frame = useRef<HTMLDivElement>(null);
   const [ratio, setRatio] = useState(() => readPref("split.ratio", 0.5));
   const [width, setWidth] = useState(0);
-  const beside = parseBeside(params.get("r"));
+  const asked = parseBeside(params.get("r"));
+  const beside = asked && { ...asked, session: nameNow(snapshot, asked.session) };
 
   function setBeside(next: Target | null) {
     const query = new URLSearchParams(params);

@@ -210,6 +210,12 @@ export function useRowReorder({ count, measure, gap, onCommit, onDragChange, ign
 
 const ORDER_EVENT = "labdeck:tab-order-changed";
 
+/** Keeps an order and tells every open window. */
+export function saveOrder(prefKey: string, next: string[]) {
+  writePref(prefKey, next);
+  window.dispatchEvent(new CustomEvent(ORDER_EVENT, { detail: prefKey }));
+}
+
 /** Persists a custom tab key order in localStorage and synchronises across open windows. */
 export function useSavedOrder(prefKey: string): [string[], (next: string[]) => void] {
   const [order, setOrder] = useState<string[]>(() => readPref<string[]>(prefKey, []));
@@ -223,9 +229,8 @@ export function useSavedOrder(prefKey: string): [string[], (next: string[]) => v
   }, [prefKey]);
   const save = useCallback(
     (next: string[]) => {
-      writePref(prefKey, next);
       setOrder(next);
-      window.dispatchEvent(new CustomEvent(ORDER_EVENT, { detail: prefKey }));
+      saveOrder(prefKey, next);
     },
     [prefKey],
   );

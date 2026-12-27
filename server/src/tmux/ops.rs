@@ -22,6 +22,17 @@ pub async fn new_session(tmux: &Tmux, name: &str, path: &str) -> Result<SessionI
     out.trim().parse().map_err(super::TmuxError::Failed)
 }
 
+/// tmux reads names and folders as formats, where `#` begins something, and takes a `;` at the
+/// end of a word for the end of the command.
+pub fn plain(text: &str) -> String {
+    let text = text.replace('#', "##");
+    text.strip_suffix(';').map(|rest| format!("{rest}\\;")).unwrap_or(text)
+}
+
+pub async fn rename_session(tmux: &Tmux, session: &SessionId, name: &str) -> Result<()> {
+    tmux.run(&["rename-session", "-t", session.as_str(), "--", &plain(name)]).await.map(drop)
+}
+
 pub async fn kill_session(tmux: &Tmux, session: &SessionId) -> Result<()> {
     tmux.run(&["kill-session", "-t", session.as_str()]).await.map(drop)
 }

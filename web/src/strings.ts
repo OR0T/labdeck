@@ -157,6 +157,8 @@ export const strings = {
     newWindow: "새 window",
     rename: "이름 바꾸기",
     windowName: "window 이름",
+    renameSession: "세션 이름 바꾸기",
+    sessionName: "세션 이름",
     close: "닫기",
     closeAsk: (name: string) => `window "${name}"을(를) 닫을까요? 안에서 돌던 프로그램도 끝납니다.`,
     remove: "세션 삭제",
