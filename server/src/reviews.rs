@@ -20,7 +20,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::Config;
-use crate::machine::processes;
+use crate::machine::processes::{self, Process};
 use crate::tools::{at, fill, List, Tool};
 
 const ASK_WAIT: Duration = Duration::from_secs(2);
@@ -103,27 +103,27 @@ fn listening_all(proc_dir: &Path) -> Vec<(u64, u16, u32)> {
         .collect()
 }
 
-/// The user's listening loopback sockets: inode to port.
-fn listening(proc_dir: &Path, me: u32) -> HashMap<u64, u16> {
-    listening_all(proc_dir).into_iter().filter(|(_, _, uid)| *uid == me).map(|(inode, port, _)| (inode, port)).collect()
+/// Every process that runs under a tool's name, whoever's it is.
+fn running(config: &Config, tools: &[Tool]) -> Vec<Process> {
+    processes::named(&config.proc_dir, |comm| tools.iter().any(|tool| tool.commands.iter().any(|name| name == comm)))
 }
 
 /// The ports where a review page of another account's may be: for each account but the
 /// user's that runs a tool with a list, each of its listening loopback ports, with the tool
 /// and the account. Whether a page is there, and shared, is learned only by asking.
-fn others(config: &Config, tools: &[Tool]) -> Vec<(usize, u16, u32)> {
+fn others(tools: &[Tool], running: &[Process], sockets: &[(u64, u16, u32)]) -> Vec<(usize, u16, u32)> {
     // SAFETY: getuid has no preconditions.
     let me = unsafe { libc::getuid() };
-    let mut running: Vec<(u32, usize)> = processes::read(&config.proc_dir)
-        .into_iter()
+    let mut running: Vec<(u32, usize)> = running
+        .iter()
         .filter(|process| process.uid != me)
         .filter_map(|process| Some((process.uid, tools.iter().position(|tool| tool.list.is_some() && tool.commands.contains(&process.comm))?)))
         .collect();
     running.sort_unstable();
     running.dedup();
-    let mut found: Vec<(usize, u16, u32)> = listening_all(&config.proc_dir)
-        .into_iter()
-        .flat_map(|(_, port, uid)| running.iter().filter(move |(runs, _)| *runs == uid).map(move |(_, tool)| (*tool, port, uid)))
+    let mut found: Vec<(usize, u16, u32)> = sockets
+        .iter()
+        .flat_map(|&(_, port, uid)| running.iter().filter(move |(runs, _)| *runs == uid).map(move |(_, tool)| (*tool, port, uid)))
         .collect();
     found.sort_by_key(|(tool, port, _)| (*port, *tool));
     found.dedup();
@@ -144,11 +144,15 @@ fn sockets_of(proc_dir: &Path, pid: u32) -> Vec<u64> {
 
 /// Which of the user's tools listen where, in port order: the tool's index and the port.
 pub fn find(config: &Config, tools: &[Tool]) -> Vec<(usize, u16)> {
+    mine(config, tools, &running(config, tools), &listening_all(&config.proc_dir))
+}
+
+fn mine(config: &Config, tools: &[Tool], running: &[Process], sockets: &[(u64, u16, u32)]) -> Vec<(usize, u16)> {
     // SAFETY: getuid has no preconditions.
     let me = unsafe { libc::getuid() };
-    let ports = listening(&config.proc_dir, me);
+    let ports: HashMap<u64, u16> = sockets.iter().filter(|(_, _, uid)| *uid == me).map(|(inode, port, _)| (*inode, *port)).collect();
     let mut found = Vec::new();
-    for process in processes::read(&config.proc_dir) {
+    for process in running {
         if process.uid != me {
             continue;
         }
@@ -372,7 +376,11 @@ pub async fn list(config: Arc<Config>, tools: Arc<Vec<Tool>>, projects: Arc<Proj
     let listed = tools.clone();
     let home = config.account.clone();
     let proc_dir = config.proc_dir.clone();
-    let (found, shared) = tokio::task::spawn_blocking(move || (find(&config, &listed), others(&config, &listed))).await.unwrap_or_default();
+    let looked = tokio::task::spawn_blocking(move || {
+        let (running, sockets) = (running(&config, &listed), listening_all(&config.proc_dir));
+        (mine(&config, &listed, &running, &sockets), others(&listed, &running, &sockets))
+    });
+    let (found, shared) = looked.await.unwrap_or_default();
     projects.0.lock().await.retain(|port, _| found.iter().any(|(_, found)| found == port) || shared.iter().any(|(_, found, _)| found == port));
     let mut asked: Vec<_> = found
         .iter()
