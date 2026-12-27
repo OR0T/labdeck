@@ -115,6 +115,9 @@ export function MenuSheet({ pane, onOpenTerminal }: Props) {
   const writing = menu && draft?.title === menu.title ? draft.text : "";
   const written = !!typed && !!writing.trim();
   const ticked = choices.some((choice) => choice.checked || choice.chosen);
+  // A question's last choice is the field for an own answer. With a text in it, closing would
+  // leave the text in Claude Code's message box.
+  const holds = !!ask && !handIn && menu.choices.at(-1)?.typed === false;
   /** What a question says about itself on the screen stands in the head of the card. */
   const lines = menu ? (handIn ? [...menu.context.slice(1), menu.title] : ask ? menu.context.slice(1) : menu.context) : [];
   const skips = several && !handIn && ask.at <= ask.of && !ask.answered && !ticked;
@@ -169,9 +172,11 @@ export function MenuSheet({ pane, onOpenTerminal }: Props) {
                   </button>
                 </div>
               )}
-              <button type="button" className="menu-close" aria-label={t.menuClose} title={t.menuClose} disabled={held} onClick={() => void take(menu, { close: true })}>
-                <Sign d="M6 6l12 12M18 6L6 18" />
-              </button>
+              {!holds && (
+                <button type="button" className="menu-close" aria-label={t.menuClose} title={t.menuClose} disabled={held} onClick={() => void take(menu, { close: true })}>
+                  <Sign d="M6 6l12 12M18 6L6 18" />
+                </button>
+              )}
             </div>
             <div className="menu-body">
               {ask ? title : context}
