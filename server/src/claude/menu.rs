@@ -616,11 +616,12 @@ mod tests {
             place(&mut menu, styled);
             menu.ask.map(|ask| (ask.at, ask.of, ask.answered))
         };
-        // As 2.1.358 draws them.
+        // As 2.1.358 draws them, and on a ground of its own as another theme may.
         let styled = |head: &str| TWO_QUESTIONS.replace("  Ask  Color   Toppings   Submit", head);
         assert_eq!(ask(TWO_QUESTIONS, &styled("  \x1b[1mAsk \x1b[7m Color \x1b[0m  Toppings   Submit")), Some((1, 2, false)));
         assert_eq!(ask(TWO_QUESTIONS, &styled("  \x1b[1mAsk  \x1b[0mColor  \x1b[1;7m Toppings \x1b[0m  Submit")), Some((2, 2, false)));
-        assert_eq!(ask(TWO_QUESTIONS, &styled("  \x1b[1mAsk  \x1b[0mColor   Toppings  \x1b[48;5;24m Submit \x1b[49m")), Some((3, 2, false)));
+        assert_eq!(ask(TWO_QUESTIONS, &styled("  \x1b[1mAsk  \x1b[0mColor   Toppings  \x1b[1;7m Submit \x1b[0m")), Some((3, 2, false)));
+        assert_eq!(ask(TWO_QUESTIONS, &styled("  \x1b[1mAsk  \x1b[0mColor  \x1b[48;5;24m Toppings \x1b[49m  Submit")), Some((2, 2, false)));
         assert_eq!(ask(TWO_QUESTIONS, TWO_QUESTIONS), None, "no tab stands out");
         let marked = CHECK_BOXES.replace("Color ✔   Toppings ✔   Submit", "Color ✔  \x1b[1;7m Toppings ✔ \x1b[0m  Submit");
         assert_eq!(ask(CHECK_BOXES, &marked), Some((2, 2, true)));

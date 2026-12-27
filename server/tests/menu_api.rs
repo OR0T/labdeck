@@ -328,3 +328,39 @@ async fn a_single_question_has_no_other_to_go_to() {
     }
     assert_eq!(keys(&log), "");
 }
+
+#[tokio::test]
+async fn a_form_with_an_own_answer_in_it_is_not_closed_from_here() {
+    // Claude Code puts such a text into its message box when the form is closed (seen with 2.1.358).
+    let w = world().await;
+    let (pane, log) = w.form_pane();
+    assert_eq!(w.answer(&pane, json!({"number": 3, "label": "Type something else", "text": "죽"})).await.status(), 200);
+    assert_eq!(w.menu(&pane).await["ask"]["at"], 2);
+    let refused = w.answer(&pane, json!({"close": true})).await;
+    assert_eq!(refused.status(), 409);
+    assert_eq!(refused.json::<Value>().await.unwrap()["error"], "own_answer");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(keys(&log), "");
+}
+
+#[tokio::test]
+async fn a_form_without_one_is_closed_from_any_question() {
+    let w = world().await;
+    let (pane, log) = w.form_pane();
+    assert_eq!(w.answer(&pane, json!({"go": "forward"})).await.status(), 200);
+    assert_eq!(w.answer(&pane, json!({"close": true})).await.status(), 200);
+    w.tmux.wait_for(&pane, "answered");
+    assert_eq!(keys(&log), "\"cancelled\"\n");
+}
+
+#[tokio::test]
+async fn a_text_left_in_the_field_keeps_the_question_open() {
+    let w = world().await;
+    let (pane, log) = w.question_pane("어느 쪽?", &["A", "B"], None);
+    w.tmux.run(&["send-keys", "-t", &pane, "3"]);
+    w.tmux.wait_for(&pane, "ctrl+g to edit");
+    w.tmux.run(&["send-keys", "-t", &pane, "-l", "쓰다 만 글"]);
+    w.tmux.wait_for(&pane, "쓰다 만 글");
+    assert_eq!(w.answer(&pane, json!({"close": true})).await.status(), 409);
+    assert_eq!(keys(&log), "");
+}
