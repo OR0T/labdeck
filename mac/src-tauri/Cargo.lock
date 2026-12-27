@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "labdeck-mac"
-version = "1.6.6"
+version = "1.6.7"
 dependencies = [
  "serde",
  "serde_json",
