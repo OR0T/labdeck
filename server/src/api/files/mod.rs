@@ -4,6 +4,7 @@
 //! Mistakes must be recoverable (trash, conflict checks, atomic replaces) and nothing
 //! served here may run as a script in this app's origin.
 
+mod archive;
 mod content;
 mod gds;
 mod info;
@@ -53,6 +54,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/files/office", get(office::model))
         .route("/api/files/office/rows", get(office::rows))
         .route("/api/files/office/media", get(office::media))
+        .route("/api/files/archive", get(archive::list))
         .route("/api/files/attach", post(attach).layer(DefaultBodyLimit::disable()))
         .route("/api/files/ticket", post(ticket))
         .route("/api/files/zip-ticket", post(zip::zip_ticket))

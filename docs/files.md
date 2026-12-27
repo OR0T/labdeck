@@ -35,6 +35,7 @@ Quick Look and the file view show these, and the arrow keys step through a folde
 | GDSII (`.gds`, `.gds2`, `.gdsii`, also gzipped) | Layout viewer | OASIS (`.oas`) is not drawn |
 | `docx`, `pptx`, `xlsx` (and their macro and template forms), `hwpx` | Read-only view | |
 | `doc`, `ppt`, `xls`, `xlsb`, `hwp` and their templates | Download only | |
+| Archives (`zip`, `jar`, `whl`, `tar`, `tar.gz`, `tgz`) | The list of what is inside, as folders, with sizes and dates. Nothing is unpacked | 20,000 entries. A `tar.gz` is read up to 1 GiB unpacked, and any archive for 10 seconds. `xz`, `zst`, `bz2`, `7z` and `rar` are download only |
 
 Text files up to 2 MiB can be edited in place, in UTF-8 or CP949. labdeck does not save over a file that changed on disk without asking. Symbolic links and `.gz` files cannot be edited. UTF-16 files are not shown.
 

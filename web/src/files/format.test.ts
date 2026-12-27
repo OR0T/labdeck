@@ -51,7 +51,8 @@ describe("viewAs", () => {
 
   it("sends layouts and office files to their viewers", () => {
     for (const name of ["a.gds", "A.GDS2", "b.gdsii", "c.gds.gz", "C.GDS.GZ", "d.oas"]) expect(viewAs(name), name).toBe("gds");
-    for (const name of ["a.gz", "a.tar.gz", "x.log.gz", "d.oas.gz", "a.gds.map", "gds", ".gds", ".gds.gz"]) expect(viewAs(name), name).toBe("text");
+    for (const name of ["a.gz", "a.tar.xz", "x.log.gz", "d.oas.gz", "a.gds.map", "gds", ".gds", ".gds.gz"]) expect(viewAs(name), name).toBe("text");
+    for (const name of ["a.zip", "b.JAR", "c.whl", "d.tar", "e.tar.gz", "f.tgz"]) expect(viewAs(name), name).toBe("archive");
     for (const name of ["a.PPTX", "b.hwpx", "c.xlsm", "d.dotx"]) expect(viewAs(name), name).toBe("office");
     for (const name of ["a.doc", "b.hwp", "c.xls"]) expect(viewAs(name), name).toBe("oldOffice");
   });
@@ -111,6 +112,7 @@ describe("permissions and sorting", () => {
 
   it("keeps KO and EN file strings in exact key lockstep", () => {
     expect(Object.keys(strings.filesEn).sort()).toEqual(Object.keys(strings.files).sort());
+    expect(Object.keys(strings.previewsEn).sort()).toEqual(Object.keys(strings.previews).sort());
     expect(Object.keys(strings.textFileEn).sort()).toEqual(Object.keys(strings.textFile).sort());
   });
 });
