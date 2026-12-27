@@ -30,12 +30,23 @@ pub fn delay(starts: u32) -> Duration {
     }
 }
 
-/// Whether one of the account's own processes runs under one of the tool's names, cut as the
-/// kernel cuts them. Other accounts on the machine run programs of the same names, which do not
-/// count.
-pub fn runs(tool: &Tool, processes: &[Process], me: u32) -> bool {
-    let names: Vec<&[u8]> = tool.commands.iter().map(|name| &name.as_bytes()[..name.len().min(COMM)]).collect();
-    processes.iter().any(|process| process.uid == me && names.contains(&process.comm.as_bytes()))
+/// Whether a process name is one of the tool's, cut as the kernel cuts them.
+fn names(tool: &Tool, comm: &str) -> bool {
+    tool.commands.iter().any(|name| &name.as_bytes()[..name.len().min(COMM)] == comm.as_bytes())
+}
+
+/// One of the account's own processes that runs under one of the tool's names. Other accounts on
+/// the machine run programs of the same names, which do not count.
+pub fn runs(tool: &Tool, processes: &[Process], me: u32) -> Option<u32> {
+    processes.iter().find(|process| process.uid == me && names(tool, &process.comm)).map(|process| process.pid)
+}
+
+/// The same, now. The process it was `last` time is looked at first: every process on the machine
+/// is gone through only when that one runs no more, as doing so takes tens of milliseconds on a
+/// busy server.
+pub fn running(proc_dir: &Path, tool: &Tool, last: Option<u32>, me: u32) -> Option<u32> {
+    let still = last.and_then(|pid| processes::one(proc_dir, pid)).and_then(|process| runs(tool, &[process], me));
+    still.or_else(|| runs(tool, &processes::named(proc_dir, |comm| names(tool, comm)), me))
 }
 
 /// What to do about a tool now.
@@ -135,9 +146,9 @@ pub async fn tools(state: AppState) {
     let me = unsafe { libc::getuid() };
     let mut memory: Vec<Kept> = keeping.iter().map(|_| Kept::default()).collect();
     let mut missing: Vec<bool> = vec![false; keeping.len()];
+    // The process each tool was last seen running as.
+    let mut pids: Vec<Option<u32>> = vec![None; keeping.len()];
     loop {
-        let proc_dir = state.config.proc_dir.clone();
-        let mine: Vec<Process> = tokio::task::spawn_blocking(move || processes::read(&proc_dir).into_iter().filter(|process| process.uid == me).collect()).await.unwrap_or_default();
         for (index, tool) in keeping.iter().enumerate() {
             if leaves_sunlight && tool.name == "sunlight" {
                 continue;
@@ -156,8 +167,10 @@ pub async fn tools(state: AppState) {
                 continue;
             };
             missing[index] = false;
+            let (proc_dir, looked, last) = (state.config.proc_dir.clone(), (*tool).clone(), pids[index]);
+            pids[index] = tokio::task::spawn_blocking(move || running(&proc_dir, &looked, last, me)).await.unwrap_or_default();
             // A process started here that has not ended counts whatever name it runs under.
-            let running = runs(tool, &mine, me) || crate::start::live(&command);
+            let running = pids[index].is_some() || crate::start::live(&command);
             let kept = &mut memory[index];
             // Nothing of it runs, not even what was started here: it is not coming up any more.
             if !running {
@@ -224,15 +237,43 @@ mod tests {
     #[test]
     fn only_the_accounts_own_process_counts_as_running() {
         let tool = tool();
-        assert!(!runs(&tool, &[process("datadeck", 2000), process("sunlight", 1000)], 1000));
-        assert!(runs(&tool, &[process("datadeck", 2000), process("datadeck", 1000)], 1000));
+        assert!(runs(&tool, &[process("datadeck", 2000), process("sunlight", 1000)], 1000).is_none());
+        assert!(runs(&tool, &[process("datadeck", 2000), process("datadeck", 1000)], 1000).is_some());
     }
 
     #[test]
     fn a_long_name_is_matched_as_the_kernel_cuts_it() {
         let tool: Tool = toml::from_str("name = \"long\"\nkind = \"data\"\ncommands = [\"a-name-of-twenty-ch\"]\n").unwrap();
-        assert!(runs(&tool, &[process("a-name-of-twent", 1000)], 1000));
-        assert!(!runs(&tool, &[process("a-name-of-twen", 1000)], 1000));
+        assert!(runs(&tool, &[process("a-name-of-twent", 1000)], 1000).is_some());
+        assert!(runs(&tool, &[process("a-name-of-twen", 1000)], 1000).is_none());
+    }
+
+    #[test]
+    fn the_process_seen_last_is_enough_until_it_is_the_tool_no_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let (proc_dir, tool) = (dir.path(), tool());
+        // SAFETY: getuid has no preconditions.
+        let me = unsafe { libc::getuid() };
+        let put = |pid: u32, comm: &str, state: &str, uid: u32| {
+            let own = proc_dir.join(pid.to_string());
+            std::fs::create_dir_all(&own).unwrap();
+            std::fs::write(own.join("stat"), format!("{pid} ({comm}) {state} 1 {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 1000000 10 0 0\n")).unwrap();
+            std::fs::write(own.join("status"), format!("Name:\t{comm}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")).unwrap();
+        };
+        assert_eq!(running(proc_dir, &tool, None, me), None);
+        put(10, "datadeck", "S", me);
+        assert_eq!(running(proc_dir, &tool, None, me), Some(10));
+        put(11, "datadeck", "S", me);
+        assert_eq!(running(proc_dir, &tool, Some(11), me), Some(11));
+        // Its number went to another program, to another account, or it ended: the other counts.
+        put(11, "bash", "S", me);
+        assert_eq!(running(proc_dir, &tool, Some(11), me), Some(10));
+        put(11, "datadeck", "S", me + 1);
+        assert_eq!(running(proc_dir, &tool, Some(11), me), Some(10));
+        put(11, "datadeck", "Z", me);
+        assert_eq!(running(proc_dir, &tool, Some(11), me), Some(10));
+        std::fs::remove_dir_all(proc_dir.join("10")).unwrap();
+        assert_eq!(running(proc_dir, &tool, Some(10), me), None);
     }
 
     #[test]

@@ -20,12 +20,16 @@ pub struct Process {
 }
 
 /// `None` for anything that is not a whole process entry, such as one that ended while
-/// it was being read.
-fn read_one(dir: &Path, pid: u32) -> Option<Process> {
+/// it was being read, and for one whose name is not wanted.
+fn read_one(dir: &Path, pid: u32, wanted: impl Fn(&str) -> bool) -> Option<Process> {
     let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
     // The command name is in parentheses and may itself contain spaces and parentheses.
     let open = stat.find('(')?;
     let close = stat.rfind(')')?;
+    // The kernel works a while on each of the two files, so the second is left unread where it can be.
+    if !wanted(stat.get(open + 1..close)?) {
+        return None;
+    }
     let f: Vec<&str> = stat.get(close + 1..)?.split_whitespace().collect();
     // One that has ended and only waits to be collected by its parent is not running.
     if f.len() < 22 || f[0] == "Z" {
@@ -47,13 +51,23 @@ fn read_one(dir: &Path, pid: u32) -> Option<Process> {
     })
 }
 
+/// One process, if it runs.
+pub fn one(proc_dir: &Path, pid: u32) -> Option<Process> {
+    read_one(&proc_dir.join(pid.to_string()), pid, |_| true)
+}
+
 pub fn read(proc_dir: &Path) -> Vec<Process> {
+    named(proc_dir, |_| true)
+}
+
+/// The processes whose name (`comm`) is wanted, at about half the work of reading all of them.
+pub fn named(proc_dir: &Path, wanted: impl Fn(&str) -> bool) -> Vec<Process> {
     let Ok(entries) = std::fs::read_dir(proc_dir) else { return Vec::new() };
     entries
         .flatten()
         .filter_map(|entry| {
             let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
-            read_one(&entry.path(), pid)
+            read_one(&entry.path(), pid, &wanted)
         })
         .collect()
 }
