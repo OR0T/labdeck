@@ -479,9 +479,13 @@ pub fn find(workspace: &Workspace, run: Option<&Run>, pattern: &str) -> R<Option
         None => tmux(workspace, &["capture-pane", "-p", "-J", "-S", "-200", "-t", &workspace.pane], None)?,
     };
     let mut grep = std::process::Command::new("grep").args(["-E", "-e", pattern]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    // grep that refuses the pattern does not read.
-    let _ = grep.stdin.take().map(|mut stdin| stdin.write_all(text.as_bytes()));
-    let out = grep.wait_with_output()?;
+    // It takes no more while nobody reads what it has found, so both are done at once. One that
+    // refuses the pattern does not read.
+    let (stdin, text) = (grep.stdin.take(), &text);
+    let out = std::thread::scope(|both| {
+        both.spawn(move || stdin.map(|mut stdin| stdin.write_all(text.as_bytes())));
+        grep.wait_with_output()
+    })?;
     if out.status.code() == Some(2) {
         return Err(Stop::new(format!("not a pattern: {}", String::from_utf8_lossy(&out.stderr).trim())));
     }
