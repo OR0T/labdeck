@@ -500,6 +500,7 @@ async fn forward_xpra_unix(
     if let (Some(ours), StatusCode::SWITCHING_PROTOCOLS) = (ours, response.status()) {
         let theirs_up = hyper::upgrade::on(&mut response);
         let page = state.workspaces.page(workspace);
+        let behind = Behind::Screen(workspace.to_string());
         let state = state.clone();
         tokio::spawn(async move {
             let (Ok(ours), Ok(theirs_up)) = tokio::join!(ours, theirs_up) else { return };
@@ -517,6 +518,8 @@ async fn forward_xpra_unix(
                 if !auth::device_signed_in(&state, device) {
                     break;
                 }
+                // What is open is in use, though no request comes while it is.
+                state.doors.origin(device, &behind);
             }
         });
     }
@@ -728,11 +731,12 @@ fn head_opened(page: &[u8]) -> Option<usize> {
     None
 }
 
-/// Done once the device is signed in no more.
-async fn signed_out(state: AppState, device: i64) {
+/// Done once the device is signed in no more. Until then the tool on `port` is in use.
+async fn signed_out(state: AppState, device: i64, port: u16) {
     let mut sign_outs = state.sign_outs.subscribe();
     let mut check = tokio::time::interval(SOCKET_CHECK);
     while auth::device_signed_in(&state, device) {
+        state.doors.origin(device, &Behind::Port(port));
         tokio::select! {
             _ = sign_outs.changed() => {}
             _ = check.tick() => {}
@@ -826,6 +830,8 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
                 if !auth::device_signed_in(&state, device) {
                     break;
                 }
+                // What is open is in use, though no request comes while it is.
+                state.doors.origin(device, &Behind::Port(port));
             }
         });
     }
@@ -833,7 +839,7 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     // An answer that tells no length may go on for good (server-sent events): like the joined
     // sockets, it ends with the device's sign-in.
     if response.status() != StatusCode::SWITCHING_PROTOCOLS && !response.headers().contains_key(CONTENT_LENGTH) && !response.body().is_end_stream() {
-        let ended = signed_out(state.clone(), device);
+        let ended = signed_out(state.clone(), device, port);
         response = response.map(|body| Body::from_stream(body.into_data_stream().take_until(ended)));
     }
     // What the tool sets stays on its own name and cannot take labdeck's cookie names.
