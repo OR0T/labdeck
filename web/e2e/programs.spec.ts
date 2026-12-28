@@ -49,7 +49,7 @@ function endAll(lab: Lab) {
 
 /** Numbers of its own for every test of every project: they run at the same time. */
 const PROJECTS = ["phone", "tablet", "ipad", "webkit"];
-const display = (testInfo: TestInfo, test: number) => String(300 + 50 * PROJECTS.indexOf(testInfo.project.name) + 10 * test);
+const display = (testInfo: TestInfo, test: number) => String(300 + 100 * PROJECTS.indexOf(testInfo.project.name) + 10 * test);
 
 /** A labdeck with a real xpra, and the page signed in with a mouse or a finger. */
 async function real(page: Page, testInfo: TestInfo, number: number, run: (lab: Lab) => Promise<void>, env: Record<string, string> = {}) {
@@ -401,7 +401,7 @@ test.describe("on a wide screen with a mouse", () => {
   });
 
   test("real xpra: a drag begun beside a window, or on the bar, marks no words", async ({ page }, testInfo) => {
-    await real(page, testInfo, 2, async (lab) => {
+    await real(page, testInfo, 7, async (lab) => {
       const workspace = await make(lab, page);
       const typed = join(lab.home, "typed.txt");
       sendLine(lab, workspace, "/usr/bin/xterm -geometry 50x12+60+60 -title first-one -e /bin/sh &");
