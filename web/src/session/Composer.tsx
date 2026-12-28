@@ -42,11 +42,11 @@ export function Composer({ pane, mailbox, target, state, processId, ready = true
     const held = pendingFocus.held;
     pendingFocus.held = false;
     if (!field) return;
-    if (pendingCodex(target)) {
-      if (target.session_id !== `pending-${target.process_id}`) return;
-      return () => { pendingFocus.held = document.activeElement === field; };
-    }
+    // A reset may replace the pending box before the first thread appears.
+    const pending = pendingCodex(target);
+    if (pending && target.session_id !== `pending-${target.process_id}`) return;
     if (held && target.session_id && document.activeElement === document.body) field.focus({ preventScroll: true });
+    if (pending) return () => { pendingFocus.held = document.activeElement === field; };
   }, [pendingFocus, target]);
   // What is in the box now, for work that finishes after later keystrokes.
   const latest = useRef(text);

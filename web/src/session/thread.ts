@@ -21,17 +21,21 @@ const MAX_WAITING = 256;
 function merge(thread: Thread, incoming: (Item | ItemPatch)[], where: "older" | "newer"): Thread {
   if (incoming.length === 0) return thread;
   const known = new Set(thread.items.map((item) => item.id));
+  // Both live updates and refreshed pages can start before the rows on screen.
+  // Keep patches anywhere, but append only what follows the last shared item.
+  const met = where === "older" ? -1
+    : incoming.reduce((last, entry, index) => (!isPatch(entry) && known.has(entry.id) ? index : last), -1);
   let waiting = thread.waiting;
   let waitingCopied = false;
   const fresh: Item[] = [];
-  for (const entry of incoming) {
+  for (const [index, entry] of incoming.entries()) {
     if (isPatch(entry)) {
       if (!waitingCopied) {
         waiting = new Map(waiting);
         waitingCopied = true;
       }
       waiting.set(entry.id, entry);
-    } else if (!known.has(entry.id)) {
+    } else if (index > met && !known.has(entry.id)) {
       known.add(entry.id);
       fresh.push(entry);
     }
@@ -59,13 +63,8 @@ function merge(thread: Thread, incoming: (Item | ItemPatch)[], where: "older" | 
   return { items, waiting };
 }
 
-/** Adds what the live connection pushed. An item already shown is not added twice, and one that comes
- *  before it is from further back: an older page brings that one. */
-export function addNewer(thread: Thread, incoming: (Item | ItemPatch)[]): Thread {
-  const known = new Set(thread.items.map((item) => item.id));
-  const met = incoming.reduce((last, entry, index) => (!isPatch(entry) && known.has(entry.id) ? index : last), -1);
-  return merge(thread, incoming.filter((entry, index) => index > met || isPatch(entry)), "newer");
-}
+/** Adds what the live connection pushed. */
+export const addNewer = (thread: Thread, page: (Item | ItemPatch)[]) => merge(thread, page, "newer");
 
 /** Brings the talk up to date with its latest page, read again; null when the two do not meet. */
 export function renew(thread: Thread, page: (Item | ItemPatch)[]): Thread | null {

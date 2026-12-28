@@ -269,9 +269,10 @@ function Talk({ pane, state, background, onOpenTerminal, target, box, processId,
           page.before === null || page.items.some((item) => item.id === last)) return page;
       // More than a page arrived while the reader was away. Try one bounded read
       // to join the two lists, only at the very last item we showed.
-      const gap = await fetchPage(page.before, signal, 200);
-      const at = gap.items.findIndex((item) => item.id === last);
-      return !gap.available || at < 0 ? page : { ...page, items: [...gap.items.slice(at), ...page.items] };
+      const gap = await fetchPage(page.before, signal, 200).catch(() => null);
+      if (!gap?.available || signal.aborted || !gap.items.some((item) => item.id === last)) return page;
+      // Keep the whole overlap so every tool that finished meanwhile gets its result.
+      return { ...page, items: [...gap.items, ...page.items] };
     };
     refresh().then(
       (page) => {

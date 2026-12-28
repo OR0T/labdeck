@@ -5,6 +5,7 @@ import type { ConversationListener } from "../events";
 import { Seen } from "../shell/seen";
 import Conversation from "./Conversation";
 import { addTaker } from "./keyboard";
+import * as groups from "./toolGroups";
 
 let connected = true;
 let socket = new AbortController();
@@ -58,35 +59,84 @@ test("hidden chats release the watch slot and read the latest page again when sh
   expect(get).toHaveBeenCalledTimes(3);
 });
 
-test.each(["overlap", "gap", "replacement", "following"])("a hidden conversation resumes at the right page after %s", async (reason) => {
-  const fresh = { ...page, before: 800, items: [{ ...page.items[0], id: "new" }] };
-  const get = vi.spyOn(api, "get")
-    .mockResolvedValueOnce(page)
-    .mockResolvedValueOnce(reason === "overlap" ? page : fresh)
-    .mockResolvedValueOnce(reason === "replacement" ? earlier : page)
-    .mockResolvedValue(empty);
+async function putAwayChat(following = false) {
   const view = render(chat());
   await act(async () => {});
   const list = screen.getByTestId("conversation-list");
   Object.defineProperty(list, "clientHeight", { value: 100 });
   Object.defineProperty(list, "scrollHeight", { value: 2000 });
-  list.scrollTop = reason === "following" ? 1900 : 900;
+  list.scrollTop = following ? 1900 : 900;
   fireEvent.scroll(list);
   view.rerender(chat("one", false));
+  return { view, list };
+}
+
+test.each(["overlap", "gap", "replacement", "following", "failed look back"])("a hidden conversation resumes at the right page after %s", async (reason) => {
+  const fresh = { ...page, before: 800, items: [{ ...page.items[0], id: "new" }] };
+  const get = vi.spyOn(api, "get")
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce(reason === "overlap" ? page : fresh);
+  if (reason === "failed look back") get.mockRejectedValueOnce(new Error("offline"));
+  else get.mockResolvedValueOnce(reason === "replacement" ? earlier : page);
+  get.mockResolvedValue(empty);
+  const { view, list } = await putAwayChat(reason === "following");
   expect(get).toHaveBeenCalledTimes(1);
   await act(async () => view.rerender(chat()));
-  if (reason === "gap" || reason === "replacement") {
+  if (reason !== "overlap" && reason !== "following") {
     expect(get).toHaveBeenCalledTimes(3);
     expect(get.mock.calls[2][0]).toContain("before=800");
     expect(get.mock.calls[2][0]).toContain("session_id=one");
     expect(get.mock.calls[2][0]).toContain("limit=200");
   } else expect(get).toHaveBeenCalledTimes(2);
+  if (reason === "failed look back") {
+    type("reply");
+    expect(button()).toBeEnabled();
+  }
   list.scrollTop = 0;
   fireEvent.scroll(list);
   // Only a confirmed overlap keeps the reader's own history cursor.
   const before = reason === "overlap" || reason === "gap" ? 50 : 800;
   expect(get).toHaveBeenLastCalledWith(`/api/panes/%2534/conversation?before=${before}&session_id=one`);
   await act(async () => {});
+});
+
+test("a look back updates both tools that finished while hidden, without appending older history", async () => {
+  const rows = vi.spyOn(groups, "groupTools");
+  const tools = ["a", "b"].map((id) => ({
+    kind: "tool" as const, id, ts: null, name: "Bash", summary: id, input: {}, result: null, diff: null,
+  }));
+  const done = tools.map((tool) => ({ ...tool, result: { text: tool.id, truncated: false, error: false } }));
+  vi.spyOn(api, "get")
+    .mockResolvedValueOnce({ ...page, items: tools })
+    .mockResolvedValueOnce({ ...page, before: 800 })
+    .mockResolvedValueOnce({ ...earlier, items: [...earlier.items, ...done] })
+    .mockResolvedValue(empty);
+  const { view } = await putAwayChat();
+  await act(async () => view.rerender(chat()));
+  expect(rows).toHaveBeenLastCalledWith([...done, ...page.items]);
+});
+
+test("a late look back cannot replace the latest page or draft after another reconnect", async () => {
+  const rows = vi.spyOn(groups, "groupTools");
+  let finish!: (value: Page) => void;
+  const pending = new Promise<Page>((resolve) => { finish = resolve; });
+  const current = [...page.items, { ...page.items[0], id: "current" }];
+  const get = vi.spyOn(api, "get")
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce(earlier)
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce({ ...page, items: current })
+    .mockResolvedValue(empty);
+  const { view } = await putAwayChat();
+  await act(async () => view.rerender(chat()));
+  expect(get).toHaveBeenCalledTimes(3);
+  view.rerender(chat("one", false));
+  await act(async () => view.rerender(chat()));
+  type("keep this");
+  await act(async () => finish(page));
+  expect(rows).toHaveBeenLastCalledWith(current);
+  expect(box()).toHaveValue("keep this");
+  expect(button()).toBeEnabled();
 });
 
 test("a page interrupted by reconnect can be fetched again even when the latest pages overlap", async () => {
@@ -385,7 +435,7 @@ test.each(["refused", "new draft", "different chat", "disconnected"])("a pending
   if (reason === "refused") expect(box()).toHaveValue("/model");
 });
 
-test("a neighbouring terminal cannot take the next keystroke when Codex attaches its first thread", async () => {
+test.each(["directly", "after reset"])("a neighbouring terminal cannot take the next keystroke when Codex attaches %s", async (when) => {
   vi.useFakeTimers();
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   vi.spyOn(api, "get").mockResolvedValue(empty);
@@ -401,6 +451,11 @@ test("a neighbouring terminal cannot take the next keystroke when Codex attaches
     type("first");
     await act(async () => { fireEvent.keyDown(box(), { key: "Enter" }); });
     type("second");
+    if (when === "after reset") {
+      const [, receive] = client.onConversation.mock.calls.at(-1)!;
+      await act(async () => receive([], true, "recorded"));
+      expect(box()).toHaveFocus();
+    }
     await act(async () => view.rerender(chat("recorded")));
     fireEvent.keyDown(document.activeElement!, { key: "a" });
     expect(terminal).not.toHaveFocus();

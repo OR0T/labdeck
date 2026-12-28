@@ -78,6 +78,13 @@ describe("a talk read again after a break", () => {
     expect(now?.items).toEqual([user("a"), done, user("b")]);
   });
 
+  it("keeps results from before the last overlap but never appends rows from further back", () => {
+    const now = renew({ items: [tool("t"), user("a")], waiting: new Map() },
+      [user("older"), patch("t"), user("a"), user("b")]);
+    expect(ids(now!.items)).toEqual(["t", "a", "b"]);
+    expect(now?.items[0]).toMatchObject({ result: { text: "out" } });
+  });
+
   it("is not joined to a page it does not meet", () => {
     expect(renew({ items: [user("a")], waiting: new Map() }, [user("x")])).toBeNull();
   });
