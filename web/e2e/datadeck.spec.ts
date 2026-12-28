@@ -348,6 +348,7 @@ test("another account's datadeck shared with the user is not the one the Pages s
   });
   await new Promise<void>((done) => theirs.listen(0, "127.0.0.1", done));
   try {
+    await lab.listShared();
     const port = (theirs.address() as AddressInfo).port;
     lab.review(901, "datadeck", port, process.getuid!() + 1);
     await page.goto(`${lab.url}/reviews`);

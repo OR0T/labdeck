@@ -80,6 +80,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         agy: None,
         public_host: None,
         tool_ports: Vec::new(),
+        shared_pages: false,
         cloudflared: None,
         xpra: None,
         xpra_html: None,

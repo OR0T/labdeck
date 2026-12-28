@@ -2,6 +2,7 @@
 name = "html-mcp"
 kind = "pages"
 commands = ["html-mcp", "html-mcp-web"]
+modules = ["html_mcp_web"]
 open = "/?artifact={id}"
 
 # Reading /state makes the server catch up and check layouts, so it is remembered a while.

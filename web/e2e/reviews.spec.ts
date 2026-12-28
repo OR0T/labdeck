@@ -315,6 +315,8 @@ test("a page shared with you names its owner and opens like your own", async ({ 
   const server = await fakePaper();
   try {
     const port = (server.address() as AddressInfo).port;
+    // Listed only where the settings say so.
+    await lab.listShared();
     // Another account's page: labdeck cannot read its sockets, only that it listens.
     lab.review(100, "tex-mcp", port, process.getuid!() + 1);
     await lab.signInOneSite(page);

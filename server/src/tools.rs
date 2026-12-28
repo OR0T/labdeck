@@ -25,6 +25,10 @@ pub struct Tool {
     pub kind: String,
     /// The process names (`comm`) the tool runs under.
     pub commands: Vec<String>,
+    /// Python modules that are the tool when run with `python -m`, where the process has the
+    /// interpreter's name; a module inside one of them counts too.
+    #[serde(default)]
+    pub modules: Vec<String>,
     /// The address to open, with `{id}` for the item.
     #[serde(default = "root")]
     pub open: String,

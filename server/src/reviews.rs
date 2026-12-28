@@ -4,7 +4,8 @@
 //! through `/proc` and asked for a short summary the way their description says; labdeck
 //! does not start, stop or relay them.
 //!
-//! A review page of another account's is listed too when it is shared with the user: its
+//! Where the settings say so (`shared_pages`), a review page of another account's is listed too
+//! when it is shared with the user: its
 //! server then answers the user's connections and refuses others with 403. Another
 //! account's `/proc/<pid>/fd` cannot be read, so its pages are found by the uid of the
 //! listening sockets of an account that runs a review tool, and each such port is asked as
@@ -24,6 +25,9 @@ use crate::machine::processes::{self, Process};
 use crate::tools::{at, fill, List, Tool};
 
 const ASK_WAIT: Duration = Duration::from_secs(2);
+/// How long the list waits for a tool that has answered before; after that it goes by the last
+/// answer, and the next list has the new one.
+const LIST_WAIT: Duration = Duration::from_millis(400);
 const ANSWER_LIMIT: u64 = 4 * 1024 * 1024;
 /// 127.0.0.1 as `/proc/net/tcp` writes it.
 const LOOPBACK: &str = "0100007F";
@@ -49,7 +53,14 @@ struct Kept {
 /// The items of the tools whose description says to remember them, by port. Listing can
 /// make a tool work (html-mcp-web checks layouts), so it is not asked on every request.
 #[derive(Default)]
-pub struct Projects(tokio::sync::Mutex<HashMap<u16, Kept>>, std::sync::Mutex<HashMap<u16, (usize, u32, i64)>>);
+pub struct Projects(tokio::sync::Mutex<HashMap<u16, Kept>>, std::sync::Mutex<HashMap<u16, (usize, u32, i64)>>, std::sync::Mutex<HashMap<u16, Last>>);
+
+/// What a port was last found to be: the tool, whose it is when another account's, and its row.
+struct Last {
+    tool: usize,
+    uid: Option<u32>,
+    review: Option<Review>,
+}
 
 /// How long a page of another account's, once listed, may be relayed without listing again.
 const SHARED_KEPT: i64 = 600;
@@ -103,9 +114,32 @@ fn listening_all(proc_dir: &Path) -> Vec<(u64, u16, u32)> {
         .collect()
 }
 
-/// Every process that runs under a tool's name, whoever's it is.
+/// Every process that runs under a tool's name, whoever's it is, and every one of the user's
+/// that runs a tool's module in Python, given the tool's name.
 fn running(config: &Config, tools: &[Tool]) -> Vec<Process> {
-    processes::named(&config.proc_dir, |comm| tools.iter().any(|tool| tool.commands.iter().any(|name| name == comm)))
+    // SAFETY: getuid has no preconditions.
+    let me = unsafe { libc::getuid() };
+    let named = |comm: &str| tools.iter().any(|tool| tool.commands.iter().any(|name| name == comm));
+    let mut running = processes::named(&config.proc_dir, |comm| named(comm) || comm.starts_with("python"));
+    running.retain_mut(|process| {
+        if named(&process.comm) {
+            return true;
+        }
+        let module = if process.uid == me { module_of(&config.proc_dir, process.pid) } else { None };
+        let name = module.and_then(|module| tools.iter().find(|tool| tool.modules.iter().any(|own| *own == module))?.commands.first().cloned());
+        name.map(|name| process.comm = name).is_some()
+    });
+    running
+}
+
+/// The outermost package of the module a process runs, where Python was started with `-m` first.
+fn module_of(proc_dir: &Path, pid: u32) -> Option<String> {
+    let line = std::fs::read(proc_dir.join(pid.to_string()).join("cmdline")).ok()?;
+    let mut parts = line.split(|byte| *byte == 0).skip(1);
+    if parts.next()? != b"-m" {
+        return None;
+    }
+    Some(std::str::from_utf8(parts.next()?).ok()?.split('.').next()?.to_string())
 }
 
 /// The ports where a review page of another account's may be: for each account but the
@@ -322,10 +356,11 @@ async fn entries(proc_dir: &Path, list: &List, port: u16, secret: &str) -> Optio
 }
 
 /// The review on `port`. For a page of another account's (`owner`), one that does not answer
-/// its list as the tool does, or refuses the user, is none.
-async fn describe(proc_dir: PathBuf, tool: Tool, secret: String, port: u16, projects: Arc<Projects>, now: i64, owner: Option<String>) -> Option<Review> {
+/// its list as the tool does, or refuses the user, is none. One of the user's own that does not
+/// answer is an error: the row it has when nothing is known of it.
+async fn describe(proc_dir: PathBuf, tool: Tool, secret: String, port: u16, projects: Arc<Projects>, now: i64, owner: Option<String>) -> Result<Option<Review>, Review> {
     let mut review = Review { tool: tool.name.clone(), title: tool.title.clone(), kind: tool.kind.clone(), port, folder: None, items: Vec::new(), owner };
-    let Some(list) = &tool.list else { return Some(review) };
+    let Some(list) = &tool.list else { return Ok(Some(review)) };
     let kept = {
         let kept = projects.0.lock().await;
         kept.get(&port)
@@ -336,10 +371,10 @@ async fn describe(proc_dir: PathBuf, tool: Tool, secret: String, port: u16, proj
         Some(kept) => kept,
         None => {
             let Some((folder, entries, left_over)) = entries(&proc_dir, list, port, &secret).await else {
-                return review.owner.is_none().then_some(review);
+                return if review.owner.is_none() { Err(review) } else { Ok(None) };
             };
             if left_over {
-                return None;
+                return Ok(None);
             }
             if list.keep > 0 {
                 projects.0.lock().await.insert(port, Kept { at: now, tool: tool.name.clone(), folder: folder.clone(), entries: entries.clone() });
@@ -362,7 +397,7 @@ async fn describe(proc_dir: PathBuf, tool: Tool, secret: String, port: u16, proj
         let (open, busy) = review.items.iter().fold((0, false), |(open, busy), item| (open + item.open, busy || item.busy));
         review.items = vec![Item { name, id: None, layout: None, open, busy, path: "/".to_string() }];
     }
-    Some(review)
+    Ok(Some(review))
 }
 
 /// The ports of the running tools that take a PDF, with their descriptions.
@@ -372,28 +407,56 @@ pub async fn readers(config: Arc<Config>, tools: Arc<Vec<Tool>>) -> Vec<(Tool, u
     found.into_iter().filter(|(tool, _)| tools[*tool].send.is_some()).map(|(tool, port)| (tools[tool].clone(), port)).collect()
 }
 
+/// Makes a port's row and keeps it as the last one. A tool of the user's that did not answer
+/// this time, but did before, keeps the row it had.
+async fn row(tool: usize, uid: Option<u32>, port: u16, projects: Arc<Projects>, asked: impl std::future::Future<Output = Result<Option<Review>, Review>>) -> Option<Review> {
+    let asked = asked.await;
+    let mut last = projects.2.lock().unwrap();
+    let review = asked.unwrap_or_else(|bare| last.get(&port).filter(|last| (last.tool, last.uid) == (tool, uid)).map_or(Some(bare), |last| last.review.clone()));
+    last.insert(port, Last { tool, uid, review: review.clone() });
+    review
+}
+
 pub async fn list(config: Arc<Config>, tools: Arc<Vec<Tool>>, projects: Arc<Projects>, now: i64) -> Vec<Review> {
     let listed = tools.clone();
     let home = config.account.clone();
     let proc_dir = config.proc_dir.clone();
     let looked = tokio::task::spawn_blocking(move || {
         let (running, sockets) = (running(&config, &listed), listening_all(&config.proc_dir));
-        (mine(&config, &listed, &running, &sockets), others(&listed, &running, &sockets))
+        let shared = if config.shared_pages { others(&listed, &running, &sockets) } else { Vec::new() };
+        (mine(&config, &listed, &running, &sockets), shared)
     });
     let (found, shared) = looked.await.unwrap_or_default();
-    projects.0.lock().await.retain(|port, _| found.iter().any(|(_, found)| found == port) || shared.iter().any(|(_, found, _)| found == port));
+    let there = |port: &u16| found.iter().any(|(_, found)| found == port) || shared.iter().any(|(_, found, _)| found == port);
+    projects.0.lock().await.retain(|port, _| there(port));
+    projects.2.lock().unwrap().retain(|port, _| there(port));
     let mut asked: Vec<_> = found
         .iter()
-        .map(|&(tool, port)| (tool, None, tokio::spawn(describe(proc_dir.clone(), tools[tool].clone(), tools[tool].secret(&home), port, projects.clone(), now, None))))
+        .map(|&(tool, port)| (tool, port, None, tokio::spawn(row(tool, None, port, projects.clone(), describe(proc_dir.clone(), tools[tool].clone(), tools[tool].secret(&home), port, projects.clone(), now, None)))))
         .collect();
     // Another account's page gets none of the user's secrets.
     asked.extend(shared.iter().filter(|(_, port, _)| !found.iter().any(|(_, mine)| mine == port)).map(|&(tool, port, uid)| {
-        (tool, Some(uid), tokio::spawn(describe(proc_dir.clone(), tools[tool].clone(), String::new(), port, projects.clone(), now, Some(processes::user_name(uid)))))
+        let asked = describe(proc_dir.clone(), tools[tool].clone(), String::new(), port, projects.clone(), now, Some(processes::user_name(uid)));
+        (tool, port, Some(uid), tokio::spawn(row(tool, Some(uid), port, projects.clone(), asked)))
     }));
     let mut reviews: Vec<Review> = Vec::new();
     let mut relayed = HashMap::new();
-    for (tool, uid, task) in asked {
-        if let Ok(Some(review)) = task.await {
+    let until = tokio::time::Instant::now() + LIST_WAIT;
+    for (tool, port, uid, mut task) in asked {
+        // One that is late goes on being asked, and what it answers is kept for the next list.
+        let review = match tokio::time::timeout_at(until, &mut task).await {
+            Ok(answered) => answered.ok().flatten(),
+            Err(_) => {
+                let last = projects.2.lock().unwrap().get(&port).filter(|last| (last.tool, last.uid) == (tool, uid)).map(|last| last.review.clone());
+                match last {
+                    Some(review) => review,
+                    // The user's own is waited for the first time; another account's is not.
+                    None if uid.is_none() => task.await.ok().flatten(),
+                    None => None,
+                }
+            }
+        };
+        if let Some(review) = review {
             if reviews.iter().any(|listed| listed.port == review.port) {
                 continue;
             }

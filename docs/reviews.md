@@ -4,6 +4,10 @@ The Pages (페이지) screen lists running review servers: HTML for `html-mcp-we
 
 On a wide screen or in a desktop window, other documents from the same tool appear as tabs above the document (TeX with TeX, HTML with HTML). As with terminal tabs, the tab row collapses to an edge under a mouse and its pin keeps it visible; documents and terminals keep separate pin states.
 
+Only tools of your own account are listed. With `shared_pages = true` in `~/.config/labdeck/config.toml`, the `tex-mcp-web` and `html-mcp-web` pages other accounts on the machine share with you are listed too, marked with their owner. labdeck cannot see which port such a page has, so it then asks every loopback port of each account that runs one of these tools.
+
+A tool that is slow to answer does not hold up the list: its row shows what it last told until it answers again.
+
 ## Port forwarding and relay
 
 Open labdeck at `http://labdeck.localhost:8770` (or `http://localhost:8770`) to forward only labdeck's port. Each review tool is then relayed through labdeck under a dedicated hostname (`p<port>-<pass>.labdeck.localhost:8770`) given only to a signed-in device.
@@ -35,7 +39,7 @@ labdeck stores each tool's `localStorage` state (such as `tex-mcp-web`'s split v
 
 ## Adding or changing a tool
 
-Each tool is described by a single TOML file specifying its process names, the endpoint that lists its items, the response fields to read, and the URL to open. Setting `whole = true` under `[list]` treats a server as a single row (its folder), opened at `/` with the combined open comment count of all its items, for tools that manage item tabs themselves.
+Each tool is described by a single TOML file specifying its process names (and, for one started with `python -m`, its `modules`), the endpoint that lists its items, the response fields to read, and the URL to open. Setting `whole = true` under `[list]` treats a server as a single row (its folder), opened at `/` with the combined open comment count of all its items, for tools that manage item tabs themselves.
 
 - Built-in definitions live in [`server/tools/`](../server/tools/).
 - Placing a file with the same `name` in `~/.config/labdeck/tools/` overrides the built-in definition; any other TOML file in that folder adds a new tool.
