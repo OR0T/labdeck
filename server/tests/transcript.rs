@@ -431,3 +431,11 @@ fn a_message_with_a_picture_sent_while_claude_worked_is_a_user_item() {
     append_line(&path, &line.to_string());
     assert_eq!(texts(&read_tail(&path, None, 10).unwrap().items), ["[Image #1] 이것도 봐줘"]);
 }
+
+#[test]
+fn a_shell_command_typed_to_claude_code_is_shown_as_typed_and_its_output_is_not_the_persons() {
+    let (_dir, path) = file();
+    append_line(&path, &user("u0", "<bash-input>git status</bash-input>"));
+    append_line(&path, &user("u1", "<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"));
+    assert_eq!(texts(&read_tail(&path, None, 10).unwrap().items), ["!git status"]);
+}

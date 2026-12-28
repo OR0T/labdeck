@@ -138,9 +138,13 @@ fn user_text(text: &str) -> Option<String> {
         let args = between(trimmed, "<command-args>", "</command-args>").unwrap_or("").trim();
         return Some(if args.is_empty() { name.trim().to_string() } else { format!("{} {args}", name.trim()) });
     }
-    const HARNESS: [&str; 6] = [
+    // Typed after `!`, which runs it in a shell.
+    if let Some(command) = trimmed.strip_prefix("<bash-input>").and_then(|rest| rest.strip_suffix("</bash-input>")) {
+        return Some(format!("!{command}"));
+    }
+    const HARNESS: [&str; 8] = [
         "<system-reminder>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>",
-        "<task-notification>", "<command-message>",
+        "<task-notification>", "<command-message>", "<bash-stdout>", "<bash-stderr>",
     ];
     if HARNESS.iter().any(|tag| trimmed.starts_with(tag)) {
         return None;
