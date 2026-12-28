@@ -1223,18 +1223,25 @@ mod tests {
         tunnel.shutdown();
     }
 
-    #[test]
-    fn ssh_has_ended_when_the_app_is_told_it_may_quit() {
+    #[tokio::test]
+    async fn ssh_has_ended_when_the_app_is_told_it_may_quit() {
         use std::io::Read;
         // Takes ssh's connection and never answers, so ssh stays.
-        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let server = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let host = format!("ssh://nobody@{}", server.local_addr().unwrap());
         let tunnel = TunnelManager::new(Arc::new(|_| {}));
         tunnel.connect(host, free_port());
-        let (mut ssh, _) = server.accept().unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        // If ssh cannot reach loopback, fail here instead of waiting for the CI job to time out.
+        let mut ssh = match tokio::time::timeout(Duration::from_secs(10), server.accept()).await {
+            Ok(Ok((stream, _))) => stream.into_std().unwrap(),
+            result => {
+                let status = tunnel.snapshot().status;
+                tunnel.shutdown();
+                panic!("ssh did not reach the local listener ({status:?}): {result:?}");
+            }
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
         tunnel.shutdown();
-        ssh.set_nonblocking(true).unwrap();
         // What ssh said first, then the end of the connection rather than a wait for more.
         let ended = ssh.read_to_end(&mut Vec::new());
         assert!(!ended.is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock));
