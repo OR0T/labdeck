@@ -34,6 +34,12 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   const latest = useRef(text);
   latest.current = text;
   const refused = useSendError(pane);
+  /** This box is no longer there: what comes for it goes to the one there is, or to the draft. */
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
   useEffect(
     () =>
       outbox.onBack(pane, (back) => {
@@ -121,6 +127,10 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
         const response = await fetch(`/api/files/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, credentials: "same-origin", headers: withKey() });
         if (!response.ok) throw new Error();
         const { path } = (await response.json()) as { path: string };
+        if (left.current) {
+          outbox.giveBack(pane, [path]);
+          continue;
+        }
         const now = latest.current;
         change(now && !now.endsWith("\n") ? `${now}\n${path}` : `${now}${path}`);
         latest.current = now && !now.endsWith("\n") ? `${now}\n${path}` : `${now}${path}`;

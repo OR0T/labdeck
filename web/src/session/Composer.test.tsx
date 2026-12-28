@@ -28,3 +28,19 @@ test("commands are suggested once the server is reached again", async () => {
   await type("/co");
   expect(screen.getByRole("option").textContent).toContain("/compact");
 });
+
+test("a file still being stored when the conversation is left is in the message on coming back", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ mode: null });
+  let stored = (_: Response) => {};
+  vi.stubGlobal("fetch", () => new Promise<Response>((done) => (stored = done)));
+  const first = render(composer);
+  fireEvent.change(box(), { target: { value: "보세요" } });
+  await act(async () => void fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [new File(["x"], "a.png")] } }));
+  first.unmount();
+  render(composer);
+  fireEvent.change(box(), { target: { value: "보세요, 급합니다" } });
+  await act(async () => stored(new Response(JSON.stringify({ path: "/home/me/a.png" }))));
+  expect(box().value).toContain("/home/me/a.png");
+  expect(box().value).toContain("보세요, 급합니다");
+  expect(localStorage.getItem("labdeck.draft.%1")).toBe(JSON.stringify(box().value));
+});
