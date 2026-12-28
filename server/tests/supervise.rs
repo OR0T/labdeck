@@ -320,3 +320,29 @@ async fn log_contains_no_secrets() {
         assert!(!log.contains(secret), "the log contains a secret");
     }
 }
+
+/// A tmux client whose output nobody reads any more never ends by itself.
+#[tokio::test]
+async fn a_killed_server_leaves_no_tmux_clients_behind() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-session", "-d", "-s", "busy", "yes 0123456789012345678901234567890123456789"]);
+    let mut run = supervise(&tmux, free_port());
+    assert!(wait_healthy(&run, Duration::from_secs(10)).await, "never came up");
+    let clients = || tmux.run(&["list-clients", "-F", "#{client_pid}"]).lines().map(|pid| pid.parse().unwrap()).collect::<Vec<i32>>();
+    let until = Instant::now() + Duration::from_secs(5);
+    while clients().len() < 2 && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let before = clients();
+    assert_eq!(before.len(), 2);
+    // Stopped for a moment first, as on a machine out of memory, so that output is on its way
+    // when it ends; and the supervisor before it, so that no other server comes.
+    let server = run.pid("serve.pid").unwrap();
+    Command::new("kill").args(["-STOP", &server.to_string()]).status().unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    run.child.kill().unwrap();
+    Command::new("kill").args(["-9", &server.to_string()]).status().unwrap();
+    for pid in before {
+        assert!(wait_gone(pid, Duration::from_secs(3)).await, "tmux client {pid} is still there");
+    }
+}

@@ -216,14 +216,24 @@ impl Session {
     }
 
     fn attach(tmux: &Tmux, id: SessionId, pictures: Arc<Kept>, changed: Arc<Notify>, flags: &str, reads: bool) -> std::io::Result<Arc<Session>> {
-        let mut child = tmux
-            .command()
+        let mut command = tmux.command();
+        command
             .args(["-C", "attach-session", "-f", flags, "-t", id.as_str()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        // When labdeck is killed with output on its way, tmux waits for ever for somebody to take
+        // it, and the client stays. The signal comes when the thread that started it ends: here a
+        // worker of the runtime, which lasts as long as labdeck.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            command.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
+        let mut child = command.spawn()?;
         let mut stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let (commands, mut queue) = mpsc::unbounded_channel::<(String, Vec<Pending>)>();
