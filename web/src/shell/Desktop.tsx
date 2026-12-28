@@ -683,7 +683,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   currentRef.current = current;
   const metrics = overview && area ? stripMetrics(area, spaces.length) : null;
   /** All windows shown at once: those of the desktop shown, under the strip of desktops. */
-  const spots = overview && area && metrics ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - metrics.stripH })].map(([id, spot]) => [id, { ...spot, y: spot.y + metrics.stripH }])) : null;
+  const spots = overview && area && metrics ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - metrics.stripH }, area)].map(([id, spot]) => [id, { ...spot, y: spot.y + metrics.stripH }])) : null;
   /** The desktop whose name is being changed. */
   const [naming, setNaming] = useState<{ space: number; name: string } | null>(null);
   /** The application whose windows are listed over its icon by a press of a finger, which has no
