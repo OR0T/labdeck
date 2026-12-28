@@ -1648,3 +1648,67 @@ test("in the Mac's own look the wallpaper shows through windows and bars", async
   await less.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
   await expect.poll(() => behind(bar(page))).toBe("none");
 });
+
+test.describe("a terminal in the Mac's own look", () => {
+  // Chromium tells a canvas a size that leaves the pixel ratio it pretends to have out.
+  test.use({ deviceScaleFactor: 1 });
+  for (const renderer of ["dom", "webgl"])
+    test(`its own ground is glass, and its colours are not, ${renderer}`, async ({ lab, signedIn: page }) => {
+      await page.addInitScript((renderer) => {
+        localStorage.setItem("labdeck.terminal-renderer", JSON.stringify(renderer));
+        localStorage.setItem("labdeck.theme", '"light"');
+        if (!localStorage.getItem("labdeck.design")) localStorage.setItem("labdeck.design", '"raw"');
+        // Kept after it is shown, so that it can be read below.
+        const context = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, options?: object) {
+          return context.call(this, kind, kind === "webgl2" ? { ...options, preserveDrawingBuffer: true } : options);
+        } as typeof context;
+      }, renderer);
+      await desktop(lab, page, "/s/main?view=term");
+      const host = page.locator(".term-host");
+      await expect(host).toHaveAttribute("data-renderer", renderer);
+      lab.tmux("send-keys", "-t", "main:0.0", `clear; printf '\\033[2mmmmmmmmm\\033[0m\\n\\033[7m        \\033[0m\\n\\033[42m        \\033[0m\\n'`, "Enter");
+      await expect.poll(() => lab.screen("main:0.0")).toMatch(/^mmmmmmmm\n/);
+
+      const term = page.locator(".win .term");
+      const ground = () => term.evaluate((element) => getComputedStyle(element).backgroundColor);
+      expect(await ground()).toMatch(/\/ 0\.\d+\)$/);
+      /** How much of a row's first eight cells is opaque, and of the last cell of the screen. */
+      const opaque = () =>
+        host.evaluate((element) => {
+          const canvas = [...element.querySelectorAll("canvas")].find((one) => one.getContext("webgl2"))!;
+          const flat = document.createElement("canvas");
+          [flat.width, flat.height] = [canvas.width, canvas.height];
+          const pen = flat.getContext("2d")!;
+          pen.drawImage(canvas, 0, 0);
+          const { rows } = (element as HTMLElement & { labdeckView(): { rows: string[] } }).labdeckView();
+          const [cols, high] = [Number((element.closest("[data-cols]") as HTMLElement).dataset.cols), canvas.height / rows.length];
+          const share = (x: number, y: number, w: number) => {
+            const { data } = pen.getImageData(Math.ceil((x * canvas.width) / cols), Math.ceil(y * high), Math.floor((w * canvas.width) / cols), Math.floor(high) - 1);
+            let full = 0;
+            for (let at = 3; at < data.length; at += 4) full += data[at] > 200 ? 1 : 0;
+            return Math.round((full / (data.length / 4)) * 100);
+          };
+          return { faint: share(0, 0, 8), reversed: share(0, 1, 8), green: share(0, 2, 8), empty: share(cols - 1, rows.length - 1, 1) };
+        });
+      const own = (what: string) => host.locator(what).first().evaluate((element) => getComputedStyle(element).backgroundColor);
+      if (renderer === "webgl") {
+        await expect.poll(opaque).toMatchObject({ reversed: 100, green: 100, empty: 0 });
+        expect((await opaque()).faint).toBeLessThan(60);
+        // What was there is gone when the screen is cleared.
+        lab.tmux("send-keys", "-t", "main:0.0", "clear", "Enter");
+        await expect.poll(opaque).toMatchObject({ green: 0, empty: 0 });
+      } else {
+        expect(await own(".xterm-viewport")).toBe("rgba(0, 0, 0, 0)");
+      }
+
+      // In labdeck's own look the terminal has its ground again, without being opened anew.
+      await page.keyboard.press("Control+Alt+ArrowLeft");
+      await dockOut(page);
+      await dock(page).getByRole("button", { name: "설정" }).click();
+      await win(page, "설정").getByLabel("디자인").selectOption("labdeck");
+      expect(await ground()).toBe("rgb(255, 255, 255)");
+      if (renderer === "webgl") await expect.poll(opaque).toMatchObject({ faint: 100, empty: 100 });
+      else await expect.poll(() => own(".xterm-viewport")).toBe("rgb(255, 255, 255)");
+    });
+});

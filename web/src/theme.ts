@@ -128,6 +128,9 @@ export const NIGHT_COLOURS: ITheme = {
   selectionBackground: "#2e4578",
 };
 
+/** A colour of a style sheet, #rgb or #rrggbb, with nothing of it left but its hue. */
+export const clear = (colour: string) => (/^#[0-9a-f]{3}$/i.test(colour) ? colour.replace(/[0-9a-f]/gi, "$&$&") : colour) + "00";
+
 /** The terminal's colours as the page shows them right now. */
 export function terminalColours(): ITheme {
   const root = document.documentElement;
@@ -141,7 +144,10 @@ export function terminalColours(): ITheme {
           ? RAW_COLOURS
           : {}
         : LIGHT_COLOURS;
-  const background = style.getPropertyValue("--term-bg").trim();
+  const ground = style.getPropertyValue("--term-bg").trim();
+  // On glass the terminal's own ground is left out, and what lies under it paints a thinner one
+  // (glass.css). The colour itself stays, for the contrast of the text is reckoned from it.
+  const background = root.hasAttribute("data-glass") ? clear(ground) : ground;
   return {
     ...palette,
     background,
