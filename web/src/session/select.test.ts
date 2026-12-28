@@ -45,7 +45,7 @@ describe("pick", () => {
 
 describe("helpers", () => {
   it("counts questions and permission requests as waiting", () => {
-    const agent = (state: "question" | "permission" | "done" | "working") => ({ kind: "claude" as const, state, summary: "", since: 0 });
+    const agent = (state: "question" | "permission" | "done" | "working") => ({ kind: "claude" as const, state, summary: "", since: 0, background: 0 });
     expect(isWaiting(agent("question"))).toBe(true);
     expect(isWaiting(agent("permission"))).toBe(true);
     expect(isWaiting(agent("working"))).toBe(false);
@@ -53,7 +53,7 @@ describe("helpers", () => {
     expect(isWaiting(null)).toBe(false);
   });
   it("lists panes with agents and where they are", () => {
-    const agent = { kind: "claude" as const, state: "done" as const, summary: "", since: 0 };
+    const agent = { kind: "claude" as const, state: "done" as const, summary: "", since: 0, background: 0 };
     const withAgent: Session = { ...session, windows: [win("@1", true, [pane("%1"), pane("%2", true, agent)])] };
     expect(agentPlaces([session, withAgent]).map((p) => p.pane.id)).toEqual(["%2"]);
   });

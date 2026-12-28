@@ -107,10 +107,14 @@ fn ask(stream: UnixStream, asked: Asked) -> Result<Answer, String> {
     }
 }
 
+/// The calls that are not answered yet, each with its connection once it has one. One that was
+/// called off is not among them.
+type Calls = HashMap<String, Option<UnixStream>>;
+
 /// JSON-RPC, a message a line. Each call has a thread and a connection of its own, so one that
 /// is called off ends at the other end too.
 fn mcp(folder: &Path) {
-    let calls: Arc<Mutex<HashMap<String, UnixStream>>> = Arc::default();
+    let calls: Arc<Mutex<Calls>> = Arc::default();
     let memory: Arc<Mutex<Memory>> = Arc::default();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { return };
@@ -123,7 +127,7 @@ fn mcp(folder: &Path) {
         let (id, params) = (message["id"].clone(), &message["params"]);
         if id.is_null() {
             if message["method"] == "notifications/cancelled" {
-                if let Some(call) = lock(&calls).remove(&params["requestId"].to_string()) {
+                if let Some(Some(call)) = lock(&calls).remove(&params["requestId"].to_string()) {
                     let _ = call.shutdown(std::net::Shutdown::Both);
                 }
             }
@@ -145,6 +149,7 @@ fn mcp(folder: &Path) {
                 request["do"] = params["name"].clone();
                 let (folder, calls, memory) = (folder.to_path_buf(), calls.clone(), memory.clone());
                 let shown = lock(&memory).asks(now());
+                lock(&calls).insert(id.to_string(), None);
                 std::thread::spawn(move || {
                     let answer = call(&folder, &calls, &id, shown, request);
                     lock(&calls).remove(&id.to_string());
@@ -162,16 +167,17 @@ fn mcp(folder: &Path) {
         });
     }
     // The agent is gone: what it still asked for ends.
-    for call in lock(&calls).values() {
+    for call in lock(&calls).values().flatten() {
         let _ = call.shutdown(std::net::Shutdown::Both);
     }
 }
 
-fn call(folder: &Path, calls: &Mutex<HashMap<String, UnixStream>>, id: &Value, shown: Shown, request: Value) -> Answer {
+fn call(folder: &Path, calls: &Mutex<Calls>, id: &Value, shown: Shown, request: Value) -> Answer {
     let answer = (|| {
         let request: Request = serde_json::from_value(request).map_err(|e| format!("not understood: {e}"))?;
         let stream = connect(folder, RESTART)?;
-        lock(calls).insert(id.to_string(), stream.try_clone().map_err(|e| e.to_string())?);
+        // labdeck may have been away for a while.
+        *lock(calls).get_mut(&id.to_string()).ok_or("called off. Nothing was sent")? = Some(stream.try_clone().map_err(|e| e.to_string())?);
         ask(stream, Asked { shown, request })
     })();
     answer.unwrap_or_else(Answer::failed)

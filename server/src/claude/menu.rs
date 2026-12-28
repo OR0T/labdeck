@@ -97,6 +97,16 @@ fn dialog_end(lines: &[&str]) -> Option<usize> {
     (lines.len() - end <= 3).then_some(end)
 }
 
+/// The part of the screen where a menu or a dialog that waits can be: the box Claude Code is typed
+/// to in is gone while one does, so with the box on the screen only what is under it. What was
+/// typed or sent, a numbered list say, may look like a menu itself.
+pub fn under_box(screen: &str) -> String {
+    let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+    let mut rules = (0..lines.len()).rev().filter(|&i| lines[i].trim_start().starts_with("──"));
+    let (Some(end), Some(top)) = (rules.next(), rules.next()) else { return screen.to_string() };
+    if lines[top + 1].trim_start().starts_with('❯') { lines[end + 1..].join("\n") } else { screen.to_string() }
+}
+
 /// Whether Claude Code waits on a dialog of any kind, also one without numbers, such as the
 /// question whether a folder is trusted. What is typed then is taken as an answer.
 pub fn has_dialog(screen: &str) -> bool {
@@ -558,6 +568,20 @@ mod tests {
         assert_eq!(parse(&gap), None, "numbers that skip are not one menu");
         let no_pointer = ONE_QUESTION.replace("❯ 1. Apple", "  1. Apple");
         assert_eq!(parse(&no_pointer), None);
+    }
+
+    #[test]
+    fn what_is_in_the_box_or_was_sent_from_it_is_not_what_waits() {
+        let typed = ANSWER_LIST.replace("\n❯\n", "\n❯ 1. one\n  2. esc to cancel\n");
+        let sent = ANSWER_LIST.replace("● Steps:\n", "❯ 1. one\n  2. two\n");
+        for screen in [&typed, &sent] {
+            assert_eq!(under_box(screen).trim(), "⏵⏵ auto mode on · 2 monitors · ↓ to manage");
+        }
+        // A dialog has no box, or is drawn under what is left of one.
+        for dialog in [PERMISSION, PLAN, TRUST, ONE_QUESTION] {
+            assert_eq!(under_box(dialog), dialog);
+            assert!(has_dialog(&under_box(&format!("{typed}{dialog}"))));
+        }
     }
 
     #[test]

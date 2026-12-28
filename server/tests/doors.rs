@@ -180,3 +180,40 @@ async fn only_a_running_tool_of_a_signed_in_device_gets_one() {
     assert_eq!(ask(&app, &stranger, port).await.0, 401);
     assert!(!dir.path().join("tool-pids").exists());
 }
+
+#[tokio::test]
+async fn a_tool_opens_though_tunnels_made_ahead_for_listed_tools_took_every_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, me, _) = outside(dir.path()).await;
+    let mut ports = Vec::new();
+    for _ in 0..6 {
+        ports.push(tool().await);
+    }
+    let me_id = unsafe { libc::getuid() };
+    let mut table = "head\n".to_string();
+    for (n, port) in ports.iter().enumerate() {
+        let inode = 20 + n;
+        let _ = std::os::unix::fs::symlink(format!("socket:[{inode}]"), app.proc_dir.path().join(format!("100/fd/{inode}")));
+        table += &format!("   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {me_id}        0 {inode} 1 0000000000000000 100 0 0 10 0\n");
+    }
+    put(&app.proc_dir.path().join("net/tcp"), &table);
+    let ahead = |port: u16| me.post(app.url("/api/relay/open")).header(HOST, APP).header(ORIGIN, format!("https://{APP}")).json(&json!({"port": port, "ahead": true})).send();
+
+    // The first is opened; the list asks for the others ahead, and there is no place for the fifth.
+    opened(&app, &me, ports[0]).await;
+    for port in &ports[1..4] {
+        assert_eq!(ahead(*port).await.unwrap().status(), 200);
+    }
+    assert_eq!(ahead(ports[4]).await.unwrap().status(), 409);
+    // Opened, it takes the place of one that was never opened.
+    opened(&app, &me, ports[4]).await;
+    opened(&app, &me, ports[5]).await;
+    for _ in 0..100 {
+        if alive(dir.path()).iter().filter(|alive| **alive).count() == 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let alive = alive(dir.path());
+    assert!(alive.len() == 6 && alive[0] && alive.iter().filter(|alive| **alive).count() == 4, "{alive:?}");
+}

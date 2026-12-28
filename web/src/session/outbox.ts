@@ -170,6 +170,7 @@ export const outbox = {
   expire,
   forget,
   dropCommands,
+  giveBack,
   error: (pane: string) => errors.get(pane) ?? "",
   /** A message box of the pane, to take back what could not be sent. Returns the undo. */
   onBack(pane: string, box: (text: string) => void) {

@@ -44,10 +44,13 @@ function Gate() {
   }, []);
   useEffect(check, [check]);
   useEffect(() => {
-    const signedOut = () => setAuth((known) => (known ? { ...known, authed: false } : known));
+    const signedOut = () => {
+      setAuth((known) => (known ? { ...known, authed: false } : known));
+      check(); // learns whether the app's code is asked for, which is only told to someone signed out
+    };
     window.addEventListener(UNAUTHORIZED, signedOut);
     return () => window.removeEventListener(UNAUTHORIZED, signedOut);
-  }, []);
+  }, [check]);
 
   if (!auth) return null;
   const held = auth.ipv6_held ? <HeldNote port={auth.ipv6_held} /> : null;
@@ -73,7 +76,12 @@ function Gate() {
     <HostContext.Provider value={auth.host ?? ""}>
       {held}
       <EventsProvider>
-        <Signed onSignedOut={() => setAuth({ configured: true, authed: false })} />
+        <Signed
+          onSignedOut={() => {
+            setAuth({ configured: true, authed: false });
+            check();
+          }}
+        />
       </EventsProvider>
     </HostContext.Provider>
   );

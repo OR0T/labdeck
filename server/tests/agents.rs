@@ -29,15 +29,22 @@ impl World {
         fake::running(self.app.claude_dir.path(), self.app.proc_dir.path(), parent, pid, "/work/proj", &format!("sess-{pid}"), status)
     }
 
-    /// A shell that `pid` began `after` ticks after itself, the only one.
-    fn shell(&self, pid: u32, after: u64) {
+    /// What `pid` runs: a shell for each of the commands, as Claude Code begins one, and a program.
+    fn shells(&self, pid: u32, commands: &[&str]) {
         let proc_dir = self.app.proc_dir.path();
-        let start = 700_000 + pid as u64 + after;
+        let mut children = String::from("9000 ");
+        for (at, command) in commands.iter().enumerate() {
+            let child = 9001 + at;
+            children += &format!("{child} ");
+            std::fs::create_dir_all(proc_dir.join(child.to_string())).unwrap();
+            std::fs::write(proc_dir.join(format!("{child}/comm")), "bash\n").unwrap();
+            let line = format!("/bin/bash\0-c\0source /home/me/.claude/shell-snapshots/snapshot-bash-ab12.sh && eval '{command}' < /dev/null && pwd -P >| /tmp/claude-ab12-cwd\0");
+            std::fs::write(proc_dir.join(format!("{child}/cmdline")), line).unwrap();
+        }
+        std::fs::create_dir_all(proc_dir.join("9000")).unwrap();
+        std::fs::write(proc_dir.join("9000/comm"), "node\n").unwrap();
         std::fs::create_dir_all(proc_dir.join(format!("{pid}/task/{pid}"))).unwrap();
-        std::fs::write(proc_dir.join(format!("{pid}/task/{pid}/children")), "9001 9002 ").unwrap();
-        std::fs::create_dir_all(proc_dir.join("9001")).unwrap();
-        std::fs::write(proc_dir.join("9001/comm"), "bash\n").unwrap();
-        std::fs::write(proc_dir.join("9001/stat"), format!("9001 (bash) S {pid} 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {start} 0 0\n")).unwrap();
+        std::fs::write(proc_dir.join(format!("{pid}/task/{pid}/children")), children).unwrap();
     }
 
     async fn sessions(&self) -> Vec<Value> {
@@ -79,18 +86,22 @@ async fn shows_the_sessions_in_tmux_and_those_outside_it() {
 }
 
 #[tokio::test]
-async fn a_session_with_only_the_monitors_of_its_plugins_is_at_rest() {
+async fn a_session_is_at_rest_with_only_the_monitors_of_its_plugins_running() {
     let w = world().await;
     let (_, pid) = w.pane();
     let transcript = w.claude(pid, 4242, "shell");
     append_line(&transcript, &assistant("a1", "다 했습니다."));
     fake::age(&transcript, 60);
-    assert_eq!(w.sessions().await[0]["state"], "working", "when its shells cannot be told apart");
-    w.shell(4242, 150);
+    let monitor = "sh \"/home/me/.claude/plugins/cache/tool/monitors/review.sh\"";
+    // The monitors of its plugins run for as long as it does, whenever they were begun.
+    w.shells(4242, &[monitor, monitor]);
     assert_eq!(w.sessions().await[0]["state"], "done");
-    // A shell it began later is work of its own.
-    w.shell(4242, 60_000);
+    w.shells(4242, &[monitor, "make -j8", "sleep 600; tail -n 4 build.log"]);
     assert_eq!(w.sessions().await[0]["state"], "working");
+    // The conversation is told that the answer is over, and how much still runs.
+    let snapshot: Value = w.client.get(w.app.url("/api/tmux")).send().await.unwrap().json().await.unwrap();
+    let agent = &snapshot["sessions"][0]["windows"][0]["panes"][0]["agent"];
+    assert_eq!((&agent["state"], &agent["background"]), (&json!("done"), &json!(2)));
 }
 
 #[tokio::test]

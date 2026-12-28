@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, ItemPatch } from "../api";
-import { addNewer, addOlder, emptyThread } from "./thread";
+import { addNewer, addOlder, emptyThread, renew } from "./thread";
 
 const user = (id: string): Item => ({ id, ts: null, kind: "user", text: id });
 const tool = (id: string): Item => ({ id, ts: null, kind: "tool", name: "Bash", summary: "", input: {}, result: null, diff: null });
@@ -13,6 +13,13 @@ describe("thread", () => {
     let thread = addNewer(emptyThread(), [user("a"), user("b")]);
     thread = addNewer(thread, [user("b"), user("c")]);
     expect(ids(thread.items)).toEqual(["a", "b", "c"]);
+  });
+
+  it("does not put items from before the shown ones behind them", () => {
+    const shown = addOlder(emptyThread(), [user("c"), user("d")]);
+    const thread = addNewer(shown, [user("a"), tool("b"), patch("b"), user("c"), user("d"), user("e")]);
+    expect(ids(thread.items)).toEqual(["c", "d", "e"]);
+    expect(addOlder(thread, [user("a"), tool("b")]).items[1]).toMatchObject({ id: "b", result: { text: "out" } });
   });
 
   it("puts an older page in front, without repeats", () => {
@@ -61,5 +68,17 @@ describe("thread", () => {
     thread = addNewer(thread, patches);
     expect(thread.waiting.size).toBeLessThanOrEqual(256);
     expect(thread.waiting.has("missing-299")).toBe(true);
+  });
+});
+
+describe("a talk read again after a break", () => {
+  it("gets what came meanwhile, also the result of a tool that was running", () => {
+    const done = { ...tool("t"), result: { text: "out", truncated: false, error: false } } as Item;
+    const now = renew({ items: [user("a"), tool("t")], waiting: new Map() }, [done, user("b")]);
+    expect(now?.items).toEqual([user("a"), done, user("b")]);
+  });
+
+  it("is not joined to a page it does not meet", () => {
+    expect(renew({ items: [user("a")], waiting: new Map() }, [user("x")])).toBeNull();
   });
 });

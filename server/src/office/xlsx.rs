@@ -1,6 +1,7 @@
 //! Workbooks: every sheet's cells as the file stores them, with the styles, sizes, merges and
 //! frozen panes, kept and handed out a window of rows at a time.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -208,6 +209,33 @@ fn add(text: &mut String, more: &str) {
     text.push_str(head(more, CELL_TEXT_MAX.saturating_sub(text.len())));
 }
 
+/// A text with the characters Excel writes by their number, "_x000D_" for a carriage return, as
+/// themselves.
+fn unescaped(text: &str) -> Cow<'_, str> {
+    if !text.contains("_x") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("_x") {
+        let (before, code) = rest.split_at(at);
+        out.push_str(before);
+        let digits = code.get(2..6).filter(|d| code.get(6..7) == Some("_") && d.bytes().all(|b| b.is_ascii_hexdigit()));
+        match digits.and_then(|d| u32::from_str_radix(d, 16).ok()).and_then(char::from_u32) {
+            Some(c) => {
+                out.push(c);
+                rest = code.get(7..).unwrap_or("");
+            }
+            None => {
+                out.push_str("_x");
+                rest = code.get(2..).unwrap_or("");
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace("\r\n", "\n").replace('\r', "\n").into()
+}
+
 fn shared_strings(bytes: &[u8], memory: &mut Memory) -> Result<Vec<Arc<str>>, Refused> {
     let mut out: Vec<Arc<str>> = Vec::new();
     let mut current = String::new();
@@ -221,7 +249,7 @@ fn shared_strings(bytes: &[u8], memory: &mut Memory) -> Result<Vec<Arc<str>>, Re
             Piece::Close("t") => in_t = false,
             Piece::Close("si") => {
                 memory.hold(TEXT_BYTES + current.len())?;
-                out.push(current.as_str().into());
+                out.push(unescaped(&current).into());
             }
             Piece::Text(t) if in_t && phonetic == 0 => add(&mut current, t),
             _ => {}
@@ -536,8 +564,8 @@ fn sheet(bytes: &[u8], shared: &[Arc<str>], memory: &mut Memory, budget: &mut Bu
                     } else {
                         match cell.kind.as_str() {
                             "s" => cell.value.trim().parse::<usize>().ok().and_then(|i| shared.get(i)).map_or(Cell::Empty, |s| Cell::Text(s.clone())),
-                            "inlineStr" => Cell::Text(own(&cell.inline)?),
-                            "str" | "d" => Cell::Text(own(&cell.value)?),
+                            "inlineStr" => Cell::Text(own(&unescaped(&cell.inline))?),
+                            "str" | "d" => Cell::Text(own(&unescaped(&cell.value))?),
                             "b" => Cell::Bool(cell.value.trim() == "1"),
                             "e" => Cell::Error(own(&cell.value)?),
                             _ => match cell.value.trim().parse::<f64>() {
@@ -620,8 +648,9 @@ fn anchors(root: &Node) -> Vec<Value> {
 }
 
 pub(super) fn read(package: &mut Package) -> Result<Book, Refused> {
-    let workbook = package.need("xl/workbook.xml")?;
-    let rels = package.rels("xl/workbook.xml")?;
+    let main = package.main("xl/workbook.xml")?;
+    let workbook = package.need(&main)?;
+    let rels = package.rels(&main)?;
     let target = |kind: &str| rels.values().find(|r| r.kind == kind && !r.external).map(|r| r.target.clone());
     let mut budget = package.budget();
     let shared = match package.bytes(&target("sharedStrings").unwrap_or_else(|| "xl/sharedStrings.xml".into()))? {

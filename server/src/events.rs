@@ -49,6 +49,17 @@ impl Hub {
         let _ = self.sender.send(frame);
     }
 
+    /// Sends a tmux listing to every page when it is not the last one they had. Says whether it was sent.
+    fn listed(&self, frame: Frame) -> bool {
+        let mut last = self.last_tmux.lock().unwrap_or_else(|p| p.into_inner());
+        let changed = last.as_deref() != Some(&*frame);
+        if changed {
+            *last = Some(frame.clone());
+            self.publish(frame);
+        }
+        changed
+    }
+
     /// Asks for a fresh tmux listing now instead of at the next poll.
     pub fn refresh(&self) {
         self.refresh.notify_one();
@@ -97,15 +108,8 @@ pub async fn poll(state: AppState) {
         if state.hub.listeners() == 0 {
             continue;
         }
-        let Some(frame) = tmux_frame(&state).await else { continue };
-        let changed = {
-            let mut last = state.hub.last_tmux.lock().unwrap_or_else(|p| p.into_inner());
-            let changed = last.as_deref() != Some(&*frame);
-            *last = Some(frame.clone());
-            changed
-        };
-        if changed {
-            state.hub.publish(frame);
+        if let Some(frame) = tmux_frame(&state).await {
+            state.hub.listed(frame);
         }
     }
 }
@@ -132,12 +136,14 @@ struct Follow {
 async fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
     let info = state.claude.info(&watched.pane)?;
     let path = info.located.transcript;
-    let offset = match &watched.at {
-        Some((known, offset)) if *known == path => *offset,
+    let known = watched.at.as_ref().filter(|(known, _)| *known == path).map(|(_, offset)| *offset);
+    let reading = path.clone();
+    let offset = match known {
+        Some(offset) if tokio::task::spawn_blocking(move || transcript::goes_on(&reading, offset)).await.unwrap_or(true) => offset,
         // A session this connection has not followed yet: begin at its present end.
         _ => {
-            // The pane went on with another session (after /clear or a resume): what the
-            // app shows is the old one, so it is told to read again.
+            // The pane went on with another session (after /clear or a resume), or its file was
+            // written anew: what the app shows is the old one, so it is told to read again.
             let changed = watched.at.is_some();
             let reading = path.clone();
             let end = tokio::task::spawn_blocking(move || transcript::read_tail(&reading, None, 0).map(|page| page.end).unwrap_or(0))
@@ -163,8 +169,8 @@ async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
     let mut tick = tokio::time::interval(FOLLOW);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     if let Some(frame) = tmux_frame(&state).await {
-        *state.hub.last_tmux.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame.clone());
-        if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
+        // One that every page is sent comes to this one with the others.
+        if !state.hub.listed(frame.clone()) && socket.send(Message::Text(frame.to_string().into())).await.is_err() {
             return;
         }
     }
@@ -204,8 +210,11 @@ async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
                                 if !watching.iter().any(|w| w.pane == pane) {
                                     // Find its session now, so following starts from this moment.
                                     crate::claude::inspect(&state, &pane).await;
-                                    let mut watched = Follow { pane, at: None };
-                                    follow(&state, &mut watched).await;
+                                    // The app reads the talk itself meanwhile: what it already has read is where to go on.
+                                    let mut watched = Follow { at: state.claude.just_read(device, &pane), pane };
+                                    if watched.at.is_none() {
+                                        follow(&state, &mut watched).await;
+                                    }
                                     watching.push(watched);
                                 }
                             }

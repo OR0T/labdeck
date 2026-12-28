@@ -18,7 +18,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, Notify};
 
-use super::graphics::{placeholder_ids, Found, Image, Kept};
+use super::graphics::{placeholder_ids, Found, Graphics, Image, Kept};
 use super::ids::{PaneId, SessionId, WindowId};
 use super::Tmux;
 
@@ -96,7 +96,8 @@ pub struct Flags {
     pub lagged: AtomicBool,
     /// The pane or the whole session is gone.
     pub closed: AtomicBool,
-    /// The tmux client stopped, but the pane may still be there: the viewer finds the next one.
+    /// The tmux client stopped, or the pane left its session, but it may still be there: the viewer
+    /// finds the next one.
     pub ended: AtomicBool,
 }
 
@@ -178,6 +179,8 @@ struct Shared {
     asked: HashMap<PaneId, (Instant, BTreeSet<u32>)>,
     /// Panes with an automatic redraw loop currently running.
     redrawing: HashSet<PaneId>,
+    /// Watched panes that another session's client reads as well, and keeps the pictures of.
+    beside: HashMap<PaneId, Graphics>,
 }
 
 pub struct Session {
@@ -186,7 +189,7 @@ pub struct Session {
     /// Told when tmux's sessions change and when this client ends.
     changed: Arc<Notify>,
     started: Instant,
-    commands: mpsc::UnboundedSender<(String, Pending)>,
+    commands: mpsc::UnboundedSender<(String, Vec<Pending>)>,
     shared: Mutex<Shared>,
     alive: AtomicBool,
     child: Mutex<Option<Child>>,
@@ -213,17 +216,27 @@ impl Session {
     }
 
     fn attach(tmux: &Tmux, id: SessionId, pictures: Arc<Kept>, changed: Arc<Notify>, flags: &str, reads: bool) -> std::io::Result<Arc<Session>> {
-        let mut child = tmux
-            .command()
+        let mut command = tmux.command();
+        command
             .args(["-C", "attach-session", "-f", flags, "-t", id.as_str()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        // When labdeck is killed with output on its way, tmux waits for ever for somebody to take
+        // it, and the client stays. The signal comes when the thread that started it ends: here a
+        // worker of the runtime, which lasts as long as labdeck.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            command.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
+        let mut child = command.spawn()?;
         let mut stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
-        let (commands, mut queue) = mpsc::unbounded_channel::<(String, Pending)>();
+        let (commands, mut queue) = mpsc::unbounded_channel::<(String, Vec<Pending>)>();
         let session = Arc::new_cyclic(|me| Session {
             id,
             me: me.clone(),
@@ -248,11 +261,12 @@ impl Session {
         // One writer, so the order of `pending` always matches the order tmux reads commands in.
         let writer = Arc::downgrade(&session);
         tokio::spawn(async move {
-            while let Some((line, pending)) = queue.recv().await {
+            while let Some((mut line, pending)) = queue.recv().await {
                 let Some(session) = writer.upgrade() else { break };
-                session.shared().pending.push_back(pending);
+                session.shared().pending.extend(pending);
                 drop(session);
-                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.write_all(b"\n").await.is_err() {
+                line.push('\n');
+                if stdin.write_all(line.as_bytes()).await.is_err() {
                     break;
                 }
             }
@@ -295,7 +309,7 @@ impl Session {
     }
 
     fn send(&self, line: String, pending: Pending) {
-        let _ = self.commands.send((line, pending));
+        let _ = self.commands.send((line, vec![pending]));
     }
 
     /// Runs a tmux command and waits for what it printed.
@@ -336,11 +350,12 @@ impl Session {
 
     /// Asks for the pane's screen. The viewer gets it as its next `Event::Screen`.
     fn snapshot(&self, pane: &PaneId, viewer: u64) {
-        self.send(
-            format!("display-message -p -t {pane} '#{{cursor_x}} #{{cursor_y}} #{{pane_width}} #{{pane_height}} {MODES}'"),
-            Pending::Info { pane: pane.clone(), viewer },
-        );
-        self.send(format!("capture-pane -p -e -J -S -{HISTORY} -t {pane}"), Pending::Capture { pane: pane.clone(), viewer });
+        let info = format!("display-message -p -t {pane} '#{{cursor_x}} #{{cursor_y}} #{{pane_width}} #{{pane_height}} {MODES}'");
+        let capture = format!("capture-pane -p -e -J -S -{HISTORY} -t {pane}");
+        // In one write: tmux reads no output between two commands that come together, so the
+        // cursor is the captured screen's.
+        let pending = vec![Pending::Info { pane: pane.clone(), viewer }, Pending::Capture { pane: pane.clone(), viewer }];
+        let _ = self.commands.send((format!("{info}\n{capture}"), pending));
     }
 
     pub fn unsubscribe(&self, pane: &PaneId, viewer: u64) {
@@ -357,9 +372,11 @@ impl Session {
         }
     }
 
-    /// Types bytes into a pane.
+    /// Types bytes into a pane. In one that a terminal left scrolled back tmux would take them for
+    /// its copy mode, so that ends first; in any other the command is refused, which does nothing.
     pub fn input(&self, pane: &PaneId, bytes: &[u8]) {
         self.shared().typed.insert(pane.clone(), Instant::now());
+        self.send(format!("send-keys -t {pane} -X cancel"), Pending::Ignore);
         for chunk in bytes.chunks(512) {
             let mut line = String::with_capacity(24 + chunk.len() * 3);
             line.push_str("send-keys -t ");
@@ -480,7 +497,18 @@ impl Session {
             shared.read.insert(pane.clone());
         }
         // Pictures are taken out even where nobody watches, so a viewer who comes later has them.
-        let (data, mut found) = self.pictures.feed(pane, self.client, data);
+        let (data, mut found) = match self.pictures.feed_unless_newer(pane, self.client, data) {
+            Ok(fed) => {
+                shared.beside.remove(pane);
+                fed
+            }
+            // The window is in two sessions, and tmux gives its output to the clients of both.
+            Err(data) if shared.viewers.contains_key(pane) => shared.beside.entry(pane.clone()).or_default().feed(&data),
+            Err(_) => {
+                shared.beside.remove(pane);
+                return;
+            }
+        };
         if found.len() > 1 {
             // Of several placements of one picture in a row of output, the last is what counts.
             let mut later = HashSet::new();
@@ -577,7 +605,14 @@ impl Session {
                 let known: HashSet<u32> = images.iter().map(|image| image.id).collect();
                 let missing: BTreeSet<u32> =
                     placeholder_ids(&data, info.rows as usize).into_iter().filter(|id| !known.contains(id)).collect();
-                let _ = v.sender.try_send(Event::Screen { cols: info.cols, rows: info.rows, data: screen(&data, info), images });
+                if v.sender.try_send(Event::Screen { cols: info.cols, rows: info.rows, data: screen(&data, info), images }).is_err() {
+                    // No room left: what follows belongs to a screen the viewer never got.
+                    v.flags.lagged.store(true, Ordering::SeqCst);
+                    if let Some(list) = shared.viewers.get_mut(&pane) {
+                        list.retain(|v| v.id != viewer);
+                    }
+                    return;
+                }
                 if !missing.is_empty() {
                     match Self::ask(&mut shared, &pane, missing.clone()) {
                         Ok(asked_at) => {
@@ -617,13 +652,15 @@ impl Session {
                     shared.typed.remove(&pane);
                     shared.asked.remove(&pane);
                     shared.redrawing.remove(&pane);
+                    shared.beside.remove(&pane);
                 }
                 let gone: Vec<PaneId> =
                     shared.viewers.keys().filter(|p| !present.contains_key(p.as_str())).cloned().collect();
                 for pane in gone {
                     if let Some(list) = shared.viewers.remove(&pane) {
                         for v in list {
-                            v.flags.closed.store(true, Ordering::SeqCst);
+                            // Closed, or moved to another session, whose reader the viewer finds.
+                            v.flags.ended.store(true, Ordering::SeqCst);
                         }
                     }
                 }
@@ -821,6 +858,7 @@ impl Session {
     /// Its viewers find the next client, or that the pane is gone.
     fn ended(&self) {
         self.alive.store(false, Ordering::SeqCst);
+        self.pictures.left(self.client);
         let mut shared = self.shared();
         for (_, list) in shared.viewers.drain() {
             for v in list {

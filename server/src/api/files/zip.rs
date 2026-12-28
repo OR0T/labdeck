@@ -411,11 +411,30 @@ impl ZipStreamer {
     }
 }
 
+/// The names in an archive. Two that are not UTF-8 can read the same, and unpacking would keep
+/// only the last of them.
+#[derive(Default)]
+struct Names(HashSet<String>);
+
+impl Names {
+    fn own(&mut self, name: String) -> String {
+        let mut own = name.clone();
+        let mut n = 1;
+        while !self.0.insert(own.clone()) {
+            n += 1;
+            let dot = name.rfind('.').filter(|at| *at > name.rfind('/').map_or(0, |slash| slash + 1)).unwrap_or(name.len());
+            own = format!("{} ({n}){}", &name[..dot], &name[dot..]);
+        }
+        own
+    }
+}
+
 fn stream_zip(paths: Vec<PathBuf>, tx: mpsc::Sender<Result<Vec<u8>, std::io::Error>>) {
     let mut writer = ZipStreamer { tx, offset: 0, entries: Vec::new(), aborted: false };
     let mut visited_dirs: HashSet<(u64, u64)> = HashSet::new();
     let mut emitted = 0usize;
     let roots = paths.clone();
+    let mut names = Names::default();
 
     for root in paths {
         if writer.is_cancelled() || emitted >= MAX_ZIP_ENTRIES {
@@ -429,6 +448,7 @@ fn stream_zip(paths: Vec<PathBuf>, tx: mpsc::Sender<Result<Vec<u8>, std::io::Err
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "root".to_string());
+        let base_name = names.own(base_name);
         if meta.is_file() {
             emitted += 1;
             writer.write_file(&root, &base_name, meta.mtime(), meta.mode());
@@ -462,7 +482,7 @@ fn stream_zip(paths: Vec<PathBuf>, tx: mpsc::Sender<Result<Vec<u8>, std::io::Err
                         continue; // Never follow symlinks when archiving directories.
                     }
                     let cname = child.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    let rel = format!("{prefix}/{cname}");
+                    let rel = names.own(format!("{prefix}/{cname}"));
                     if cmeta.is_dir() {
                         if stack.len() < MAX_ZIP_ENTRIES {
                             stack.push((child, rel));

@@ -421,3 +421,21 @@ fn pictures_in_a_result_and_in_a_message_say_where_they_are() {
     assert!(labdeck::claude::transcript::image(&path, 0, 0, None).is_none());
     assert!(labdeck::claude::transcript::image(&path, at + 3, 0, Some(1)).is_none());
 }
+
+/// With a picture in it, Claude Code keeps what was sent meanwhile in blocks, as it does in a user line.
+#[test]
+fn a_message_with_a_picture_sent_while_claude_worked_is_a_user_item() {
+    let (_dir, path) = file();
+    let mut line: Value = serde_json::from_str(&queued("q1", "", json!({"kind": "human"}), false)).unwrap();
+    line["attachment"]["prompt"] = json!([{"type": "text", "text": "[Image #1] 이것도 봐줘"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}}]);
+    append_line(&path, &line.to_string());
+    assert_eq!(texts(&read_tail(&path, None, 10).unwrap().items), ["[Image #1] 이것도 봐줘"]);
+}
+
+#[test]
+fn a_shell_command_typed_to_claude_code_is_shown_as_typed_and_its_output_is_not_the_persons() {
+    let (_dir, path) = file();
+    append_line(&path, &user("u0", "<bash-input>git status</bash-input>"));
+    append_line(&path, &user("u1", "<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"));
+    assert_eq!(texts(&read_tail(&path, None, 10).unwrap().items), ["!git status"]);
+}

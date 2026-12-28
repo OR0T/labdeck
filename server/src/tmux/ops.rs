@@ -11,7 +11,8 @@ use super::{Result, Tmux};
 pub const PICTURES: &str = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1";
 
 pub async fn new_session(tmux: &Tmux, name: &str, path: &str) -> Result<SessionId> {
-    let args = ["new-session", "-d", "-P", "-F", "#{session_id}", "-e", PICTURES, "-s", name, "-c", path];
+    let (name, path) = (plain(name), plain(path));
+    let args = ["new-session", "-d", "-P", "-F", "#{session_id}", "-e", PICTURES, "-s", &name, "-c", &path];
     let out = match tmux.run(&args).await {
         // tmux before 3.2 has no -e here; the session is made without it.
         Err(super::TmuxError::Failed(error)) if error.contains("unknown option") => {
@@ -43,16 +44,16 @@ pub async fn pane_path(tmux: &Tmux, pane: &PaneId) -> Result<String> {
 }
 
 pub async fn new_window(tmux: &Tmux, session: &SessionId, path: Option<&str>) -> Result<WindowId> {
-    let target = format!("{session}:");
+    let (target, path) = (format!("{session}:"), path.map(plain));
     let mut args = vec!["new-window", "-P", "-F", "#{window_id}", "-e", PICTURES, "-t", &target];
-    if let Some(path) = path {
+    if let Some(path) = &path {
         args.extend(["-c", path]);
     }
     tmux.run(&args).await?.trim().parse().map_err(super::TmuxError::Failed)
 }
 
 pub async fn rename_window(tmux: &Tmux, window: &WindowId, name: &str) -> Result<()> {
-    tmux.run(&["rename-window", "-t", window.as_str(), "--", name]).await.map(drop)
+    tmux.run(&["rename-window", "-t", window.as_str(), "--", &plain(name)]).await.map(drop)
 }
 
 pub async fn kill_window(tmux: &Tmux, window: &WindowId) -> Result<()> {

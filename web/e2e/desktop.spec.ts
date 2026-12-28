@@ -1712,3 +1712,61 @@ test.describe("a terminal in the Mac's own look", () => {
       else await expect.poll(() => own(".xterm-viewport")).toBe("rgb(255, 255, 255)");
     });
 });
+
+test("windows left on a larger screen are within reach on this one, and fill the larger one again", async ({ lab, signedIn: page }) => {
+  const small = page.viewportSize()!;
+  const large = { width: 1920, height: 1080 };
+  await page.setViewportSize(large);
+  const plain = { path: "/settings", x: 0, y: 0, w: 700, h: 500, min: false, full: false, space: 0 };
+  // One in the corner of the large screen, one in the right half of it, and one that has all of it.
+  const all = { x: 0, y: 0, w: large.width, h: large.height };
+  const kept = { windows: [{ ...plain, id: 1, path: "/machine", x: 1300, y: 850 }, { ...plain, id: 2, path: "/files", zone: "right" }, { ...plain, id: 3, ...all }], next: 4 };
+  await page.request.put(`${lab.url}/api/desk`, { headers: await keyHeader(page), data: { desk: kept } });
+  await desktop(lab, page, "/");
+  await expect(windows(page)).toHaveCount(3);
+  const whole = (await page.locator(".desk-area").boundingBox())!;
+  const mine = (id: number) => page.locator(`[data-win-id="${id}"]`);
+  await page.goto("about:blank");
+  await page.setViewportSize(small);
+
+  await desktop(lab, page, "/");
+  await expect(windows(page)).toHaveCount(3);
+  const area = (await page.locator(".desk-area").boundingBox())!;
+  await expect.poll(async () => (await box(mine(1))).x).toBeLessThan(area.width);
+  expect((await box(mine(1))).y).toBeLessThan(area.y + area.height);
+  const half = await box(mine(2));
+  expect(half.x + half.width).toBeCloseTo(area.width, 0);
+  expect((await box(mine(3))).width).toBeCloseTo(area.width, 0);
+  await page.goto("about:blank");
+  await page.setViewportSize(large);
+
+  await desktop(lab, page, "/");
+  await expect.poll(async () => (await box(mine(3))).width).toBeCloseTo(whole.width, 0);
+});
+
+test("the page keeps its height while it is zoomed with two fingers", async ({ lab, signedIn: page, browserName }) => {
+  test.skip(browserName !== "chromium", "the zoom is set through Chromium");
+  await desktop(lab, page);
+  const height = () => page.locator(".desk").evaluate((element) => element.clientHeight);
+  const before = await height();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await expect.poll(() => page.evaluate(() => window.visualViewport!.scale)).toBeCloseTo(2, 1);
+  await page.waitForTimeout(300);
+  expect(Math.abs((await height()) - before)).toBeLessThan(3);
+});
+
+test("a window that fills the screen is whole among all windows, and covers no other", async ({ lab, signedIn: page }) => {
+  const win = { path: "/settings", x: 0, y: 0, w: 700, h: 500, min: false, space: 0 };
+  const kept = { windows: [{ ...win, id: 1, full: true }, { ...win, id: 2, full: false }, { ...win, id: 3, full: true }], next: 4 };
+  await page.request.put(`${lab.url}/api/desk`, { headers: await keyHeader(page), data: { desk: kept } });
+  await desktop(lab, page, "/");
+  await expect(windows(page)).toHaveCount(3);
+  await bar(page).getByRole("button", { name: "모든 창" }).click();
+  await page.waitForTimeout(600);
+  const boxes = await windows(page).evaluateAll((found) => found.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
+  const [first, second, third] = boxes;
+  for (const one of boxes) expect(one.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(first.right).toBeLessThanOrEqual(second.left);
+  expect(first.bottom).toBeLessThanOrEqual(third.top);
+});

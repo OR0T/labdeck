@@ -165,6 +165,9 @@ export function formatSpeed(bps: number): string {
   return `${fileSize(bps)}/s`;
 }
 
+// Made once: made anew for each pair, a folder of 50,000 files takes seconds to sort.
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
 /** Always places folders first, then sorts by the active column with NFC-normalized names. */
 export function sortEntries(entries: FileEntry[], field: SortField, dir: SortDir): FileEntry[] {
   const sign = dir === "asc" ? 1 : -1;
@@ -176,10 +179,7 @@ export function sortEntries(entries: FileEntry[], field: SortField, dir: SortDir
     let cmp = 0;
     switch (field) {
       case "name":
-        cmp = a.name.normalize("NFC").localeCompare(b.name.normalize("NFC"), undefined, {
-          numeric: true,
-          sensitivity: "base",
-        });
+        cmp = byName.compare(a.name.normalize("NFC"), b.name.normalize("NFC"));
         break;
       case "size":
         cmp = a.size - b.size;

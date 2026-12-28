@@ -167,10 +167,12 @@ async fn login(State(state): State<AppState>, headers: HeaderMap, Body(body): Bo
         return Err(too_many());
     }
     let stored = state.store.meta("password_hash").map_err(db)?;
-    let mut ok = match stored {
+    let mut ok = match stored.clone() {
         Some(stored) => verify(body.password, stored).await,
         None => false,
     };
+    // Changed while it was checked, it was the old one: nobody signs in with that any more.
+    ok &= state.store.meta("password_hash").map_err(db)? == stored;
     if let Some(key) = key {
         // A code is spent by being tried, whatever the password was.
         ok &= spend_code(&state, &key, &body.code, now)?;
