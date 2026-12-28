@@ -1,0 +1,104 @@
+#!/bin/sh
+# Sent over stdin to sh. Only the operation, port and numeric uid are arguments.
+# check is read-only. start never installs. install never replaces an existing file.
+set -eu
+finish() { printf '\nLABDECK %s\n' "$*"; exit 0; }
+
+status() {
+    if reply=$("$bin" status "$@" 2>/dev/null); then
+        port_found=$(printf '%s\n' "$reply" | awk 'NR==1 && /^running on port [0-9]+( |$)/ {print $4}')
+        [ -n "$port_found" ] || finish UNKNOWN
+        finish running "$port_found"
+    else
+        case "$reply" in 'not running on port '*) return 0 ;; *) finish UNKNOWN ;; esac
+    fi
+}
+
+check_port() {
+    if command -v ss >/dev/null; then
+        listeners=$(ss -H -ltn "sport = :$port" 2>/dev/null) || finish PORT
+        [ -z "$listeners" ] || finish BUSY
+    else
+        # Minimal Linux installations may not have iproute2.
+        set -- /proc/net/tcp
+        if [ -e /proc/net/tcp6 ]; then set -- "$@" /proc/net/tcp6; fi
+        occupied=$(awk -v p="$(printf ':%04X' "$port")" '$4 == "0A" && substr($2,length($2)-4)==p {print 1; exit}' "$@") || finish PORT
+        [ -z "$occupied" ] || finish BUSY
+    fi
+}
+
+install_binary() {
+    # Pin the official static bootstrap binary. Its supervisor handles future updates.
+    url=https://github.com/OR0T/labdeck/releases/download/v1.6.12/labdeck-x86_64-linux
+    sha=eeab4020cfe5f9f543bb37878a5453fcc1cc4eb562d39fae1ddd0e470e0b51dd
+    mkdir -p "$HOME/.local/bin" || finish WRITE
+    tmp=$(mktemp "$bin.XXXXXXXX") || finish WRITE
+    trap 'rm -f -- "$tmp"' EXIT
+    curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 90 \
+        --max-filesize 35000000 -o "$tmp" "$url" || finish FETCH
+    printf '%s  %s\n' "$sha" "$tmp" | sha256sum -c - >/dev/null || finish HASH
+    chmod 700 "$tmp" && "$tmp" --version >/dev/null || finish EXEC
+    check_port
+    # Atomic creation only, even if a second PC installed it in the meantime.
+    ln -T -- "$tmp" "$bin" || finish WRITE
+}
+
+main() {
+    action=$1
+    port=$2
+    export PATH="$HOME/.local/bin:$PATH"
+    uid=$(id -u)
+    if [ "$action" != check ] && [ "$uid" != "$3" ]; then finish CHANGED; fi
+    bin=$(command -v labdeck || true)
+    if [ -n "$bin" ]; then
+        case "$bin" in /*) ;; *) finish UNKNOWN ;; esac
+        # status verifies /api/health against this user's instance-id.
+        status --port "$port"
+        status
+        needed=start
+    else
+        bin="$HOME/.local/bin/labdeck"
+        if [ -e "$bin" ] || [ -L "$bin" ]; then finish WRITE; fi
+        needed=install
+    fi
+    if [ "$action" != check ] && [ "$action" != "$needed" ]; then finish CHANGED; fi
+    [ "$(uname -s)" = Linux ] || finish OS
+    for file in "$HOME"/.local/share/labdeck/serve.pid "$HOME"/.local/share/labdeck/supervise.pid; do
+        [ -f "$file" ] || continue
+        pid=$(cat "$file")
+        case "$pid" in ''|*[!0-9]*|0) finish UNKNOWN ;; esac
+        if kill -0 "$pid" 2>/dev/null; then finish ACTIVE; fi
+    done
+    [ "$uid" != 0 ] || finish ROOT
+    check_port
+    if [ -z "${LABDECK_TMUX:-}" ]; then LABDECK_TMUX=$(command -v tmux || true); fi
+    "$LABDECK_TMUX" -V 2>/dev/null | awk '
+        {sub(/^tmux (next-)?/, ""); split($0, v, /[.]/)}
+        v[1]+0>3 || (v[1]+0==3 && v[2]+0>=2) {ok=1}
+        END {exit !ok}' || finish TMUX
+    command -v setsid >/dev/null && command -v nohup >/dev/null || finish TOOLS
+    if [ "$needed" = install ]; then
+        [ "$(uname -m)" = x86_64 ] || finish OS
+        command -v curl >/dev/null && command -v sha256sum >/dev/null || finish DOWNLOAD_TOOLS
+    fi
+    if [ "$action" = check ]; then finish "$needed" "$uid" "$(id -un)"; fi
+
+    if [ "$action" = install ]; then
+        original_mask=$(umask)
+        umask 077
+        install_binary
+        umask "$original_mask"
+    fi
+    cd "$HOME"
+    export LABDECK_TMUX
+    setsid nohup "$bin" supervise --port "$port" </dev/null >/dev/null 2>&1 &
+    n=0
+    while [ "$n" -lt 30 ]; do
+        status --port "$port"
+        n=$((n+1))
+        sleep 0.4
+    done
+    finish START
+}
+
+main "$@" </dev/null
