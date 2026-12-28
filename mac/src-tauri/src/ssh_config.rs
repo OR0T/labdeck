@@ -14,6 +14,11 @@ pub struct SshHost {
 
 /// Reads concrete `Host` entries from the user's `~/.ssh/config` (and any `Include`d files).
 pub fn read_default_ssh_hosts() -> Vec<SshHost> {
+    #[cfg(windows)]
+    let Some(home) = std::env::home_dir() else {
+        return Vec::new();
+    };
+    #[cfg(not(windows))]
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return Vec::new();
     };
@@ -205,6 +210,12 @@ fn unquote(s: &str) -> String {
 }
 
 fn expand_include(pattern: &str, ssh_dir: &Path) -> Vec<PathBuf> {
+    #[cfg(windows)]
+    let expanded = match Path::new(pattern).strip_prefix("~") {
+        Ok(path) => ssh_dir.parent().unwrap_or(ssh_dir).join(path),
+        Err(_) => ssh_dir.join(pattern),
+    };
+    #[cfg(not(windows))]
     let expanded = if let Some(rest) = pattern.strip_prefix("~/") {
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
             home.join(rest)
@@ -346,6 +357,22 @@ Host bastion
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn includes_from_the_user_profile_with_windows_separators() {
+        let home = temp_dir("profile");
+        let dir = home.join(".ssh");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("config"), "Include \"~\\서버 목록\\*.conf\"\r\nInclude ~/.ssh/extra\r\n").unwrap();
+        fs::create_dir(home.join("서버 목록")).unwrap();
+        fs::write(home.join("서버 목록/a.conf"), "Host lab-a\r\n").unwrap();
+        fs::write(dir.join("extra"), "Host lab-b\n").unwrap();
+        let hosts = read_ssh_hosts_from_path(&dir.join("config"), &dir);
+        let aliases: Vec<_> = hosts.iter().map(|h| h.alias.as_str()).collect();
+        assert_eq!(aliases, ["lab-a", "lab-b"]);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]
