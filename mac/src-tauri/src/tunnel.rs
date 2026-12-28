@@ -344,6 +344,8 @@ async fn run_supervisor(
     on_change: StateCallback,
 ) {
     let mut target: Option<(String, u16)> = None;
+    // Where it was connected last, for connecting again after a disconnect.
+    let mut last = None;
     let mut backoff_secs: u64 = 1;
 
     loop {
@@ -367,11 +369,16 @@ async fn run_supervisor(
                     target = Some((host, remote_port));
                     backoff_secs = 1;
                 }
-                Some(ControlMsg::Reconnect) | Some(ControlMsg::Disconnect) => {}
+                Some(ControlMsg::Reconnect) => {
+                    target = last.clone();
+                    backoff_secs = 1;
+                }
+                Some(ControlMsg::Disconnect) => {}
                 Some(ControlMsg::Shutdown) | None => break,
             }
             continue;
         };
+        last = target.clone();
 
         // If preferred port (e.g. 8770) is already serving labdeck via an existing tunnel
         // for this host, share it directly so browser/terminal/app all use localhost:8770.
@@ -932,6 +939,17 @@ mod tests {
         tunnel.disconnect();
         let now = wait_for(&tunnel, |now| now.status == TunnelStatus::Idle);
         assert_eq!((now.host.as_deref(), now.last_error), (Some("labdeck-test.invalid"), None));
+        tunnel.shutdown();
+    }
+
+    #[test]
+    fn reconnecting_after_disconnecting_connects_again() {
+        let tunnel = failing();
+        tunnel.disconnect();
+        wait_for(&tunnel, |now| now.status == TunnelStatus::Idle);
+        tunnel.reconnect();
+        let now = wait_for(&tunnel, |now| now.status != TunnelStatus::Idle);
+        assert_eq!(now.host.as_deref(), Some("labdeck-test.invalid"));
         tunnel.shutdown();
     }
 }
