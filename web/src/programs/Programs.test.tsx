@@ -8,12 +8,14 @@ import Programs from "./Programs";
 import type { ProgramsOverview } from "./types";
 import type { Change } from "./usePrograms";
 
+const live = vi.hoisted(() => ({ sessions: [] as unknown[] }));
 vi.mock("../events-context", () => ({
-  useEvents: () => ({ snapshot: { sessions: [] }, connected: true }),
+  useEvents: () => ({ snapshot: { sessions: live.sessions }, connected: true }),
   useEventsClient: () => ({ onPrograms: () => () => undefined }),
 }));
 
 vi.mock("../session/Terminal", () => ({ default: () => <div data-testid="agent-terminal" /> }));
+vi.mock("../session/Conversation", () => ({ default: () => <div data-testid="agent-chat" /> }));
 
 const place = { session: "$1", window: "@1", pane: "%1" };
 const baseOverview: ProgramsOverview = {
@@ -57,6 +59,7 @@ const endpoint = `/api/programs/workspaces/${workspace.id}/agent`;
 describe("Programs screen", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    live.sessions = [];
   });
   afterEach(() => {
     cleanup();
@@ -83,6 +86,30 @@ describe("Programs screen", () => {
     expect(screen.queryByTestId("agent-terminal")).toBeNull();
     rerender(tab(true));
     expect(await screen.findByTestId("agent-terminal")).toBeInTheDocument();
+  });
+
+  const talks = (kind: string) => [{ id: "$1", name: "w", windows: [{ id: "@1", panes: [{ id: "%2", agent: { kind, state: "done", summary: "", since: 0 } }] }] }];
+  const agentPane = (agent: Partial<typeof attached.agent>) => (
+    <AgentPane workspace={{ ...attached, agent: { ...attached.agent, ...agent } }} agents={agents} change={change} onAsk={vi.fn()} />
+  );
+
+  it("shows the talk of the Claude Code in the pane, also one started there by hand", async () => {
+    live.sessions = talks("claude");
+    // In place of the shell, as with exec; or after another agent has ended.
+    const { rerender } = render(agentPane({ alive: false }));
+    expect(await screen.findByTestId("agent-chat")).toBeInTheDocument();
+    rerender(agentPane({ kind: "codex" }));
+    expect(screen.getByTestId("agent-chat")).toBeInTheDocument();
+  });
+
+  it("keeps the terminal in view when the agent in it is started again by hand", async () => {
+    live.sessions = talks("claude");
+    const { rerender } = render(agentPane({}));
+    expect(await screen.findByTestId("agent-chat")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "터미널" }));
+    expect(await screen.findByTestId("agent-terminal")).toBeInTheDocument();
+    rerender(agentPane({ version: "second" }));
+    expect(screen.getByTestId("agent-terminal")).toBeInTheDocument();
   });
 
   it("replaces just the confirmed AI, without closing the program first", async () => {

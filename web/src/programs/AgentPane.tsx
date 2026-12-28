@@ -32,13 +32,14 @@ export function AgentPane({ workspace, agents, change, onAsk }: Props & { onAsk:
   const [terminalFor, setTerminalFor] = useState<string>();
   const [opened, setOpened] = useState<string>();
   const { agent } = workspace;
-  const instance = agent?.version ?? agent?.pane;
+  const instance = agent?.pane;
   // An agent started on another device need not load a hidden terminal or chat here.
   useEffect(() => {
     if (seen) setOpened(instance);
   }, [seen, instance]);
   const pane = placeIn(snapshot, agent)?.pane;
-  const ai = agent?.alive && pane?.id === agent.pane && pane.agent?.kind === agent.kind ? pane.agent : null;
+  // What runs in the pane counts, also when it was started there by hand.
+  const ai = pane?.id === agent?.pane ? (pane?.agent ?? null) : null;
   const chat = Boolean(ai) && terminalFor !== instance;
 
   async function start(kind: string) {
