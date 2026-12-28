@@ -1,0 +1,54 @@
+.welcome {
+  position: relative;
+  margin: 14px auto;
+  padding: 16px;
+  width: min(100%, 440px);
+  border-radius: var(--radius-group);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.desk-area > .welcome {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  max-width: calc(100% - 2 * var(--dock-across) - 24px);
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  transform: translate(-50%, -50%);
+  padding: 24px;
+  box-shadow: 0 10px 36px rgb(0 0 0 / 15%);
+}
+.desk[data-dock="bottom"] .welcome {
+  top: calc(50% - var(--dock-across) / 2);
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - var(--dock-across) - var(--foot) - 32px);
+}
+.welcome h2 { font-size: 17px; margin: 0 68px 0 0; letter-spacing: -0.02em; }
+.desk .welcome h2 { font-size: 20px; }
+.welcome p { color: var(--muted); margin: 6px 0 16px; font-size: 14px; text-wrap: pretty; }
+.welcome-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.welcome-actions .btn { min-height: 44px; padding-inline: 14px; font-size: 14px; }
+.welcome-skip {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  position: absolute;
+  top: 7px;
+  right: 4px;
+  padding: 0 12px;
+  min-height: 44px;
+  font-size: 13px;
+}
+.desk .welcome-skip { top: 18px; right: 12px; }
+.welcome-skip:hover { text-decoration: underline; }
+.welcome button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.guide-menu { flex: none; }
+@media (max-width: 740px) {
+  .desk > .menubar { gap: 6px; }
+  .guide-menu { padding-inline: 2px; }
+}

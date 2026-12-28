@@ -28,6 +28,16 @@
   font-size: 13px;
   margin: 0;
 }
+.login summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 700;
+}
+.login details code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .login code {
   font-family: var(--font-num);
   background: var(--line);

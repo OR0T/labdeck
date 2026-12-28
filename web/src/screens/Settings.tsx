@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent 
 import { api, ApiError, type Device } from "../api";
 import { FONT_MAX, FONT_MIN, readPref, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
+import { useGuide } from "../guide/Welcome";
 import { chooseDockSide, DOCK_SIDES, keptDockSide, onDock, type DockSide } from "../shell/dock";
 import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
 import { chooseWallpaper, chosenWallpaper, putUp, WALLPAPERS, type Wallpaper } from "../shell/wallpaper";
@@ -23,6 +24,7 @@ const PARTS = [
 ];
 
 export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
+  const guide = useGuide();
   const [devices, setDevices] = useState<Device[]>([]);
   const [naming, setNaming] = useState<string | null>(null);
   const [nameError, setNameError] = useState("");
@@ -104,9 +106,10 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
       parts={PARTS}
       className="settings"
       actions={
-        <button className="btn danger" onClick={logout}>
-          {t.logout}
-        </button>
+        <>
+          <button className="btn" onClick={() => guide.open("index")}>{strings.guide.label}</button>
+          <button className="btn danger" onClick={logout}>{t.logout}</button>
+        </>
       }
     >
       <p className="group-label" id="devices-label" data-part="devices">

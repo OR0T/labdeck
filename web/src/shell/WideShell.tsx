@@ -27,6 +27,7 @@ export function WideShell() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
+        if (event.target instanceof Element && event.target.closest("dialog")) return;
         event.preventDefault();
         event.stopPropagation();
         toggle();

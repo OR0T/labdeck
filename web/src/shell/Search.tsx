@@ -6,6 +6,7 @@ const MOST = 8;
 
 export interface Found {
   label: string;
+  alias?: string;
   kind: keyof typeof t.kinds;
   run: () => void;
 }
@@ -15,7 +16,11 @@ export function Search({ items, onClose }: { items: Found[]; onClose: () => void
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const wanted = query.trim().toLowerCase();
-  const found = items.filter((item) => item.label.toLowerCase().includes(wanted)).slice(0, MOST);
+  const found: Found[] = [];
+  for (const item of items) {
+    if (item.label.toLowerCase().includes(wanted) || item.alias?.toLowerCase().includes(wanted)) found.push(item);
+    if (found.length === MOST) break;
+  }
   const chosen = Math.min(at, found.length - 1);
   const pick = (item: Found | undefined) => {
     if (!item) return;
@@ -35,6 +40,7 @@ export function Search({ items, onClose }: { items: Found[]; onClose: () => void
           role="combobox"
           aria-expanded={found.length > 0}
           aria-controls="search-found"
+          aria-activedescendant={chosen >= 0 ? `search-choice-${chosen}` : undefined}
           aria-label={t.search}
           placeholder={t.searchHint}
           value={query}
@@ -53,7 +59,7 @@ export function Search({ items, onClose }: { items: Found[]; onClose: () => void
         />
         <ul id="search-found" role="listbox" aria-label={t.search}>
           {found.map((item, index) => (
-            <li key={index} role="option" aria-selected={index === chosen} aria-label={`${item.label} ${t.kinds[item.kind]}`} onPointerEnter={() => setAt(index)} onClick={() => pick(item)}>
+            <li key={index} id={`search-choice-${index}`} role="option" aria-selected={index === chosen} aria-label={`${item.label} ${t.kinds[item.kind]}`} onPointerEnter={() => setAt(index)} onClick={() => pick(item)}>
               <span className="ellipsis">{item.label}</span>
               <small>{t.kinds[item.kind]}</small>
             </li>

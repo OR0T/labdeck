@@ -5,6 +5,9 @@
 /** How long after the page came: by then it has what it shows. */
 const SETTLED_MS = 3000;
 
+/** Optional screens with a local fallback can handle the very error Vite reports. */
+export const recoveredLoads = new WeakSet<Error>();
+
 /** Fetches one part after another, so that what the owner asks for meanwhile goes first. */
 export async function fetchAhead(get: typeof fetch = fetch): Promise<void> {
   try {
