@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api";
 import { readPref, writePref } from "../prefs";
@@ -254,13 +254,16 @@ export default function Files() {
   useEffect(() => refreshTrashCount(), [refreshTrashCount]);
 
   // Clear selection when directory path actually changes
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSelected(new Set());
     setAnchorKey(null);
     setFocusedKey(null);
     setRenamingKey(null);
     setSelectMode(false);
-  }, [asked, isTrashRoute]);
+    setCtxMenu(null);
+    setQuickLookKey(null);
+    // Also when the new folder comes: until then the old one shows, and can be picked from.
+  }, [asked, listing?.path, isTrashRoute]);
 
   // Cheap auto-refresh when folder changes on disk
   useEffect(() => {

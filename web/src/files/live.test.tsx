@@ -258,3 +258,21 @@ it("picks a run of files from the one clicked first, also when files came before
   const picked = screen.getAllByTestId("file-row").filter((one) => one.dataset.selected).map((one) => one.dataset.entryKey);
   expect(picked).toEqual(["b", "c", "d"]);
 });
+
+it("closes a menu opened on a file of the folder being left", async () => {
+  const server = fakeServer({ "/w": [folder("sub"), file("same.txt")], "/w/sub": [file("same.txt"), file("other.txt")] });
+  openFiles("/w");
+  await row("sub");
+  let come = () => {};
+  const listing = { path: "/w/sub", parent: "/w", home: "/home/me", entries: server.folders["/w/sub"], truncated: false, free_bytes: 1, total_bytes: 2, version: "1" };
+  server.instead = (url) => (url.startsWith("/api/files/list") ? new Promise((done) => (come = () => done(new Response(JSON.stringify(listing))))) : undefined);
+  fireEvent.doubleClick(await row("sub"));
+  // The new folder is slow to come, and the old one still shows.
+  fireEvent.contextMenu(await row("same.txt"));
+  screen.getByRole("menu");
+  come();
+  await row("other.txt");
+  // What it would do now, it would do to the file of that name in the other folder.
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.getAllByTestId("file-row").filter((one) => one.dataset.selected)).toEqual([]);
+});
