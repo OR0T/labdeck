@@ -381,6 +381,25 @@ test.describe("on a wide screen with a mouse", () => {
     });
   });
 
+  test("real xpra: a window its program took back at once is not left on the screen, and comes when it is shown", async ({ page }, testInfo) => {
+    await real(page, testInfo, 6, async (lab) => {
+      const workspace = await make(lab, page);
+      const go = join(lab.dir, "show-it");
+      sendLine(lab, workspace, `/usr/bin/python3 ${join(process.cwd(), "e2e/hidden-window.py")} ${go}`);
+      const drawn = () => page.frameLocator("iframe[title='프로그램 화면']").locator("div.window");
+      await expect(pills(page).filter({ hasText: "stays" })).toBeVisible({ timeout: 30_000 });
+      // Longer than labdeck takes to see it.
+      await page.waitForTimeout(2000);
+      await expect(pills(page)).toHaveText(["again", "stays"]);
+      await expect(drawn()).toHaveCount(2);
+      writeFileSync(go, "");
+      await expect(pills(page)).toHaveText(["again", "stays", "taken"]);
+      await expect(drawn()).toHaveCount(3);
+      await page.waitForTimeout(1000);
+      await expect(drawn()).toHaveCount(3);
+    });
+  });
+
   test("real xpra: a drag begun beside a window, or on the bar, marks no words", async ({ page }, testInfo) => {
     await real(page, testInfo, 2, async (lab) => {
       const workspace = await make(lab, page);
