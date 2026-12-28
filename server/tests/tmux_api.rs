@@ -101,6 +101,19 @@ async fn names_with_spaces_and_unicode_and_paths_with_tabs_survive() {
     assert_eq!(s["windows"][0]["panes"][0]["path"], odd.to_str().unwrap());
 }
 
+/// The folder of a session's shell. tmux knows none in the moment the shell is being started.
+async fn folder_of(app: &TestApp, client: &reqwest::Client, name: &str) -> String {
+    for _ in 0..50 {
+        let snap = snapshot(app, client).await;
+        let path = session(&snap, name)["windows"][0]["panes"][0]["path"].as_str().unwrap().to_string();
+        if !path.is_empty() {
+            return path;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    String::new()
+}
+
 #[tokio::test]
 async fn empty_start_folder_uses_the_servers_configured_home() {
     let tmux = TestTmux::start();
@@ -109,8 +122,7 @@ async fn empty_start_folder_uses_the_servers_configured_home() {
     let first = json!({"name": "study", "path": ""});
     assert_eq!(app.client.post(&url).json(&first).send().await.unwrap().status(), 401);
     assert_eq!(client.post(&url).json(&first).send().await.unwrap().status(), 201);
-    let snap = snapshot(&app, &client).await;
-    assert_eq!(session(&snap, "study")["windows"][0]["panes"][0]["path"], app.state.config.home.to_str().unwrap());
+    assert_eq!(folder_of(&app, &client, "study").await, app.state.config.home.to_str().unwrap());
 }
 
 #[tokio::test]
@@ -127,7 +139,7 @@ async fn create_session_validates_name_and_path() {
     let snap = snapshot(&app, &client).await;
     let s = session(&snap, "work 1");
     assert_eq!(s["id"], body["id"]);
-    assert_eq!(s["windows"][0]["panes"][0]["path"], "/tmp");
+    assert_eq!(folder_of(&app, &client, "work 1").await, "/tmp");
     let duplicate = client.post(app.url("/api/tmux/sessions")).json(&json!({"name": "work 1", "path": "/tmp"})).send().await.unwrap();
     assert_eq!(duplicate.status(), 409);
 }
