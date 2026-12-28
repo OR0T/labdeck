@@ -235,11 +235,20 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
         {whole ? (
           <WindowTiles key={window.id} window={window} onTmux={onTmux} />
         ) : view === "chat" ? (
-          <Conversation key={pane.id} pane={pane.id} state={pane.agent?.state ?? null} background={pane.agent?.background ?? 0} onOpenTerminal={() => show({ view: "term" })} />
+          <Conversation
+            key={pane.id}
+            background={pane.agent?.background ?? 0}
+            pane={pane.id}
+            kind={pane.agent?.kind}
+            sessionId={pane.agent?.session_id}
+            processId={pane.agent?.process_id}
+            state={pane.agent?.state ?? null}
+            onOpenTerminal={() => show({ view: "term" })}
+          />
         ) : (
           <>
             {beside?.native && <div className="native-note">{t.nativeNote}</div>}
-            <Terminal key={pane.id} pane={pane.id} agent={Boolean(pane.agent)} mode={beside?.native ? "native" : undefined} onTmux={onTmux} />
+            <Terminal key={pane.id} pane={pane.id} agent={pane.agent?.kind === "claude"} mode={beside?.native ? "native" : undefined} onTmux={onTmux} />
           </>
         )}
       </div>

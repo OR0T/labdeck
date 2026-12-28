@@ -605,6 +605,7 @@ async fn an_agent_is_started_stopped_and_started_again_in_its_own_window() {
         "claude",
         &format!("#!/bin/sh\npwd > {0}/folder\nprintf '%s\\n' \"$@\" > {0}/args.new; mv {0}/args.new {0}/args\nstty -icanon -echo -isig\nwhile :; do k=$(dd bs=1 count=1 2>/dev/null | od -An -tx1); echo $k >> {0}/keys; [ \"$k\" = ' 71' ] && {{ stty sane; exit; }}; done\n", bin.path().display()),
     );
+    write_exec(bin.path(), "codex", &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {0}/next.new; mv {0}/next.new {0}/next\nexec sleep 60\n", bin.path().display()));
     std::env::set_var("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap()));
     let p = Programs::start().await;
     let agents = p.overview().await["agents"].clone();
@@ -644,6 +645,14 @@ async fn an_agent_is_started_stopped_and_started_again_in_its_own_window() {
     p.tmux.run(&["send-keys", "-t", runs["agent"]["pane"].as_str().unwrap(), "q"]);
     let ended = p.until(id, |w| w["agent"]["alive"] == false).await;
     assert_eq!(ended["agent"]["pane"], runs["agent"]["pane"]);
+    // Another job started after the AI exits must survive a switch.
+    let terminal = ended["agent"]["pane"].as_str().unwrap();
+    p.tmux.run(&["send-keys", "-t", terminal, "sleep 60", "Enter"]);
+    let other = p.until(id, |w| w["agent"]["alive"] == true).await;
+    assert_eq!(p.refused(id, "agent", json!({"kind":"codex","replace":true,"expected":other["agent"]["version"]})).await.0, 409);
+    assert_eq!(p.tmux.run(&["display-message", "-p", "-t", terminal, "#{pane_current_command}"]), "sleep");
+    p.tmux.run(&["send-keys", "-t", terminal, "C-c"]);
+    p.until(id, |w| w["agent"]["alive"] == false).await;
     p.on(id, "agent", json!({"kind": "claude"})).await;
     wait_file(&bin.path().join("args"));
     let again = p.until(id, |w| w["agent"]["alive"] == true).await;
@@ -651,11 +660,51 @@ async fn an_agent_is_started_stopped_and_started_again_in_its_own_window() {
 
     // A pane the owner has opened beside it stays.
     let beside = p.tmux.run(&["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", again["agent"]["pane"].as_str().unwrap(), "/bin/sh"]);
+    let expected = again["agent"]["version"].as_str().unwrap();
+    assert_ne!(expected, runs["agent"]["version"].as_str().unwrap(), "the agent restarted in the same pane");
+    assert_eq!(p.refused(id, "agent", json!({"kind": "codex", "replace": true})).await.0, 409);
+    assert_eq!(p.refused(id, "agent", json!({"kind": "codex", "replace": true, "expected": runs["agent"]["version"]})).await.0, 409);
+    assert_eq!(p.refused(id, "agent", json!({"kind": "codex", "replace": true, "expected": expected, "folder": "/nowhere/at/all"})).await.0, 400);
+    assert!(!bin.path().join("next").exists());
+
+    // Two devices confirm the same change. Only the first may replace the agent. A delayed
+    // confirmation of ending the previous agent must never end the new one.
+    let switch = json!({"kind": "codex", "replace": true, "expected": expected});
+    let (a, b) = tokio::join!(p.refused(id, "agent", switch.clone()), p.refused(id, "agent", switch));
+    assert!(matches!((a.0, b.0), (200, 409) | (409, 200)), "{a:?} {b:?}");
+    let args = wait_file(&bin.path().join("next"));
+    assert_eq!(args.lines().count(), 6, "only per-session MCP options, no opening turn");
+    assert!(args.contains("LABDECK_MCP_GUIDE") && args.contains(p.folder(id).to_str().unwrap()));
+    let now = p.until(id, |w| w["agent"]["alive"] == true && w["agent"]["kind"] == "codex").await;
+    assert_eq!(now["terminal"], made["terminal"]);
+    assert_eq!(now["display"]["number"], made["display"]["number"]);
+    assert_ne!(now["agent"]["pane"], again["agent"]["pane"]);
+    assert_eq!(p.ask(Method::DELETE, &format!("/workspaces/{id}/agent?expected={expected}"), json!({})).await.0, 409);
     assert_eq!(p.ask(Method::DELETE, &format!("/workspaces/{id}/agent"), json!({})).await.0, 204);
     let alone = p.until(id, |w| w["agent"].is_null()).await;
     assert!(p.tmux.run(&["list-panes", "-a", "-F", "#{pane_id}"]).lines().any(|pane| pane == beside));
     assert_eq!(alone["terminal"], made["terminal"]);
     p.close(id).await;
+}
+
+#[test]
+fn codex_receives_workspace_instructions_at_mcp_initialization_without_a_model_call() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut tool = Command::new(env!("CARGO_BIN_EXE_labdeck"))
+        .args(["tool", "mcp"])
+        .env("LABDECK_WORKSPACE", tmp.path())
+        .env("LABDECK_MCP_GUIDE", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn().unwrap();
+    writeln!(tool.stdin.take().unwrap(), "{}", json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})).unwrap();
+    let reply = tool.wait_with_output().unwrap();
+    assert!(reply.status.success());
+    let response: Value = serde_json::from_slice(&reply.stdout).unwrap();
+    let guide = response["result"]["instructions"].as_str().unwrap();
+    assert!(guide.starts_with("You share") && guide.contains("tool <name>") && !guide.contains("{tool}"));
 }
 
 #[tokio::test]

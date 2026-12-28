@@ -99,6 +99,44 @@ async fn codex_use_is_the_last_one_its_newest_conversation_was_told() {
     assert!(!serde_json::to_string(&tools).unwrap().contains("private"));
 }
 
+#[test]
+fn codex_checks_only_five_recent_tails_including_resumed_sessions_in_old_folders() {
+    use std::time::UNIX_EPOCH;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".codex/sessions");
+    let line = json!({"msg":{"rate_limits":{"primary":{"used_percent":42.0,"window_minutes":300,"resets_in_seconds":600}}}}).to_string();
+    // The sixth most recently modified rollout has limits, but the five newer ones do not.
+    for i in 1..=6 {
+        let name = format!("2026/01/{i:02}/rollout-{i}.jsonl");
+        put(&root, &name, if i == 1 { &line } else { "{}" });
+        std::fs::File::open(root.join(name)).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(i)).unwrap();
+    }
+    let read = || labdeck::usage::codex(home.path(), 0);
+    assert!(read().is_none());
+    let old = "2025/01/01/rollout-resumed.jsonl";
+    put(&root, old, &format!("{line}\n{}", "x".repeat(300_000)));
+    assert!(read().is_none(), "limits outside the tail are ignored");
+    put(&root, old, &format!("{}\n{line}\n{{\"rate_limits\":", "x".repeat(300_000)));
+    let tool = read().unwrap();
+    assert_eq!(tool.windows[0].used, 42.0);
+    assert_eq!(tool.windows[0].resets_at, Some(tool.at + 600));
+}
+
+#[test]
+fn codex_usage_ignores_links_in_each_directory_and_at_the_file() {
+    use std::os::unix::fs::symlink;
+    let other = tempfile::tempdir().unwrap();
+    let name = ".codex/sessions/2026/01/01/rollout-foreign.jsonl";
+    put(other.path(), name, r#"{"rate_limits":{"primary":{"used_percent":99.0}}}"#);
+    for relative in Path::new(name).ancestors().filter(|path| !path.as_os_str().is_empty()) {
+        let home = tempfile::tempdir().unwrap();
+        let link = home.path().join(relative);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(other.path().join(relative), &link).unwrap();
+        assert!(labdeck::usage::codex(home.path(), 0).is_none(), "{relative:?}");
+    }
+}
+
 fn agy_cache(now: i64, at: i64, used: f64) -> String {
     json!({
         "t": at, "ok": at,

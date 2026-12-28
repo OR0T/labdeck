@@ -1,8 +1,16 @@
 # Terminals and tmux
 
-## Sessions and Claude Code view
+## Sessions and chat
 
-The Sessions (세션, or 터미널 in a desktop window) screen opens tmux sessions as live terminals or as a chat view when a pane runs Claude Code.
+The Sessions (세션, or 터미널 in a desktop window) screen opens tmux sessions as live terminals or as a chat view when a pane runs Claude Code or Codex.
+
+### Codex
+
+Run `codex` in a Linux tmux pane, or [attach it to a program](programs.md#agents). Sign in and finish any project trust prompt in **터미널**. In **대화**, send a message or attach a file. The attachment appears as a server path. The slash button lists common Codex commands. Use the terminal for pickers, free-form prompts and choices that cannot be confirmed in chat. A recognized numbered prompt is checked again before a choice is submitted.
+
+Labdeck follows the foreground CLI and its local app server through Linux `/proc`. Before the first turn, there may be no conversation file yet. Once the CLI opens a rollout under `~/.codex/sessions`, chat reads its visible messages, tool calls, patches and results. Another conversation in the same folder is never used as a fallback. If process details are inaccessible or multiple primary threads are open, use the terminal. Remote app-server sessions and custom storage paths are outside this integration.
+
+The browser saves unfinished messages on this device. Signed-in devices can see command arguments, tool outputs and patches. Keep secrets out of these. Raw model context, private reasoning and external image paths are excluded. Individual rollout records over 4 MiB are skipped. Use the CLI for items absent from the saved history.
 
 When a pane runs Claude Code, labdeck displays it as a conversation and sends what you type to that pane. Each tool call folds to one line, and new turns stream in as they are written. Clicking Terminal (터미널) at the top switches the same pane back to a terminal view.
 

@@ -64,6 +64,9 @@ pub struct Pane {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Agent {
     pub kind: &'static str,
+    pub session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process_id: Option<String>,
     pub state: &'static str,
     /// One line about what it waits for or said last.
     pub summary: String,

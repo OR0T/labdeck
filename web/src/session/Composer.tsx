@@ -5,6 +5,7 @@ import { readPref, removePref, writePref } from "../prefs";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { fitsAttachment } from "./attach";
+import type { Target } from "./destination";
 import { currentHeights, enterSends } from "./enter";
 import { MenuSheet } from "./MenuSheet";
 import { outbox, useSendError } from "./outbox";
@@ -16,15 +17,18 @@ const MAX_LINES = 8;
 
 interface Props {
   pane: string;
+  mailbox: string;
+  target: Target;
   state: AgentState | null;
   /** Takes a message to send; what cannot be sent comes back through the outbox. */
   onSend: (text: string) => void;
   onOpenTerminal: () => void;
 }
 
-/** Where a message to Claude is written. What is typed stays on this device until sent. */
-export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
-  const key = `draft.${pane}`;
+/** What is typed stays on this device until sent, in the draft of this agent alone. */
+export function Composer({ pane, mailbox, target, state, onSend, onOpenTerminal }: Props) {
+  const key = `draft.${mailbox}`;
+  const codex = target.kind === "codex";
   const [text, setText] = useState(() => readPref(key, ""));
   const [error, setError] = useState("");
   const [attaching, setAttaching] = useState("");
@@ -33,7 +37,7 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   // What is in the box now, for work that finishes after later keystrokes.
   const latest = useRef(text);
   latest.current = text;
-  const refused = useSendError(pane);
+  const refused = useSendError(mailbox);
   /** This box is no longer there: what comes for it goes to the one there is, or to the draft. */
   const left = useRef(false);
   useEffect(() => {
@@ -42,11 +46,11 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   }, []);
   useEffect(
     () =>
-      outbox.onBack(pane, (back) => {
+      outbox.onBack(mailbox, (back) => {
         latest.current = latest.current ? `${back}\n${latest.current}` : back;
         change(latest.current);
       }),
-    [pane],
+    [mailbox],
   );
   const wide = useWide();
   /** The mode Claude Code shows under its own input box: it can be changed there as well. */
@@ -57,11 +61,11 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   const seen = useSeen();
   useEffect(() => setMode(null), [readMode]);
   useEffect(() => {
-    if (!seen) return;
+    if (!seen || codex) return;
     readMode();
     const timer = setInterval(readMode, 3000);
     return () => clearInterval(timer);
-  }, [readMode, seen]);
+  }, [readMode, seen, codex]);
 
   // Grows with the text, from one line up to eight, then scrolls inside.
   useLayoutEffect(() => {
@@ -77,26 +81,32 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
 
   // Asked for once per pane, the first time a slash is typed.
   const commands = useRef<Promise<SlashCommand[]> | null>(null);
-  const [offer, setOffer] = useState<{ token: SlashToken; list: SlashCommand[] } | null>(null);
+  const [offer, setOffer] = useState<{ token: SlashToken | null; list: SlashCommand[] } | null>(null);
 
-  function suggest(value: string, caret: number) {
+  function suggest(value: string, caret: number, fromButton = false) {
     const token = slashToken(value, caret);
-    if (!token) return setOffer(null);
+    if (!fromButton && (!token || (codex && token.start !== 0))) return setOffer(null);
     commands.current ??= api.get<SlashCommand[]>(`/api/panes/${idPath(pane)}/commands`).catch(() => {
-      commands.current = null; // asked again at the next key
+      commands.current = null;
       return [];
     });
     void commands.current.then((all) => {
       // The box may have changed while the list was on its way.
       const el = box.current;
+      if (fromButton && el?.value === value) {
+        // Browsing commands never changes a draft. A selected command goes before it,
+        // replacing only a leading command, never an attachment's absolute path.
+        const prefix = /^\/([\w-]*)(?:\s|$)/.exec(value);
+        return setOffer({ token: prefix ? { start: 0, query: prefix[1] } : null, list: rank(all, "") });
+      }
       const now = el ? slashToken(el.value, el.selectionStart) : null;
-      setOffer(now ? { token: now, list: rank(all, now.query) } : null);
+      setOffer(now && (!codex || now.start === 0) ? { token: now, list: rank(all, now.query) } : null);
     });
   }
 
   function pick(name: string) {
     if (!offer) return;
-    const next = complete(text, offer.token, name);
+    const next = offer.token ? complete(text, offer.token, name) : { text: `/${name} ${text}`, caret: name.length + 2 };
     // Drawn at once, so the caret is in place before the next key arrives.
     flushSync(() => {
       change(next.text);
@@ -128,7 +138,7 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
         if (!response.ok) throw new Error();
         const { path } = (await response.json()) as { path: string };
         if (left.current) {
-          outbox.giveBack(pane, [path]);
+          outbox.giveBack(mailbox, [path]);
           continue;
         }
         const now = latest.current;
@@ -153,7 +163,7 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   async function key_(name: "escape" | "shift-tab") {
     setError("");
     try {
-      await api.post(`/api/panes/${idPath(pane)}/keys`, { key: name });
+      await api.post(`/api/panes/${idPath(pane)}/keys`, { key: name, ...target });
       // Claude Code redraws its line a moment after the key.
       if (name === "shift-tab") for (const wait of [250, 800]) setTimeout(readMode, wait);
     } catch (e) {
@@ -171,13 +181,14 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   }
 
   // Text pasted into a menu would be taken as an answer, so a waiting menu is answered by its choices.
-  if (state === "question" || state === "permission") return <MenuSheet pane={pane} onOpenTerminal={onOpenTerminal} />;
+  if (state === "question" || state === "permission") return <MenuSheet pane={pane} mailbox={mailbox} target={target} onOpenTerminal={onOpenTerminal} />;
 
   return (
     <div className="composer">
       {(error || refused) && (
         <div className="notice bad" role="alert">
           {error || refused}
+          {codex && <button className="tb-btn" onClick={onOpenTerminal}>{strings.session.terminal}</button>}
         </div>
       )}
       {offer && offer.list.length > 0 && (
@@ -206,7 +217,7 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
           ref={box}
           rows={1}
           aria-label={t.message}
-          placeholder={t.messageHint}
+          placeholder={codex ? t.codexHint : t.messageHint}
           value={text}
           onChange={(e) => {
             change(e.target.value);
@@ -216,7 +227,21 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
           onBlur={() => setTimeout(() => setOffer(null), 150)}
         />
         <div className="composer-bar">
-          {mode && t.modes[mode] ? (
+          {codex ? (
+            <button
+              className="composer-mode"
+              aria-label={t.codexCommands}
+              title={t.codexCommands}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => {
+                box.current?.focus();
+                if (offer?.list.length) setOffer(null);
+                else suggest(text, 0, true);
+              }}
+            >
+              / Codex
+            </button>
+          ) : mode && t.modes[mode] ? (
             <button className="composer-mode" data-mode={mode} aria-label={t.modeNow(t.modes[mode])} onClick={() => key_("shift-tab")}>
               {t.modeChips[mode]}
             </button>
@@ -226,7 +251,7 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
             </button>
           )}
           <input ref={picker} className="visually-hidden" type="file" multiple aria-label={t.attachLabel} onChange={attach} />
-          {/* Esc, while Claude works: as in the terminal, it stops the turn. */}
+          {/* Esc, while an agent works: as in the terminal, it stops the turn. */}
           {state === "working" && (
             <button className="composer-icon stop" aria-label={t.stop} onClick={() => key_("escape")}>
               <svg viewBox="0 0 24 24" aria-hidden="true">

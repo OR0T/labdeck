@@ -13,7 +13,7 @@ The Server (서버) screen displays CPU, memory, swap (when present), disks (`/`
 
 ## AI usage
 
-AI usage (AI 사용량) shows 5-hour and weekly usage limits and reset times for Claude Code, Codex, and Antigravity (Gemini). Tools you do not use have no row. Account names and conversation text are never read.
+AI usage (AI 사용량) shows 5-hour and weekly usage limits and reset times for Claude Code, Codex, and Antigravity (Gemini). Tools you do not use have no row. The usage response leaves out account names and conversation text.
 
 - Claude Code reports its limits to its status-line command. Configure it once in `~/.claude/settings.json`:
 
@@ -22,7 +22,7 @@ AI usage (AI 사용량) shows 5-hour and weekly usage limits and reset times for
   ```
 
   To keep an existing status line, pass it after `--` (`labdeck claude-status -- your-command`); it receives the same input and its output is displayed.
-- Codex limits are read automatically from the newest conversation under `~/.codex`, with no setup required.
+- Codex needs no setup. Labdeck checks the last 256 KiB of each of the five most recently modified rollouts in `~/.codex/sessions/YYYY/MM/DD`, including resumed sessions in older folders. It skips symbolic links and shows the latest recorded limits it finds. If none of those tails contains limits, Codex has no row.
 - Antigravity limits come from `agy /usage`, polled at most every 5 minutes while the screen is open. Set `LABDECK_AGY=/path/to/agy` (or `agy` in `config.toml`), or set it to an empty value to disable polling.
 
 ## Shared cloud pods

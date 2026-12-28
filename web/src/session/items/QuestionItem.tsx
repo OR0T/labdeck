@@ -4,8 +4,12 @@ import { strings } from "../../strings";
 
 type Question = Extract<Item, { kind: "question" }>;
 
-/** What Claude asked, with its choices and, once answered, what was picked. */
+/** Claude keys the answers by the question, Codex by its id. */
 export const QuestionItem = memo(function QuestionItem({ prompts, answered, answers }: Pick<Question, "prompts" | "answered" | "answers">) {
+  const answer = (prompt: Question["prompts"][number]) => {
+    const key = prompt.id ?? prompt.question;
+    return answers && Object.hasOwn(answers, key) ? answers[key] : "";
+  };
   return (
     <div className={answered ? "item-question answered" : "item-question"}>
       {prompts.map((prompt, index) => (
@@ -19,10 +23,10 @@ export const QuestionItem = memo(function QuestionItem({ prompts, answered, answ
               </li>
             ))}
           </ul>
-          {answers?.[prompt.question] && <div className="q-done">{strings.chat.answeredWith(answers[prompt.question])}</div>}
+          {answer(prompt) && <div className="q-done">{strings.chat.answeredWith(answer(prompt))}</div>}
         </div>
       ))}
-      {answered && !prompts.some((prompt) => answers?.[prompt.question]) && <div className="q-done">{strings.chat.answered}</div>}
+      {answered && !prompts.some(answer) && <div className="q-done">{strings.chat.answered}</div>}
     </div>
   );
 });

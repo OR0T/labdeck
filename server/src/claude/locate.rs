@@ -15,6 +15,8 @@ pub struct Located {
     pub transcript: PathBuf,
     pub session_id: String,
     pub pid: Option<u32>,
+    /// Stable through creation of the first Codex rollout, even if a PID is reused.
+    pub process_id: Option<String>,
     /// What Claude Code last reported about itself, such as `busy`.
     pub status: Option<String>,
     /// What it waits for while its status is `waiting`.
@@ -103,6 +105,7 @@ impl Running {
             transcript: transcript_path(claude_dir, &self.cwd, &self.session_id),
             session_id: self.session_id,
             pid: Some(self.pid),
+            process_id: None,
             status: self.status,
             waiting_for: self.waiting_for,
             background: self.background,
@@ -174,6 +177,7 @@ fn newest_in_project(claude_dir: &Path, cwd: &str) -> Option<Located> {
         transcript: newest,
         session_id,
         pid: None,
+        process_id: None,
         status: None,
         waiting_for: None,
         background: 0,
@@ -185,7 +189,7 @@ fn newest_in_project(claude_dir: &Path, cwd: &str) -> Option<Located> {
 }
 
 /// Which of the panes a process runs in, and how far up from it the pane's process is.
-fn pane_of(proc_dir: &Path, mut pid: u32, panes: &[PaneProcess<'_>]) -> Option<(u32, usize)> {
+pub(super) fn pane_of(proc_dir: &Path, mut pid: u32, panes: &[PaneProcess<'_>]) -> Option<(u32, usize)> {
     for depth in 0..16 {
         if panes.iter().any(|p| p.pid == pid) {
             return Some((pid, depth));

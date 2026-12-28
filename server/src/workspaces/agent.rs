@@ -43,26 +43,31 @@ impl Kind {
 pub fn command(kind: Kind, labdeck: &Path, workspace: &Path) -> std::io::Result<String> {
     let labdeck = labdeck.display().to_string();
     // One line: a shell takes a line at a time.
-    let guide = GUIDE.split_whitespace().collect::<Vec<_>>().join(" ").replace("{tool}", &format!("{} tool", quote(&labdeck)));
-    let guide = quote(&guide);
+    let guide = || quote(&instructions(&labdeck));
     Ok(match kind {
         Kind::Claude => {
             let server = json!({"command": labdeck, "args": ["tool", "mcp"], "env": {"LABDECK_WORKSPACE": workspace}, "alwaysLoad": true});
             let file = workspace.join("mcp.json");
             write_private_file(&file, json!({"mcpServers": {"labdeck": server}}).to_string().as_bytes())?;
-            format!("claude --mcp-config {} --append-system-prompt {guide} --allowedTools {LOOKS}", quote(&file.display().to_string()))
+            format!("claude --mcp-config {} --append-system-prompt {} --allowedTools {LOOKS}", quote(&file.display().to_string()), guide())
         }
-        Kind::Agy => format!("agy -i {guide}"),
+        Kind::Agy => format!("agy -i {}", guide()),
         Kind::Codex => {
             // Each value is TOML, whose strings are written as JSON's are.
             let set = |key: &str, value: String| format!(" -c {}", quote(&format!("mcp_servers.labdeck.{key}={value}")));
             let text = |text: &str| json!(text).to_string();
             let mut line = format!("codex{}", set("command", text(&labdeck)));
             line += &set("args", json!(["tool", "mcp"]).to_string());
-            line += &set("env", format!("{{LABDECK_WORKSPACE={}}}", text(&workspace.display().to_string())));
-            line + " " + &guide
+            // A positional prompt would start a paid turn before the owner asks anything.
+            // Deliver the guide on MCP initialization, leaving the owner's instructions intact.
+            line += &set("env", format!("{{LABDECK_WORKSPACE={},LABDECK_MCP_GUIDE=\"1\"}}", text(&workspace.display().to_string())));
+            line
         }
     })
+}
+
+pub(crate) fn instructions(labdeck: &str) -> String {
+    GUIDE.split_whitespace().collect::<Vec<_>>().join(" ").replace("{tool}", &format!("{} tool", quote(labdeck)))
 }
 
 /// This program, also when a new release was put in its place since it was started.
@@ -196,7 +201,13 @@ mod tests {
         let server = &set["mcp_servers"]["labdeck"];
         assert_eq!(server["command"].as_str(), Some("/opt/lab deck/labdeck"));
         assert_eq!(server["env"]["LABDECK_WORKSPACE"].as_str(), workspace.to_str());
-        assert_eq!(codex.last(), Some(&claude[3]));
+        assert_eq!(server["env"]["LABDECK_MCP_GUIDE"].as_str(), Some("1"));
+        assert_eq!(server["args"].as_array().unwrap().iter().filter_map(|a| a.as_str()).collect::<Vec<_>>(), ["tool", "mcp"]);
+        assert_eq!(codex.len(), 6);
+        for pair in codex.chunks_exact(2) {
+            assert_eq!(pair[0], "-c");
+            assert!(pair[1].starts_with("mcp_servers.labdeck."));
+        }
     }
 
     #[tokio::test]
