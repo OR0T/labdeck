@@ -910,9 +910,9 @@ mod tests {
             },
         ];
 
-        assert!(!cmdline_conflicts_with_target("ssh Leo", "Alpha", &hosts));
+        assert!(!cmdline_conflicts_with_target("ssh Alpha", "Alpha", &hosts));
         assert!(!cmdline_conflicts_with_target("ssh -N kim@alpha.example.org", "Alpha", &hosts));
-        assert!(cmdline_conflicts_with_target("ssh Leo", "Beta", &hosts));
+        assert!(cmdline_conflicts_with_target("ssh Alpha", "Beta", &hosts));
         assert!(cmdline_conflicts_with_target("ssh kim@alpha.example.org", "Beta", &hosts));
         assert!(!cmdline_conflicts_with_target("ssh: /tmp/cm [mux]", "Alpha", &hosts));
     }
