@@ -30,7 +30,7 @@ export interface Workspace {
   terminal: Place | null;
   /** Older servers have no version and cannot replace a running agent. */
   agent: (Place & { kind: string; alive: boolean; version?: string }) | null;
-  display: { state: "starting" | "on" | "failed" | "off"; number: number | null; why: string | null };
+  display: { state: "starting" | "on" | "failed" | "off"; number: number | null; why: string | null; needs_terminal?: boolean };
   windows: WindowInfo[];
   memory_bytes: number;
   /** `used`: how many seconds ago anybody last used the agent's tools here; null: never. */

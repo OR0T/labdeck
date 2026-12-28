@@ -35,7 +35,11 @@ Before workspaces there was one session shared by all programs. If it still runs
 
 ## Agents
 
-Open **프로그램 → 새 작업 공간** and start your program in its terminal. You can use it without an AI. When you want help, choose **AI 연결** and select an installed CLI. Open the menu beside the current AI's name to change it. Confirming the change ends that agent's pane. Save any unfinished work there first. The main terminal, display and programs started there stay open. The new agent does not inherit the previous conversation.
+Open **프로그램 → 새 작업 공간** and start your program in its terminal. You can use it without an AI. When you want help, choose **AI 연결** or the **에이전트** tab, check the folder and select an installed CLI.
+
+To switch, save any work in the AI terminal and choose **변경** beside the AI's name. Labdeck checks that the new process is running before closing the previous AI terminal. Complete sign-in and trust prompts in **터미널**. The main terminal, display and programs started there stay open. The new agent does not inherit the previous conversation.
+
+If an ended AI's terminal still has input or its prompt has changed, Labdeck leaves the text alone. Save your input and return to an empty prompt or close that shell. If another program takes the display number, **새 터미널** opens a shell on a new display. The previous terminal stays in the tmux session.
 
 You can start `claude`, `agy` or `codex` in a workspace when it is on the `PATH` of your login shell. It runs in a second window, `agent`, of the same tmux session, started by your own shell with your own settings and account.
 

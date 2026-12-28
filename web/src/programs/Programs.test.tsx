@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { Seen } from "../shell/seen";
 import { AgentDialog, AgentPane } from "./AgentPane";
 import Programs from "./Programs";
@@ -72,7 +72,7 @@ describe("Programs screen", () => {
     expect(screen.queryByRole("button", { name: /Antigravity/ })).toBeNull();
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Codex 시작" }));
-    expect(post).toHaveBeenCalledWith(endpoint, { kind: "codex", expected: "none" });
+    expect(post).toHaveBeenCalledWith(endpoint, { kind: "codex", folder: "/home/me/chip", expected: "none" });
     await waitFor(() => expect(screen.getByRole("button", { name: "Codex 시작" })).toBeEnabled());
   });
 
@@ -88,7 +88,9 @@ describe("Programs screen", () => {
     expect(await screen.findByTestId("agent-terminal")).toBeInTheDocument();
   });
 
-  const talks = (kind: string) => [{ id: "$1", name: "w", windows: [{ id: "@1", panes: [{ id: "%2", agent: { kind, state: "done", summary: "", since: 0 } }] }] }];
+  const talks = (kind: string, session_id = "one") => [
+    { id: "$1", name: "w", windows: [{ id: "@1", panes: [{ id: "%2", agent: { kind, session_id, state: "done", summary: "", since: 0 } }] }] },
+  ];
   const agentPane = (agent: Partial<typeof attached.agent>) => (
     <AgentPane workspace={{ ...attached, agent: { ...attached.agent, ...agent } }} agents={agents} change={change} onAsk={vi.fn()} />
   );
@@ -98,8 +100,23 @@ describe("Programs screen", () => {
     // In place of the shell, as with exec; or after another agent has ended.
     const { rerender } = render(agentPane({ alive: false }));
     expect(await screen.findByTestId("agent-chat")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "사용할 AI 선택" })).toBeNull();
+    expect(screen.getByRole("button", { name: "끝내기" })).toBeDisabled();
     rerender(agentPane({ kind: "codex" }));
     expect(screen.getByTestId("agent-chat")).toBeInTheDocument();
+    expect(screen.getByText("Claude")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /AI 변경/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "끝내기" })).toBeDisabled();
+  });
+
+  it("never shows a chat from a sibling pane, another window or another session", async () => {
+    live.sessions = talks("claude");
+    const { rerender } = render(agentPane({ pane: "%3" }));
+    expect(await screen.findByTestId("agent-terminal")).toBeInTheDocument();
+    for (const other of [{ window: "@3" }, { session: "$3" }]) {
+      rerender(agentPane(other));
+      expect(screen.getByTestId("agent-terminal")).toBeInTheDocument();
+    }
   });
 
   it("keeps the terminal in view when the agent in it is started again by hand", async () => {
@@ -112,17 +129,89 @@ describe("Programs screen", () => {
     expect(screen.getByTestId("agent-terminal")).toBeInTheDocument();
   });
 
+  it("explains how to reopen a missing terminal without starting anything", () => {
+    const show = vi.fn();
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+    render(<AgentPane workspace={{ ...workspace, terminal: null }} agents={agents} change={change} onAsk={vi.fn()} onShow={show} />);
+    expect(screen.getByRole("status")).toHaveTextContent("새 터미널");
+    expect(screen.getByRole("button", { name: "Codex 시작" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "터미널로 이동" }));
+    expect(show).toHaveBeenCalledWith("terminal");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("never sends an unversioned end, even when an old server returns a pane", () => {
+    const legacy = { ...attached, agent: { ...attached.agent, version: undefined } };
+    const del = vi.spyOn(api, "del").mockResolvedValue(undefined);
+    const { rerender } = render(<AgentPane workspace={legacy} agents={agents} change={change} onAsk={vi.fn()} />);
+    expect(screen.getByRole("status")).toHaveTextContent("새로고침");
+    expect(screen.getByRole("button", { name: "끝내기" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /AI 변경/ })).toBeNull();
+    rerender(<AgentDialog workspace={legacy} agents={agents} switching={false} change={change} onClose={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("새로고침");
+    fireEvent.click(screen.getByRole("button", { name: "끝내기" }));
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it("ends only the version shown in the confirmation", async () => {
+    const del = vi.spyOn(api, "del").mockResolvedValue(undefined);
+    const closed = vi.fn();
+    render(<AgentDialog workspace={attached} agents={agents} switching={false} change={change} onClose={closed} />);
+    expect(del).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "끝내기" }));
+    await waitFor(() => expect(closed).toHaveBeenCalledOnce());
+    expect(del.mock.calls).toEqual([[`${endpoint}?expected=first`]]);
+  });
+
   it("replaces just the confirmed AI, without closing the program first", async () => {
     const post = vi.spyOn(api, "post").mockResolvedValue({});
     const del = vi.spyOn(api, "del").mockResolvedValue(undefined);
     const closed = vi.fn();
     render(<AgentDialog workspace={attached} agents={agents} switching change={change} onClose={closed} />);
     expect(screen.getByRole("button", { name: "Codex" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "취소" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "끝내고 변경" })).toHaveAccessibleDescription(/Claude.*저장하지 않은 작업.*이전 대화/);
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "끝내고 변경" }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
-    expect(post).toHaveBeenCalledWith(endpoint, { kind: "codex", replace: true, expected: "first" });
+    expect(post).toHaveBeenCalledWith(endpoint, { kind: "codex", folder: "/home/me/chip", replace: true, expected: "first" });
     expect(del).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open after a failed launch and never ends the old agent as a fallback", async () => {
+    const post = vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, "agent_start_failed", "새 AI를 시작하지 못했습니다."));
+    const del = vi.spyOn(api, "del").mockResolvedValue(undefined);
+    const closed = vi.fn();
+    render(<AgentDialog workspace={attached} agents={agents} switching change={change} onClose={closed} />);
+    const confirm = screen.getByRole("button", { name: "끝내고 변경" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(await screen.findByRole("alert")).toHaveTextContent("새 AI를 시작하지 못했습니다.");
+    expect(confirm).toBeEnabled();
+    expect(post).toHaveBeenCalledOnce();
+    expect(del).not.toHaveBeenCalled();
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it("does not change projects underneath an open AI confirmation", () => {
+    const dialog = (folder: string) => (
+      <AgentDialog workspace={{ ...attached, folder }} agents={agents} switching change={change} onClose={vi.fn()} />
+    );
+    const { rerender } = render(dialog("/home/me/chip"));
+    expect(screen.getByText(/시작할 폴더.*chip/)).toBeVisible();
+    rerender(dialog("/home/me/another"));
+    expect(screen.getByRole("alert")).toHaveTextContent("폴더가 바뀌었습니다");
+    expect(screen.getByRole("button", { name: "끝내고 변경" })).toBeDisabled();
+  });
+
+  it("does not silently switch to another CLI if the selected one disappears", () => {
+    const installed = agents.map((one) => ({ ...one, available: true }));
+    const dialog = (available: typeof agents) => <AgentDialog workspace={attached} agents={available} switching change={change} onClose={vi.fn()} />;
+    const { rerender } = render(dialog(installed));
+    fireEvent.click(screen.getByRole("button", { name: "Antigravity" }));
+    rerender(dialog(agents));
+    expect(screen.getByRole("alert")).toHaveTextContent("선택한 AI");
+    expect(screen.getByRole("button", { name: "끝내고 변경" })).toBeDisabled();
   });
 
   it.each([true, false])("refuses an old confirmation after another device restarts the AI (switching=%s)", (switching) => {
@@ -133,6 +222,22 @@ describe("Programs screen", () => {
     rerender(dialog("second"));
     expect(screen.getByRole("alert")).toHaveTextContent("바뀌었습니다");
     expect(screen.getByRole("button", { name: switching ? "끝내고 변경" : "끝내기" })).toBeDisabled();
+  });
+
+  it.each([true, false])("rejects a changed chat before the workspace version catches up (switching=%s)", (switching) => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+    const del = vi.spyOn(api, "del").mockResolvedValue(undefined);
+    const dialog = () => <AgentDialog workspace={attached} agents={agents} switching={switching} change={change} onClose={vi.fn()} />;
+    live.sessions = talks("claude");
+    const { rerender } = render(dialog());
+    const confirm = screen.getByRole("button", { name: switching ? "끝내고 변경" : "끝내기" });
+    expect(confirm).toBeEnabled();
+    live.sessions = talks("claude", "two");
+    rerender(dialog());
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(post).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
   });
 
   it("shows installation hint when xpra is missing or too old", async () => {
