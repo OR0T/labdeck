@@ -1,0 +1,2 @@
+# Bash reads these on Linux and macOS, including scripts embedded by a Windows build.
+*.sh text eol=lf
