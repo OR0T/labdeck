@@ -639,3 +639,45 @@ async fn a_message_is_submitted_though_the_terminal_is_scrolled_back() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), "scrolled back\n");
 }
+
+/// Draws its screen as Claude Code does: what was sent, the box with what is typed, a line under it.
+const BOXED: &str = r#"
+import os, sys, tty
+tty.setraw(0)
+said, typed = [], ""
+def shown(text): return "❯ " + text.replace("\n", "\r\n  ") + "\r\n"
+def draw():
+    rule = "─" * 60 + "\r\n"
+    out = "\x1b[2J\x1b[H\x1b[?2004h" + "".join(map(shown, said)) + "● Bash(make)\r\n" + rule + shown(typed) + rule + "  ⏵⏵ auto mode on\r\n"
+    os.write(1, out.encode())
+draw()
+while True:
+    got = os.read(0, 65536).decode().replace("\x1b[200~", "").replace("\x1b[201~", "")
+    for c in got.replace("\r\n", "\n"):
+        if c == "\r" and got == "\r":
+            said.append(typed); typed = ""
+            with open(sys.argv[1], "a") as out: out.write(said[-1] + "\0")
+        else: typed += "\n" if c == "\r" else c
+    draw()
+"#;
+
+#[tokio::test]
+async fn a_message_that_is_a_numbered_list_is_no_menu() {
+    let w = world().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (script, log) = (dir.path().join("boxed.py"), dir.path().join("said"));
+    std::fs::write(&script, BOXED).unwrap();
+    let (pane, pane_pid) = w.pane("c", &format!("python3 {} {}", script.display(), log.display()));
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &tool_use("a1", "toolu_1", "Bash", json!({"command": "make"})));
+    fake::age(&transcript, 60);
+    w.tmux.wait_for(&pane, "auto mode on");
+    let list = "1. 로그를 고친다\n2. 시험을 돌린다";
+    assert_eq!(w.send(&pane, list).await.status(), 204, "in the box");
+    w.tmux.wait_for(&pane, "● Bash");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(w.conversation(&pane).await["state"], "working", "in the talk above the box");
+    assert_eq!(w.send(&pane, "그리고 esc to cancel 은 무슨 뜻이야?").await.status(), 204);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), format!("{list}\0그리고 esc to cancel 은 무슨 뜻이야?\0"));
+}
