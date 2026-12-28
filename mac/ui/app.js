@@ -5,6 +5,10 @@
   const { listen } = tauri.event;
 
   const isSettings = window.location.hash === "#settings";
+  if (window.location.hostname === "tauri.localhost") {
+    document.querySelector(".foot").textContent =
+      "Windows OpenSSH와 사용자 폴더의 .ssh/config를 사용합니다. 처음에는 터미널에서 서버 키를 확인해 주세요. 암호가 있는 키는 ssh-agent에 등록하세요. 앱은 비밀번호나 SSH 키를 저장하지 않습니다.";
+  }
 
   const el = {
     subtitle: document.getElementById("subtitle"),

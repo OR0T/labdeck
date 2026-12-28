@@ -1,5 +1,10 @@
 use crate::proxy::PortProxy;
-use crate::ssh_config::{read_default_ssh_hosts, SshHost};
+#[cfg(not(windows))]
+use crate::ssh_config::read_default_ssh_hosts;
+#[cfg(any(not(windows), test))]
+use crate::ssh_config::SshHost;
+#[cfg(windows)]
+use crate::windows_ssh;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::net::TcpListener;
@@ -8,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
+#[cfg(not(windows))]
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
@@ -118,6 +124,10 @@ fn update_snapshot(
 }
 
 fn is_port_free(port: u16) -> bool {
+    #[cfg(windows)]
+    if !windows_ssh::ipv6_port_free(port) {
+        return false;
+    }
     TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
@@ -136,6 +146,10 @@ fn pick_local_port(preferred: u16) -> Result<(u16, bool), String> {
         .local_addr()
         .map_err(|e| format!("failed to inspect local port: {e}"))?
         .port();
+    #[cfg(windows)]
+    if !windows_ssh::ipv6_port_free(port) {
+        return Err(format!("IPv6 loopback port {port} is unavailable"));
+    }
     Ok((port, true))
 }
 
@@ -165,6 +179,7 @@ fn is_ready_http_response(buf: &[u8]) -> bool {
     matches!(parse_http_status(buf), Some(code) if code < 500)
 }
 
+#[cfg(any(not(windows), test))]
 fn is_labdeck_auth_state_response(buf: &[u8]) -> bool {
     if parse_http_status(buf) != Some(200) {
         return false;
@@ -180,6 +195,7 @@ fn is_labdeck_auth_state_response(buf: &[u8]) -> bool {
 
 /// Checks if a live labdeck instance is already reachable on `127.0.0.1:<port>`
 /// (for example via an existing `ssh -L 8770:127.0.0.1:8770 <host>` session).
+#[cfg(not(windows))]
 async fn probe_existing_labdeck(port: u16) -> bool {
     let Ok(Ok(mut stream)) = tokio::time::timeout(
         Duration::from_millis(400),
@@ -220,6 +236,7 @@ async fn probe_existing_labdeck(port: u16) -> bool {
     is_labdeck_auth_state_response(&buf)
 }
 
+#[cfg(any(not(windows), test))]
 fn cmdline_conflicts_with_target(cmdline: &str, target_host: &str, known_hosts: &[SshHost]) -> bool {
     let lower = cmdline.to_ascii_lowercase();
     let target_lower = target_host.to_ascii_lowercase();
@@ -262,6 +279,7 @@ fn cmdline_conflicts_with_target(cmdline: &str, target_host: &str, known_hosts: 
     false
 }
 
+#[cfg(not(windows))]
 async fn existing_tunnel_conflicts_with_host(port: u16, target_host: &str) -> bool {
     let arg = format!("-iTCP:{port}");
     let Ok(Ok(out)) = tokio::time::timeout(
@@ -362,6 +380,8 @@ async fn run_supervisor(
         // If preferred port (e.g. 8770) is already serving labdeck via an existing tunnel
         // for this host, share it directly so browser/terminal/app all use localhost:8770.
         // If that external tunnel later closes, we seamlessly take over port 8770 ourselves.
+        // Windows cannot prove which host another process forwards to. Use a fresh port instead.
+        #[cfg(not(windows))]
         if !is_port_free(remote_port)
             && probe_existing_labdeck(remote_port).await
             && !existing_tunnel_conflicts_with_host(remote_port, &host).await
@@ -556,14 +576,16 @@ async fn run_supervisor(
             },
         );
 
-        let forward_spec = format!("{ssh_local_port}:127.0.0.1:{remote_port}");
-        let mut cmd = Command::new("/usr/bin/ssh");
-        cmd.arg("-N")
-            .arg("-L")
-            .arg(&forward_spec)
-            .arg("-o")
-            .arg("ExitOnForwardFailure=no")
-            .arg("-o")
+        #[cfg(windows)]
+        let mut cmd = windows_ssh::command(ssh_local_port, remote_port, port_fallback);
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let forward_spec = format!("{ssh_local_port}:127.0.0.1:{remote_port}");
+            let mut cmd = Command::new("/usr/bin/ssh");
+            cmd.args(["-N", "-L", &forward_spec, "-o", "ExitOnForwardFailure=no"]);
+            cmd
+        };
+        cmd.arg("-o")
             .arg("ServerAliveInterval=10")
             .arg("-o")
             .arg("ServerAliveCountMax=3")
@@ -578,7 +600,11 @@ async fn run_supervisor(
             .stderr(Stdio::piped())
             .kill_on_drop(true);
 
-        let mut child = match cmd.spawn() {
+        #[cfg(windows)]
+        let spawned = windows_ssh::spawn(&mut cmd);
+        #[cfg(not(windows))]
+        let spawned = cmd.spawn().map(|child| (child, ()));
+        let (mut child, _job) = match spawned {
             Ok(c) => c,
             Err(err) => {
                 if let Some(p) = proxy.take() {
@@ -608,7 +634,7 @@ async fn run_supervisor(
         };
 
         let stderr_lines = Arc::new(Mutex::new(VecDeque::<String>::with_capacity(12)));
-        if let Some(stderr) = child.stderr.take() {
+        let _stderr_task = child.stderr.take().map(|stderr| {
             let buf = Arc::clone(&stderr_lines);
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stderr).lines();
@@ -622,8 +648,8 @@ async fn run_supervisor(
                         guard.push_back(trimmed.to_string());
                     }
                 }
-            });
-        }
+            })
+        });
 
         let started_at = Instant::now();
         let mut connected = false;
@@ -637,6 +663,11 @@ async fn run_supervisor(
         loop {
             tokio::select! {
                 status = child.wait() => {
+                    // SSH can exit before the async reader sees its final error.
+                    #[cfg(windows)]
+                    if let Some(task) = _stderr_task {
+                        let _ = tokio::time::timeout(Duration::from_millis(200), task).await;
+                    }
                     let stderr_text = {
                         let lines = stderr_lines.lock().unwrap();
                         if lines.is_empty() {
@@ -650,6 +681,8 @@ async fn run_supervisor(
                         Err(e) => format!("ssh 오류: {e}"),
                     };
                     let detail = stderr_text.unwrap_or(exit_desc);
+                    #[cfg(windows)]
+                    let detail = windows_ssh::explain_error(detail);
                     if started_at.elapsed() >= Duration::from_secs(15) {
                         backoff_secs = 1;
                     }
@@ -673,6 +706,22 @@ async fn run_supervisor(
                 _ = probe_interval.tick(), if !connected => {
                     match probe_labdeck(ssh_local_port, local_port).await {
                         ProbeResult::Ready => {
+                            #[cfg(windows)]
+                            if !windows_ssh::owns_forward(child.id(), ssh_local_port, local_port) {
+                                update_snapshot(&shared, &on_change, TunnelSnapshot {
+                                    status: TunnelStatus::Reconnecting,
+                                    host: Some(host.clone()),
+                                    remote_port,
+                                    local_port: Some(local_port),
+                                    port_fallback,
+                                    message: Some("터널 포트를 확인할 수 없어 다시 연결합니다…".into()),
+                                    last_error: Some(format!(
+                                        "localhost:{local_port}의 소유 프로세스를 확인할 수 없습니다. 포트 충돌과 SSH의 AddressFamily 설정을 확인해 주세요."
+                                    )),
+                                    ..TunnelSnapshot::default()
+                                });
+                                break;
+                            }
                             connected = true;
                             backoff_secs = 1;
                             let url = format!("http://localhost:{local_port}/");
@@ -790,6 +839,8 @@ async fn run_supervisor(
         // Always terminate ssh child and proxy cleanly before restarting or exiting.
         let _ = child.kill().await;
         let _ = child.wait().await;
+        #[cfg(windows)]
+        drop(_job);
         if let Some(p) = proxy.take() {
             p.stop();
         }
@@ -841,6 +892,22 @@ async fn wait_or_control(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_skips_a_port_occupied_on_either_loopback_address() {
+        for addr in ["127.0.0.1", "::1"] {
+            let Ok(listener) = TcpListener::bind((addr, 0)) else {
+                assert_eq!(addr, "::1");
+                continue;
+            };
+            let port = listener.local_addr().unwrap().port();
+            assert!(!is_port_free(port));
+            let (selected, fallback) = pick_local_port(port).unwrap();
+            assert_ne!(selected, port);
+            assert!(fallback);
+        }
+    }
 
     #[test]
     fn probe_rejects_502_and_accepts_labdeck_responses() {
