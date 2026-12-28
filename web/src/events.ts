@@ -19,6 +19,8 @@ const LONGEST_RETRY_MS = 5000;
 export interface EventsState {
   snapshot: Snapshot | null;
   connected: boolean;
+  /** The last listing stays visible offline. Only a listing from this socket authorizes new writes. */
+  snapshotSignal: AbortSignal | null;
 }
 
 export class EventsClient {
@@ -27,7 +29,8 @@ export class EventsClient {
   private retry = FIRST_RETRY_MS;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = true;
-  private state: EventsState = { snapshot: null, connected: false };
+  private state: EventsState = { snapshot: null, connected: false, snapshotSignal: null };
+  private connection: AbortController | null = null;
   private listeners = new Set<() => void>();
   private watched = new Map<string, number>();
   private conversation = new Map<string, Set<ConversationListener>>();
@@ -61,8 +64,10 @@ export class EventsClient {
     this.silence = null;
     const socket = this.socket;
     this.socket = null;
+    this.connection?.abort();
+    this.connection = null;
     socket?.close();
-    this.set({ connected: false });
+    this.set({ connected: false, snapshotSignal: null });
   }
 
   /** Reconnects now instead of at the end of the current wait; an open socket is asked whether
@@ -119,6 +124,8 @@ export class EventsClient {
   private connect() {
     const socket = this.open();
     this.socket = socket;
+    const connection = new AbortController();
+    this.connection = connection;
     // A phone that changed networks leaves a socket that never reports closing.
     const silence = silenceWatch(() => {
       if (this.socket !== socket) return;
@@ -127,11 +134,13 @@ export class EventsClient {
     });
     this.silence = silence;
     socket.onopen = () => {
+      if (this.socket !== socket) return;
       this.retry = FIRST_RETRY_MS;
       this.set({ connected: true });
       if (this.watched.size > 0) this.sendWatch();
     };
     socket.onmessage = (event) => {
+      if (this.socket !== socket) return;
       silence.heard();
       let frame: { type?: string; snapshot?: Snapshot; pane?: string; session_id?: string; items?: (Item | ItemPatch)[]; reset?: boolean };
       try {
@@ -139,8 +148,8 @@ export class EventsClient {
       } catch {
         return;
       }
-      if (frame.type === "tmux" && frame.snapshot) {
-        this.set({ snapshot: frame.snapshot });
+      if (frame.type === "tmux" && Array.isArray(frame.snapshot?.sessions)) {
+        this.set({ snapshot: frame.snapshot, snapshotSignal: connection.signal });
       } else if (frame.type === "conversation" && frame.pane && frame.items) {
         for (const listener of this.conversation.get(frame.pane) ?? []) {
           if (frame.session_id) listener(frame.items, frame.reset === true, frame.session_id);

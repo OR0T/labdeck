@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { strings } from "../strings";
-import { around, groupOf, ordered, type AgentSession, type Step } from "./view";
+import { around, groupOf, ordered, sameSession, type AgentSession, type Step } from "./view";
 
 const session = (id: string, state: AgentSession["state"], since: number, asked = 0): AgentSession => ({
   id, name: id, folder: "~", state, pane: null, since, asked, goal: null, request: null, steps: [], now: null, question: "", plan: false, agents: { shown: [], total: 0, running: 0 },
+});
+
+it("links a live pane only to its current provider and conversation", () => {
+  const old = session("s1", "working", 3);
+  const current = { ...old, kind: "codex" as const };
+  expect(sameSession(current, { kind: "codex", session_id: "s1" })).toBe(true);
+  expect(sameSession(current, { kind: "codex", session_id: "s2" })).toBe(false);
+  expect(sameSession(current, { kind: "claude", session_id: "s1" })).toBe(false);
+  expect(sameSession(current, { kind: "codex" })).toBe(false);
+  expect(sameSession(old, { kind: "claude" })).toBe(true);
 });
 
 describe("ordered", () => {

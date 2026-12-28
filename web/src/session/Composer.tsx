@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { api, ApiError, idPath, withKey, type AgentState } from "../api";
-import { readPref, removePref, writePref } from "../prefs";
 import { useWide } from "../shell/useWide";
 import { strings } from "../strings";
 import { fitsAttachment } from "./attach";
-import type { Target } from "./destination";
+import { draftText, pendingCodex, previousDrafts, saveDraft, type Target } from "./destination";
 import { currentHeights, enterSends } from "./enter";
 import { MenuSheet } from "./MenuSheet";
-import { outbox, useSendError } from "./outbox";
+import { outbox, usePendingPost, useReturned, useSendError, useSent } from "./outbox";
 import { complete, rank, slashToken, type SlashCommand, type SlashToken } from "./slash";
 import { useSeen } from "../shell/seen";
 
@@ -20,16 +19,18 @@ interface Props {
   mailbox: string;
   target: Target;
   state: AgentState | null;
-  /** Takes a message to send; what cannot be sent comes back through the outbox. */
-  onSend: (text: string) => void;
+  processId?: string;
+  ready?: boolean;
+  pendingSent?: boolean;
+  /** False keeps the draft intact. An accepted request can still come back through the outbox. */
+  onSend: (text: string) => boolean | void;
   onOpenTerminal: () => void;
 }
 
 /** What is typed stays on this device until sent, in the draft of this agent alone. */
-export function Composer({ pane, mailbox, target, state, onSend, onOpenTerminal }: Props) {
-  const key = `draft.${mailbox}`;
+export function Composer({ pane, mailbox, target, state, processId, ready = true, pendingSent, onSend, onOpenTerminal }: Props) {
   const codex = target.kind === "codex";
-  const [text, setText] = useState(() => readPref(key, ""));
+  const [text, setText] = useState(() => draftText(mailbox));
   const [error, setError] = useState("");
   const [attaching, setAttaching] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
@@ -40,11 +41,11 @@ export function Composer({ pane, mailbox, target, state, onSend, onOpenTerminal 
   const refused = useSendError(mailbox);
   /** This box is no longer there: what comes for it goes to the one there is, or to the draft. */
   const left = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     left.current = false;
     return () => void (left.current = true);
   }, []);
-  useEffect(
+  useLayoutEffect(
     () =>
       outbox.onBack(mailbox, (back) => {
         latest.current = latest.current ? `${back}\n${latest.current}` : back;
@@ -117,9 +118,9 @@ export function Composer({ pane, mailbox, target, state, onSend, onOpenTerminal 
   }
 
   function change(value: string) {
+    latest.current = value;
     setText(value);
-    if (value) writePref(key, value);
-    else removePref(key);
+    return saveDraft(mailbox, value);
   }
 
   /** Stores the picked files on the server and writes where they are into the message. */
@@ -143,7 +144,6 @@ export function Composer({ pane, mailbox, target, state, onSend, onOpenTerminal 
         }
         const now = latest.current;
         change(now && !now.endsWith("\n") ? `${now}\n${path}` : `${now}${path}`);
-        latest.current = now && !now.endsWith("\n") ? `${now}\n${path}` : `${now}${path}`;
       } catch {
         setError(t.attachFailed(file.name));
         break;
@@ -152,15 +152,18 @@ export function Composer({ pane, mailbox, target, state, onSend, onOpenTerminal 
     setAttaching("");
   }
 
+  const posting = usePendingPost(pane, processId);
+  const waiting = pendingCodex(target) && (!!posting || !!pendingSent);
+  const disabled = !ready || waiting || !!attaching || !text.trim();
   function send() {
-    if (attaching || !text.trim()) return;
+    if (disabled || onSend(text) === false) return;
     setError("");
     setOffer(null);
-    onSend(text);
     change("");
   }
 
   async function key_(name: "escape" | "shift-tab") {
+    if (!ready) return;
     setError("");
     try {
       await api.post(`/api/panes/${idPath(pane)}/keys`, { key: name, ...target });
@@ -181,11 +184,56 @@ export function Composer({ pane, mailbox, target, state, onSend, onOpenTerminal 
     send();
   }
 
+  // No pending visit can prove it owns another visit's draft. Include late attachments
+  // and refusals, but never offer a request while it is still being posted.
+  const returned = useReturned();
+  const sent = useSent(mailbox);
+  const canRestore = ready && seen && (!codex || !!target.session_id) && !text && !attaching && !waiting;
+  const older = useMemo(() => {
+    if (!canRestore) return [];
+    const interrupted = outbox.interrupted(mailbox, sent);
+    if (!codex || !processId) return interrupted;
+    const drafts = previousDrafts(pane, processId, mailbox)
+      .filter((box) => !posting || !box.startsWith(`${posting}.`))
+      .map((box) => ({
+        key: box, unconfirmed: box.endsWith(".unconfirmed"),
+        read: () => draftText(box), clear: () => saveDraft(box, ""),
+      }));
+    return [...drafts, ...interrupted, ...outbox.interrupted(`${pane}.first.${processId}`),
+      ...outbox.interrupted(`${pane}.codex.pending-${processId}`)];
+  }, [canRestore, codex, pane, processId, mailbox, posting, returned, sent]);
+  const [selected, select] = useState("");
+  const source = older.find((item) => item.key === selected) ?? older[0];
+  function restore() {
+    const draft = source.read();
+    if (!draft.trim()) return;
+    const warning = source.unconfirmed ? "이미 전송됐을 수 있습니다. 대화 기록을 먼저 확인하세요." :
+      "다른 Codex 대화에서 작성한 글일 수 있습니다.";
+    const preview = draft.length > 160 ? draft.slice(0, 160) + "…" : draft;
+    if (!window.confirm(`${warning}\n\n${preview}\n\n현재 입력창으로 옮길까요? 자동으로 전송되지 않습니다.`)) return;
+    if (left.current || latest.current || draftText(mailbox) || source.read() !== draft) return;
+    if (change(draft) && source.read() === draft) source.clear();
+  }
+
   // Text pasted into a menu would be taken as an answer, so a waiting menu is answered by its choices.
   if (state === "question" || state === "permission") return <MenuSheet pane={pane} mailbox={mailbox} target={target} onOpenTerminal={onOpenTerminal} />;
 
   return (
     <div className="composer">
+      {waiting && (
+        <span className="composer-note" role="status">
+          {text ? "다음 글은 초안입니다" : "대화 연결 중"}{" "}
+          <button type="button" className="tb-btn" onClick={onOpenTerminal}>터미널에서 확인</button>
+        </span>
+      )}
+      {older.length > 1 && (
+        <select aria-label={codex ? "복구할 Codex 초안" : "복구할 전송 미확인 글"} value={source.key} onChange={(e) => select(e.target.value)}>
+          {older.map((item, i) => <option key={item.key} value={item.key}>{i + 1}. {item.unconfirmed ? "전송 미확인" : "초안"} · {item.read().length}자</option>)}
+        </select>
+      )}
+      {source && (
+        <button type="button" className="tb-btn" onClick={restore}>{codex ? "이전 Codex 초안 불러오기" : "전송 미확인 글 불러오기"}</button>
+      )}
       {(error || refused) && (
         <div className="notice bad" role="alert">
           {error || refused}
@@ -243,24 +291,24 @@ export function Composer({ pane, mailbox, target, state, onSend, onOpenTerminal 
               / Codex
             </button>
           ) : mode && t.modes[mode] ? (
-            <button className="composer-mode" data-mode={mode} aria-label={t.modeNow(t.modes[mode])} onClick={() => key_("shift-tab")}>
+            <button className="composer-mode" data-mode={mode} aria-label={t.modeNow(t.modes[mode])} disabled={!ready} onClick={() => key_("shift-tab")}>
               {t.modeChips[mode]}
             </button>
           ) : (
-            <button className="composer-mode" aria-label={t.mode} onClick={() => key_("shift-tab")}>
+            <button className="composer-mode" aria-label={t.mode} disabled={!ready} onClick={() => key_("shift-tab")}>
               {t.modeShort}
             </button>
           )}
           <input ref={picker} className="visually-hidden" type="file" multiple aria-label={t.attachLabel} onChange={attach} />
           {/* Esc, while an agent works: as in the terminal, it stops the turn. */}
           {state === "working" && (
-            <button className="composer-icon stop" aria-label={t.stop} onClick={() => key_("escape")}>
+            <button className="composer-icon stop" aria-label={t.stop} disabled={!ready} onClick={() => key_("escape")}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <rect x="7" y="7" width="10" height="10" rx="2" />
               </svg>
             </button>
           )}
-          <button className="send" aria-label={t.send} disabled={!!attaching || !text.trim()} onClick={send}>
+          <button className="send" aria-label={t.send} disabled={disabled} onClick={send}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 19V5M6 11l6-6 6 6" />
             </svg>

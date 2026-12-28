@@ -81,8 +81,11 @@ export function MenuSheet({ pane, mailbox, target, onOpenTerminal }: Props) {
     return () => clearInterval(timer);
   }, [read, seen]);
 
-  // Which menu this is: a tick, or the mark on a tab, does not make it another.
-  const which = menu ? JSON.stringify([menu.title, menu.context.map((line) => line.replaceAll(" ✔", ""))]) : "";
+  // Claude marks answered tabs in place. In Codex even an unselected option can change the question.
+  const codex = target?.kind === "codex";
+  const which = menu ? JSON.stringify(codex
+    ? [target.session_id, menu.title, menu.context, menu.choices]
+    : [menu.title, menu.context.map((line) => line.replaceAll(" ✔", ""))]) : "";
   const [settled, setSettled] = useState("");
   useEffect(() => {
     // Gone, it is new again when it comes back, even with the same words.
@@ -94,7 +97,7 @@ export function MenuSheet({ pane, mailbox, target, onOpenTerminal }: Props) {
 
   async function take(shown: Menu, answer: Answer) {
     // What it is an answer to: another prompt may be on the screen by now.
-    const body = { title: shown.title, context: shown.context, ...answer, ...target };
+    const body = { title: shown.title, context: shown.context, ...(codex && { choices: shown.choices }), ...answer, ...target };
     setBusy(true);
     setNote("");
     try {
