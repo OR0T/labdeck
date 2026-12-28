@@ -72,6 +72,7 @@ import "../ui/tool.css";
 import "./files.css";
 
 const t = strings.files;
+type Upload = TransferItem & { file: File };
 /** Two disks may have a trashed file of one id. */
 const trashKey = (item: TrashItem) => `${item.trash_dir}/${item.id}`;
 const DRAG_MIME = "application/x-labdeck-paths";
@@ -158,6 +159,7 @@ export default function Files() {
   const [conflictApplyAll, setConflictApplyAll] = useState(false);
   const activeHandles = useRef<Map<string, UploadHandle>>(new Map());
   const cancelledIds = useRef<Set<string>>(new Set());
+  const transferId = useRef(0);
   const dragCounter = useRef(0);
   /** The question on the screen about a file that is there already: two uploads ask one after the other. */
   const conflictTurn = useRef<Promise<unknown>>(Promise.resolve());
@@ -940,32 +942,44 @@ export default function Files() {
     setTransfers((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
   }
 
-  async function findKnownConflicts(remaining: TransferItem[]): Promise<TransferItem[]> {
-    const knownInDir = new Map<string, Set<string>>();
-    if (listing) {
-      knownInDir.set(listing.path, new Set(listing.entries.map((e) => e.name)));
-    }
-    const dirsToCheck = new Set<string>();
+  async function findKnownConflicts(id: string, remaining: TransferItem[]): Promise<TransferItem[]> {
+    const candidates = new Map<string, Set<string>>();
     for (const rem of remaining) {
       const dir = folderOf(rem.destPath);
-      if (!knownInDir.has(dir)) dirsToCheck.add(dir);
+      if (!candidates.has(dir)) candidates.set(dir, new Set());
+      candidates.get(dir)!.add(baseName(rem.destPath));
     }
-    await Promise.all(
-      [...dirsToCheck].map(async (dir) => {
+    // Folder drops can cover thousands of directories. Share the iterator across four
+    // workers, retaining only matching names and preserving upload order in the dialog.
+    const dirs = candidates.entries();
+    const known = new Set<string>();
+    async function checkDirs() {
+      for (const [dir, names] of dirs) {
+        if (cancelledIds.current.has(id)) return;
         try {
-          const res = await listFolder(dir);
-          knownInDir.set(dir, new Set(res.entries.map((e) => e.name)));
+          const folder = listing?.path === dir ? listing : await listFolder(dir);
+          for (const entry of folder.entries) {
+            if (names.has(entry.name)) known.add(join(dir, entry.name));
+          }
         } catch {
-          knownInDir.set(dir, new Set());
+          // An unknown path still gets its own prompt on a later 409.
         }
-      }),
-    );
-    return remaining.filter((rem) => knownInDir.get(folderOf(rem.destPath))?.has(baseName(rem.destPath)));
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, candidates.size) }, checkDirs));
+    return remaining.filter((rem) => !cancelledIds.current.has(rem.id) && known.has(rem.destPath));
   }
 
-  async function runTransferBatch(items: TransferItem[]) {
+  // Independent drops may run at the same time. Only their conflict prompts take turns.
+  function queueTransfers(items: Upload[]) {
     if (items.length === 0) return;
     setTransfersOpen(true);
+    void runTransferBatch(items).finally(() => {
+      for (const item of items) cancelledIds.current.delete(item.id);
+    });
+  }
+
+  async function runTransferBatch(items: Upload[]) {
     setError("");
     let batchChoice: ConflictChoice | null = null;
     // "Apply to remaining" for Replace is strictly limited to conflicts the user saw in the prompt.
@@ -982,13 +996,18 @@ export default function Files() {
       updateTransfer(item.id, { status: "uploading", loaded: 0, speedBps: 0, error: undefined });
 
       const sendTo = async (destPath: string, overwrite: boolean) => {
-        const handle = uploadOne(destPath, item.file, { overwrite, mkdirs: item.mkdirs }, (loaded, _total, speedBps) => {
-          updateTransfer(item.id, { loaded, speedBps });
-        });
-        activeHandles.current.set(item.id, handle);
-        const res = await handle.promise;
-        activeHandles.current.delete(item.id);
-        return res;
+        try {
+          const handle = uploadOne(destPath, item.file, { overwrite, mkdirs: item.mkdirs }, (loaded, _total, speedBps) => {
+            updateTransfer(item.id, { loaded, speedBps });
+          });
+          activeHandles.current.set(item.id, handle);
+          return await handle.promise;
+        } catch {
+          // Synchronous XHR setup or send failures must not strand the rest of the queue.
+          return { status: 0, message: t.uploadFailed, aborted: false };
+        } finally {
+          activeHandles.current.delete(item.id);
+        }
       };
 
       let result = await sendTo(item.destPath, false);
@@ -1007,17 +1026,18 @@ export default function Files() {
           choice = batchChoice!;
         } else {
           const rest = items.slice(i + 1).filter((r) => !cancelledIds.current.has(r.id));
-          const knownRestConflicts = rest.length > 0 ? await findKnownConflicts(rest) : [];
-          const alsoNames = knownRestConflicts.slice(0, 5).map((x) => x.displayName);
+          const knownRestConflicts = rest.length > 0 ? await findKnownConflicts(item.id, rest) : [];
+          if (cancelledIds.current.has(item.id)) continue;
+          const alsoNames = knownRestConflicts.slice(0, 5).map((x) => safeDisplayName(x.displayName));
           const alsoMore = Math.max(0, knownRestConflicts.length - alsoNames.length);
 
           const ask = conflictTurn.current.then(() => {
             setConflictApplyAll(false);
             return new Promise<{ choice: ConflictChoice | "cancel"; applyAll: boolean }>((resolve) => {
               skipConflict.current = () => resolve({ choice: "skip", applyAll: false });
-              if (left.current) skipConflict.current();
+              if (left.current || cancelledIds.current.has(item.id)) return skipConflict.current();
               setUploadConflict({
-                name: item.displayName,
+                name: safeDisplayName(item.displayName),
                 alsoNames,
                 alsoMore,
                 answer: (c, applyAll) => {
@@ -1038,8 +1058,11 @@ export default function Files() {
           }
         }
 
+        if (cancelledIds.current.has(item.id)) continue;
         if (choice === "skip" || choice === "cancel") {
-          updateTransfer(item.id, { status: "skipped", speedBps: 0 });
+          updateTransfer(item.id, choice === "cancel"
+            ? { status: "cancelled", speedBps: 0 }
+            : { status: "skipped", speedBps: 0, file: undefined });
           continue;
         }
         if (choice === "replace") {
@@ -1060,7 +1083,7 @@ export default function Files() {
         updateTransfer(item.id, { status: "cancelled", speedBps: 0 });
       } else if (result.status === 201) {
         anyDone = true;
-        updateTransfer(item.id, { status: "done", loaded: item.size, speedBps: 0 });
+        updateTransfer(item.id, { status: "done", loaded: item.size, speedBps: 0, file: undefined });
       } else {
         hadError = true;
         const msg = result.message || t.uploadFailed;
@@ -1073,11 +1096,11 @@ export default function Files() {
   }
 
   function startTransferBatch(destDir: string, dropped: DroppedFile[]) {
-    const batch: TransferItem[] = dropped.map((d) => {
+    const batch: Upload[] = dropped.map((d) => {
       const cleanRel = d.relPath.replace(/^\/+/, "");
       const destPath = join(destDir, cleanRel);
       return {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        id: String(++transferId.current),
         file: d.file,
         destPath,
         displayName: cleanRel,
@@ -1089,7 +1112,7 @@ export default function Files() {
       };
     });
     setTransfers((prev) => [...batch, ...prev]);
-    void runTransferBatch(batch);
+    queueTransfers(batch);
   }
 
   function enqueueDropped(destDir: string, dropped: DroppedFile[]) {
@@ -1132,11 +1155,11 @@ export default function Files() {
 
   function retryTransfer(id: string) {
     const found = transfers.find((x) => x.id === id);
-    if (!found) return;
-    // Under a new id: the batch it was in may still be running, and must not send it as well.
-    const reset: TransferItem = { ...found, id: `${id}-r`, status: "queued", loaded: 0, speedBps: 0, error: undefined };
+    if (!found?.file || (found.status !== "cancelled" && found.status !== "error")) return;
+    // Keep the old attempt cancelled even if its turn in the original batch is still ahead.
+    const reset: Upload = { ...found, id: String(++transferId.current), file: found.file, status: "queued", loaded: 0, speedBps: 0, error: undefined };
     updateTransfer(id, reset);
-    void runTransferBatch([reset]);
+    queueTransfers([reset]);
   }
 
   function isAccidentalDragSlip(e: DragEvent): boolean {
@@ -1379,7 +1402,7 @@ export default function Files() {
   );
 
   const inSearch = searchQuery.trim().length > 0 && !isTrashRoute;
-  const activeTransfers = transfers.filter((x) => x.status === "uploading" || x.status === "queued").length;
+  const activeTransfers = transfers.reduce((n, x) => n + Number(x.status === "uploading" || x.status === "queued"), 0);
 
   function isExternalFileDrag(e: DragEvent): boolean {
     return e.dataTransfer.types.includes("Files") && !e.dataTransfer.types.includes(DRAG_MIME);
@@ -1451,7 +1474,7 @@ export default function Files() {
       {error && (
         <div className="files-banner bad" role="alert">
           <span>{error}</span>
-          <button type="button" className="banner-close" aria-label={strings.common.cancel} onClick={() => setError("")}>
+          <button type="button" className="banner-close" aria-label={strings.notices.close} onClick={() => setError("")}>
             ×
           </button>
         </div>
@@ -1467,7 +1490,7 @@ export default function Files() {
             <button
               type="button"
               className="banner-close"
-              aria-label={strings.common.cancel}
+              aria-label={strings.notices.close}
               onClick={() => setUndoBannerText(null)}
             >
               ×

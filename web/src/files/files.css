@@ -1377,6 +1377,14 @@
   font-weight: 800;
 }
 
+.transfers-head h2 span {
+  margin-inline-start: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .transfers-head-actions {
   display: flex;
   align-items: center;
@@ -1450,12 +1458,11 @@
   transition: width 0.12s linear;
 }
 
-.transfer-row.status-error .transfer-bar-fill {
-  background: var(--danger);
-}
-
-.transfer-row.status-done .transfer-bar-fill {
-  background: var(--good-ink);
+.transfer-error {
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .transfer-sub {
