@@ -1,7 +1,8 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { strings } from "../strings";
 import { watchFolder } from "./api";
+import { FilePreviewBody } from "./FilePreviewBody";
 import { fakeServer, fakeUploads, file, folder, names, openFiles, pickUploads, press, row } from "./testServer";
 
 const t = strings.files;
@@ -225,4 +226,24 @@ it("asks before the page is closed with text typed in the quick look", async () 
   const leaving = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(leaving);
   expect(leaving.defaultPrevented).toBe(true);
+});
+
+it("does not save over a change that a slow refresh brought after editing began", async () => {
+  const server = fakeServer({});
+  render(<FilePreviewBody path="/w/race.txt" zoom={1} onZoom={() => undefined} />);
+  await screen.findByTestId("file-text");
+  let late = () => {};
+  server.instead = (url, init) =>
+    url.startsWith("/api/files/content") && init?.method !== "PUT"
+      ? new Promise((done) => (late = () => done(new Response("theirs", { headers: { "content-type": "text/plain", etag: '"2"' } }))))
+      : undefined;
+  fireEvent.click(screen.getByRole("button", { name: t.refresh }));
+  fireEvent.click(screen.getByRole("button", { name: t.edit }));
+  fireEvent.change(await screen.findByLabelText(t.editing), { target: { value: "mine" } });
+  late();
+  await tick();
+  fireEvent.click(screen.getByRole("button", { name: t.saveChanges }));
+  await tick();
+  const saved = server.asked.find((one) => one.method === "PUT")!;
+  expect(new URL(saved.url, "http://x").searchParams.get("if_match")).toBe('"1"');
 });
