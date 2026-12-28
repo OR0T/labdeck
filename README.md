@@ -126,6 +126,8 @@ cd web && npx vitest run      # web unit tests
 Playwright end-to-end tests, performance notes (`docs/perf/`), and image recording scripts are in
 [docs/development.md](docs/development.md).
 
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Contributors
 
 | GitHub | Name | Work |
