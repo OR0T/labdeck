@@ -143,6 +143,8 @@ pub struct Notes {
     version: u64,
     rev: u64,
     pages: serde_json::Map<String, Value>,
+    #[serde(default)]
+    save: Option<String>,
 }
 
 async fn read_notes(file: PathBuf) -> Result<Json<Value>, ApiError> {
@@ -156,9 +158,12 @@ async fn save_notes(file: PathBuf, sent: Notes) -> Result<Json<Value>, ApiError>
     if sent.version != 1 {
         return Err(ApiError::bad_request("bad_request", "요청 형식이 올바르지 않습니다."));
     }
+    if sent.save.as_ref().is_some_and(|name| name.len() > 64) {
+        return Err(ApiError::bad_request("bad_request", "요청 형식이 올바르지 않습니다."));
+    }
     let _one = SAVING.lock().await;
     let tag = hex::encode(rand::random::<[u8; 4]>());
-    let stored = tokio::task::spawn_blocking(move || papers::save_notes(&file, sent.rev, &Value::Object(sent.pages), &tag));
+    let stored = tokio::task::spawn_blocking(move || papers::save_notes(&file, sent.rev, &Value::Object(sent.pages), sent.save, &tag));
     match blocking(stored.await)? {
         Ok(Some(rev)) => Ok(Json(json!({"rev": rev}))),
         Ok(None) => Err(ApiError::conflict("stale", "다른 기기에서 필기가 바뀌었습니다.")),

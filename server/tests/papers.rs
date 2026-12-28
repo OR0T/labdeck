@@ -110,7 +110,7 @@ async fn notes_are_kept_beside_the_pdf_and_the_pdf_is_not_touched() {
 
     let file = paper.with_file_name("paper.notes.json");
     let stored: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(stored, json!({"version": 1, "rev": 1, "pages": pages}));
+    assert_eq!(stored, json!({"version": 1, "rev": 1, "pages": pages, "saves": []}));
     assert_eq!(std::fs::read(&paper).unwrap(), PDF);
     let names: Vec<_> = std::fs::read_dir(paper.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert_eq!(names.len(), 2, "no temporary file is left: {names:?}");
@@ -143,6 +143,23 @@ async fn notes_that_are_not_notes_are_refused() {
     for body in [json!({"version": 2, "rev": 0, "pages": {}}), json!({"version": 1, "rev": 0, "pages": []}), json!({"version": 1, "pages": {}}), json!([1])] {
         assert_eq!(client.put(notes_url(&app, &paper)).json(&body).send().await.unwrap().status(), 400, "{body}");
     }
+}
+
+#[tokio::test]
+async fn the_notes_tell_the_names_of_the_last_saves() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let paper = shelf(&app).join("paper.pdf");
+    put(&paper, PDF);
+    for rev in 0..52 {
+        let saved = client.put(notes_url(&app, &paper)).json(&json!({"version": 1, "rev": rev, "pages": {}, "save": format!("s{rev}")})).send().await.unwrap();
+        assert_eq!(saved.status(), 200);
+    }
+    let notes: Value = client.get(notes_url(&app, &paper)).send().await.unwrap().json().await.unwrap();
+    let saves = notes["saves"].as_array().unwrap();
+    assert_eq!((saves.len(), &saves[0], &saves[49]), (50, &json!("s2"), &json!("s51")));
+    let long = client.put(notes_url(&app, &paper)).json(&json!({"version": 1, "rev": 52, "pages": {}, "save": "x".repeat(65)})).send().await.unwrap();
+    assert_eq!(long.status(), 400);
 }
 
 #[tokio::test]

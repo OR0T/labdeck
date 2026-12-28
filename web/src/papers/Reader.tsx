@@ -4,15 +4,15 @@ import { api, ApiError, keyed } from "../api";
 import { baseName, contentUrl } from "../files/format";
 import { InkLayer } from "../ink/layer";
 import type { Notes } from "../ink/model";
-import { Notebook, type Change } from "../ink/notebook";
+import { Notebook } from "../ink/notebook";
 import { inkToolbar } from "../ink/toolbar";
 import { InkTools } from "../ink/tools";
 import PdfPages, { ZoomButtons } from "../pdf/PdfPages";
-import { readPref, removePref, writePref } from "../prefs";
 import { openPath } from "../reviews/Reviews";
 import { strings } from "../strings";
 import { Dialog } from "../ui/Dialog";
 import type { Library } from "./Papers";
+import { leftOf } from "./left";
 import "./papers.css";
 
 const t = strings.papers;
@@ -24,8 +24,7 @@ function bookOf(path: string) {
   return new Notebook({
     load: () => api.get<Notes>(notesUrl(path)),
     save: (notes, leaving) => api.put<{ rev: number }>(notesUrl(path), notes, leaving && JSON.stringify(notes).length < KEPT_ALIVE),
-    keep: (change) => (change ? writePref(`ink-left:${path}`, change) : removePref(`ink-left:${path}`)),
-    kept: () => readPref<Change | null>(`ink-left:${path}`, null),
+    ...leftOf(path),
     stale: (error) => error instanceof ApiError && error.code === "stale",
   });
 }

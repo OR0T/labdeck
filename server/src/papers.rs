@@ -12,6 +12,8 @@ use serde_json::{json, Value};
 /// How far below the folder PDFs are looked for.
 const DEPTH: usize = 4;
 pub const MOST: usize = 10_000;
+/// How many saves are remembered with the notes.
+const SAVES: usize = 50;
 
 #[derive(Debug, Serialize)]
 pub struct Paper {
@@ -117,17 +119,19 @@ pub fn set_aside(file: &Path) -> std::io::Result<()> {
 
 /// Stores the pages as the next revision, through a temporary file so a reader never
 /// sees half of them.
-pub fn write_notes(file: &Path, rev: u64, pages: &Value, tag: &str) -> std::io::Result<()> {
+pub fn write_notes(file: &Path, rev: u64, pages: &Value, saves: &[String], tag: &str) -> std::io::Result<()> {
     let partial = file.with_extension(format!("json.{tag}.part"));
-    let stored = serde_json::to_vec(&json!({"version": 1, "rev": rev, "pages": pages})).unwrap_or_default();
+    let stored = serde_json::to_vec(&json!({"version": 1, "rev": rev, "pages": pages, "saves": saves})).unwrap_or_default();
     std::fs::write(&partial, stored).and_then(|()| std::fs::rename(&partial, file)).inspect_err(|_| {
         let _ = std::fs::remove_file(&partial);
     })
 }
 
 /// Stores `pages` as the revision after `rev`, if `rev` is still the stored one; `None` when
-/// someone else has written since. A file that cannot be read is moved aside first.
-pub fn save_notes(file: &Path, rev: u64, pages: &Value, tag: &str) -> std::io::Result<Option<u64>> {
+/// someone else has written since. A file that cannot be read is moved aside first. `save` is the
+/// name the page gave this save: the last ones stay with the notes, so a page that never heard the
+/// answer can tell that they were stored.
+pub fn save_notes(file: &Path, rev: u64, pages: &Value, save: Option<String>, tag: &str) -> std::io::Result<Option<u64>> {
     let kept = stored(file);
     let now = match &kept {
         Stored::Notes(notes) => notes["rev"].as_u64().unwrap_or(0),
@@ -142,5 +146,11 @@ pub fn save_notes(file: &Path, rev: u64, pages: &Value, tag: &str) -> std::io::R
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    write_notes(file, rev + 1, pages, tag).map(|()| Some(rev + 1))
+    let mut saves: Vec<String> = match &kept {
+        Stored::Notes(notes) => notes["saves"].as_array().into_iter().flatten().filter_map(|name| name.as_str().map(String::from)).collect(),
+        _ => Vec::new(),
+    };
+    saves.extend(save);
+    let old = saves.len().saturating_sub(SAVES);
+    write_notes(file, rev + 1, pages, &saves[old..], tag).map(|()| Some(rev + 1))
 }

@@ -10,17 +10,28 @@ export interface NotesIo {
   save(notes: Notes, leaving: boolean): Promise<{ rev: number }>;
   /** Whether a failed save means another device wrote first. */
   stale(error: unknown): boolean;
-  /** Keeps on this device what the server may not have, or nothing any more, for a page that ends
-   *  before it could be saved. */
+  /** Keeps on this device what the server may not have, for a page that ends before it could be
+   *  saved; `null` when all of it is saved, also what `kept` gave. */
   keep?(change: Change | null): void;
-  kept?(): Change | null;
+  /** What earlier notebooks of this paper kept. */
+  kept?(): Change[];
 }
 
 /** The pages changed here, as they were on the server and as they are now. */
 export interface Change {
   base: Notes["pages"];
   pages: Notes["pages"];
+  /** The last save whose answer was not heard, and what it carried of these pages. */
+  sent?: Sent;
 }
+
+interface Sent {
+  save: string;
+  pages: Notes["pages"];
+}
+
+/** What the server had of a change: what was sent last, if that save arrived after all. */
+const known = (change: Change, notes: Notes) => (change.sent && notes.saves?.includes(change.sent.save) ? change.sent.pages : change.base);
 
 export type Status = "loading" | "saved" | "saving" | "failed";
 
@@ -73,6 +84,10 @@ export class Notebook {
   /** The pages as the server has them, as far as is known here. */
   private base: Notes["pages"] = {};
   private rev = 0;
+  /** Sent, and no answer heard yet. */
+  private sent: Sent | undefined;
+  /** This device holds something for this notebook. */
+  private holds = false;
   private dirty = false;
   private dirtySince = 0;
   private saving = false;
@@ -87,28 +102,46 @@ export class Notebook {
   constructor(private io: NotesIo) {}
 
   async load(): Promise<void> {
-    this.take(await this.io.load());
+    const notes = await this.io.load();
+    this.take(notes);
     this.status = "saved";
     // Written here before, and not known to be saved when the page ended.
-    const kept = this.io.kept?.();
-    const mine = kept && merged(kept.base, kept.pages, this.pages);
-    if (mine?.changed) {
+    const kept = this.io.kept?.() ?? [];
+    for (const change of kept) {
+      const mine = merged(known(change, notes), change.pages, this.pages);
       this.pages = mine.pages;
-      this.dirty = true;
+      this.dirty ||= mine.changed;
+    }
+    this.holds = kept.length > 0;
+    if (this.dirty) {
       this.status = "saving";
       this.timer = setTimeout(() => void this.flush(), 0);
-    } else if (kept) this.io.keep?.(null);
+    } else this.settle();
     this.tell();
+  }
+
+  /** After a save: what was written meanwhile is held as well where something was, or the page is
+   *  leaving. */
+  private settle() {
+    if (this.dirty) {
+      if (this.holds || this.leaving) this.keep();
+    } else if (this.holds) {
+      this.holds = false;
+      this.io.keep?.(null);
+    }
   }
 
   private keep() {
     if (!this.io.keep) return;
     const change: Change = { base: {}, pages: {} };
-    for (const page of new Set([...Object.keys(this.base), ...Object.keys(this.pages)])) {
-      if (this.base[page] === this.pages[page]) continue;
+    if (this.sent) change.sent = { save: this.sent.save, pages: {} };
+    for (const page of new Set([...Object.keys(this.base), ...Object.keys(this.pages), ...Object.keys(this.sent?.pages ?? {})])) {
+      if (this.base[page] === this.pages[page] && (!this.sent || this.sent.pages[page] === this.pages[page])) continue;
       if (this.base[page]) change.base[page] = this.base[page];
       if (this.pages[page]) change.pages[page] = this.pages[page];
+      if (change.sent && this.sent!.pages[page]) change.sent.pages[page] = this.sent!.pages[page];
     }
+    this.holds = true;
     this.io.keep(change);
   }
 
@@ -174,19 +207,23 @@ export class Notebook {
   async flush(leaving = false): Promise<void> {
     clearTimeout(this.timer);
     if (leaving) this.leaving = true;
-    if (leaving && (this.saving || this.dirty)) this.keep();
+    if (this.saving && leaving) this.keep();
     if (this.saving || !this.dirty) return;
     this.saving = true;
     this.dirty = false;
     this.dirtySince = 0;
     const sent = this.pages;
+    // The same again keeps its name: whichever of the two arrives is known by it.
+    if (this.sent?.pages !== sent) this.sent = { save: saveName(), pages: sent };
+    if (leaving || this.holds) this.keep();
     let again = false;
     this.say("saving");
     try {
-      const stored = await this.io.save({ version: 1, rev: this.rev, pages: sent }, this.leaving);
+      const stored = await this.io.save({ version: 1, rev: this.rev, pages: sent, save: this.sent.save }, this.leaving);
       this.rev = stored.rev;
       this.base = sent;
-      this.io.keep?.(null);
+      this.sent = undefined;
+      this.settle();
       this.say(this.dirty ? "saving" : "saved");
     } catch (error) {
       if (!this.io.stale(error)) {
@@ -201,11 +238,13 @@ export class Notebook {
       // the last save done again on top, and that is saved as the revision after theirs.
       try {
         const notes = await this.io.load();
-        const mine = merged(this.base, this.pages, notes.pages);
+        const mine = merged(known({ base: this.base, pages: {}, sent: this.sent }, notes), this.pages, notes.pages);
+        this.sent = undefined;
         this.take(notes);
         this.pages = mine.pages;
         this.dirty = mine.changed;
         this.replaced = true;
+        this.settle();
         again = mine.changed;
         this.say(mine.changed ? "saving" : "saved");
       } catch {
@@ -281,3 +320,4 @@ export class Notebook {
 }
 
 const EMPTY: Stroke[] = [];
+const saveName = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("");
