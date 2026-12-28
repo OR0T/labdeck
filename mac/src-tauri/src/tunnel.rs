@@ -895,26 +895,26 @@ mod tests {
     fn detects_when_existing_ssh_belongs_to_different_host() {
         let hosts = vec![
             SshHost {
-                alias: "Leo".into(),
-                hostname: Some("leo.unist.ac.kr".into()),
-                user: Some("orot".into()),
-                port: Some(55304),
+                alias: "Alpha".into(),
+                hostname: Some("alpha.example.org".into()),
+                user: Some("kim".into()),
+                port: Some(2222),
                 proxy_jump: None,
             },
             SshHost {
-                alias: "SeDA".into(),
-                hostname: Some("seda.unist.ac.kr".into()),
-                user: Some("yoonjh".into()),
-                port: Some(55304),
+                alias: "Beta".into(),
+                hostname: Some("beta.example.org".into()),
+                user: Some("lee".into()),
+                port: Some(2222),
                 proxy_jump: None,
             },
         ];
 
-        assert!(!cmdline_conflicts_with_target("ssh Leo", "Leo", &hosts));
-        assert!(!cmdline_conflicts_with_target("ssh -N orot@leo.unist.ac.kr", "Leo", &hosts));
-        assert!(cmdline_conflicts_with_target("ssh Leo", "SeDA", &hosts));
-        assert!(cmdline_conflicts_with_target("ssh orot@leo.unist.ac.kr", "SeDA", &hosts));
-        assert!(!cmdline_conflicts_with_target("ssh: /tmp/cm [mux]", "Leo", &hosts));
+        assert!(!cmdline_conflicts_with_target("ssh Alpha", "Alpha", &hosts));
+        assert!(!cmdline_conflicts_with_target("ssh -N kim@alpha.example.org", "Alpha", &hosts));
+        assert!(cmdline_conflicts_with_target("ssh Alpha", "Beta", &hosts));
+        assert!(cmdline_conflicts_with_target("ssh kim@alpha.example.org", "Beta", &hosts));
+        assert!(!cmdline_conflicts_with_target("ssh: /tmp/cm [mux]", "Alpha", &hosts));
     }
 
     fn free_port() -> u16 {
