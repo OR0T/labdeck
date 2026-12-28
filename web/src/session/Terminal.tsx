@@ -9,7 +9,7 @@ import "./terminal.css";
 const t = strings.terminal;
 
 /** One tmux pane, live. `mode` pins the size mode; without it the user can switch. */
-export default function Terminal({ pane, mode: pinned, onTmux }: { pane: string; mode?: TermMode; onTmux?: (did: "ran" | "panes") => void }) {
+export default function Terminal({ pane, agent, mode: pinned, onTmux }: { pane: string; agent?: boolean; mode?: TermMode; onTmux?: (did: "ran" | "panes") => void }) {
   const screen = useRef<PaneHandle | null>(null);
   const [chosen, setChosen] = useState<TermMode>("fit");
   const mode = pinned ?? chosen;
@@ -30,7 +30,7 @@ export default function Terminal({ pane, mode: pinned, onTmux }: { pane: string;
   return (
     <div className="term" data-testid="terminal" data-pane={pane} data-mode={mode} data-cols={size?.cols} data-rows={size?.rows}>
       <div className={`term-scroll ${mode}`} data-testid="terminal-scroll">
-        <PaneScreen pane={pane} mode={mode} handle={screen} ctrl={() => armed.current} ctrlUsed={() => setCtrl(false)} onSize={setSize} onClosed={setClosed} onKey={tmux.keys.key} keyArmed={tmux.keys.armed} />
+        <PaneScreen pane={pane} agent={agent} mode={mode} handle={screen} ctrl={() => armed.current} ctrlUsed={() => setCtrl(false)} onSize={setSize} onClosed={setClosed} onKey={tmux.keys.key} keyArmed={tmux.keys.armed} />
         {tmux.mark}
       </div>
       {closed && (
