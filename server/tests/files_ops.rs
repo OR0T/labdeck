@@ -529,6 +529,24 @@ async fn files_whose_names_read_the_same_are_each_in_the_zip() {
 }
 
 #[tokio::test]
+async fn a_file_with_the_longest_name_is_duplicated() {
+    let (app, home, client) = app_with_home().await;
+    let work = std::fs::canonicalize(home.path()).unwrap();
+    let file = work.join(format!("{}.txt", "가".repeat(83)));
+    std::fs::write(&file, "text").unwrap();
+    let resp = client.post(app.url("/api/files/duplicate")).json(&json!({"items": [file]})).send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+    let to = resp.json::<Value>().await.unwrap()["copied"][0]["to"].as_str().unwrap().to_string();
+    assert!(to.ends_with("가 copy.txt"), "{to}");
+    assert_eq!(std::fs::read_to_string(to).unwrap(), "text");
+    // Nearly all of it after its only dot.
+    let file = work.join(format!("a.{}", "b".repeat(253)));
+    std::fs::write(&file, "text").unwrap();
+    let resp = client.post(app.url("/api/files/duplicate")).json(&json!({"items": [file]})).send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+}
+
+#[tokio::test]
 async fn search_streams_hits_and_matches_nfd_korean() {
     let (app, home, client) = app_with_home().await;
     let work = std::fs::canonicalize(home.path()).unwrap().join("find");
@@ -806,6 +824,24 @@ async fn two_items_of_one_name_are_not_put_on_top_of_each_other() {
     }
     assert_eq!(std::fs::read_to_string(h.join("a/result.txt")).unwrap(), "from a");
     assert_eq!(std::fs::read_to_string(h.join("b/result.txt")).unwrap(), "from b");
+}
+
+#[tokio::test]
+async fn a_file_with_the_longest_name_goes_to_the_trash_and_comes_back() {
+    let (app, home, client) = app_with_home().await;
+    let h = std::fs::canonicalize(home.path()).unwrap();
+    // 255 bytes each: the most a name may have.
+    for name in ["가".repeat(85), "x".repeat(255)] {
+        let file = h.join(&name);
+        std::fs::write(&file, "text").unwrap();
+        let answer = client.post(app.url("/api/files/trash")).json(&json!({"items": [file]})).send().await.unwrap();
+        assert_eq!(answer.status(), 200, "{}", answer.text().await.unwrap());
+        let trashed: Value = answer.json().await.unwrap();
+        assert!(!file.exists());
+        let body = json!({"items": [{"id": trashed["trashed"][0]["trash_id"]}]});
+        assert_eq!(client.post(app.url("/api/files/trash/restore")).json(&body).send().await.unwrap().status(), 200);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "text");
+    }
 }
 
 #[tokio::test]
