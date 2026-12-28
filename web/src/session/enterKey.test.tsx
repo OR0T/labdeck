@@ -22,7 +22,7 @@ const composing = { key: "Enter", keyCode: 229, isComposing: true };
 test("Enter right after a Hangul syllable sends the message in Safari", async () => {
   vi.spyOn(api, "get").mockResolvedValue({ mode: null });
   const onSend = vi.fn();
-  render(<Composer pane="%1" state="done" onSend={onSend} onOpenTerminal={() => {}} />);
+  render(<Composer pane="%1" mailbox="%1" target={{ kind: "claude" }} state="done" onSend={onSend} onOpenTerminal={() => {}} />);
   const box = screen.getByLabelText("메시지");
   await act(async () => void fireEvent.change(box, { target: { value: "안녕" } }));
   await act(async () => void fireEvent.keyDown(box, composing));
