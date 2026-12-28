@@ -430,3 +430,36 @@ test("a terminal has the size of its window also when that changed while the con
   expect(screen.w).toBeLessThanOrEqual(cols);
   expect(screen.h).toBeLessThanOrEqual(rows);
 });
+
+test("a terminal follows its window that was another size for a moment while the connection was made again", async ({ lab, signedIn: page }) => {
+  const large = page.viewportSize()!;
+  const small = { width: 1000, height: 600 };
+  let open = () => {};
+  const held = new Promise<void>((done) => (open = done));
+  let making = 0;
+  await page.routeWebSocket(/\/ws\/term/, async (socket) => {
+    making += 1;
+    if (making > 1) await held;
+    socket.connectToServer();
+  });
+  await desktop(lab, page, "/s/main?view=term");
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
+  await page.waitForTimeout(500);
+  lab.stopServer();
+  await lab.start();
+  await expect.poll(() => making, { timeout: 10_000 }).toBe(2);
+  for (const size of [small, large]) {
+    await page.setViewportSize(size);
+    await page.waitForTimeout(500);
+  }
+  open();
+  await page.waitForTimeout(500);
+  const fits = async () => {
+    const place = await host(page).evaluate((element) => ({ w: element.clientWidth, h: element.clientHeight }));
+    const screen = await page.locator(".xterm-screen").evaluate((element) => ({ w: element.clientWidth, h: element.clientHeight }));
+    return screen.w <= place.w && screen.h <= place.h && place.w - screen.w < 40 && place.h - screen.h < 40;
+  };
+  await expect.poll(fits).toBe(true);
+  await page.setViewportSize(small);
+  await expect.poll(fits).toBe(true);
+});
