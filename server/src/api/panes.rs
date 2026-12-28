@@ -87,6 +87,7 @@ async fn agent(state: &AppState, pane: &PaneId) -> Result<Info, ApiError> {
 /// Whether the pane's screen shows something that waits for a choice.
 async fn asks(state: &AppState, pane: &PaneId) -> Result<bool, ApiError> {
     let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
+    let screen = claude::menu::under_box(&screen);
     Ok(claude::status::has_menu(&screen) || claude::menu::has_dialog(&screen))
 }
 

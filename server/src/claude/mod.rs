@@ -160,7 +160,7 @@ async fn judge(state: &AppState, pane: Option<&PaneId>, located: Located, last: 
         }
         _ => String::new(),
     };
-    let menu = status::has_menu(&screen);
+    let menu = status::has_menu(&menu::under_box(&screen));
     let decided = status::waiting(located.status.as_deref(), located.waiting_for.as_deref())
         // Some other dialog, such as the one of /model: nothing may be typed into it.
         .or(waits.then_some(if menu { State::Permission } else { State::Question }))
