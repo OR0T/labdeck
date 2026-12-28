@@ -144,6 +144,15 @@
   background: var(--waiting);
   box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--waiting);
 }
+/* What goes on running after the answer: words that keep still. */
+.chat-background {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 6px max(18px, var(--side-right)) 12px max(18px, var(--side-left));
+  font-size: 13px;
+  color: var(--muted);
+}
 /* Korean breaks between words, as in the app; a word longer than the line still breaks. */
 .item-assistant,
 .menu-title,

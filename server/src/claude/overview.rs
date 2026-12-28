@@ -235,6 +235,8 @@ impl Kept {
         let planned = reading.planned.as_ref().map(|said| said.text.clone());
         let goal = reading.goal.clone().or_else(|| if steps.is_empty() { None } else { planned.or_else(|| request.clone()) });
         let cwd = Path::new(&located.cwd);
+        // What it left running is work still going on, though the session itself takes a new request.
+        let state = if info.state == State::Done && located.background > 0 { State::Working } else { info.state };
         let session = Session {
             // One without a name goes by its folder's, and one of no such folder by its id.
             name: [located.name, cwd.file_name().unwrap_or_default().to_string_lossy().into_owned()].into_iter().find(|name| !name.is_empty()).unwrap_or_else(|| id.clone()),
@@ -243,7 +245,7 @@ impl Kept {
                 Ok(rest) => format!("~/{}", rest.display()),
                 Err(_) => located.cwd,
             },
-            state: info.state.as_str(),
+            state: state.as_str(),
             pane,
             since: match located.status.as_deref() {
                 Some("waiting") if located.status_since > 0 => located.status_since,
@@ -253,7 +255,7 @@ impl Kept {
             asked,
             goal,
             request,
-            now: (info.state == State::Working).then(|| reading.now(started, false)),
+            now: (state == State::Working).then(|| reading.now(started, false)),
             question: if info.state.needs_terminal() { info.summary } else { String::new() },
             plan: info.plan,
             steps,
@@ -358,6 +360,7 @@ mod tests {
                 pid: Some(1),
                 status: None,
                 waiting_for: None,
+                background: 0,
                 name: "표 만들기".into(),
                 cwd: "/home/me/work".into(),
                 started: STARTED,

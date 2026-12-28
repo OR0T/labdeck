@@ -36,13 +36,15 @@ const LOOK_BACK = 10;
 interface Props {
   pane: string;
   state: AgentState | null;
+  /** How many commands Claude left running when its turn ended. */
+  background: number;
   onOpenTerminal: () => void;
 }
 
 type Status = "loading" | "ready" | "unavailable" | "failed";
 
 /** The Claude Code conversation of one pane, read from its transcript. */
-export default function Conversation({ pane, state, onOpenTerminal }: Props) {
+export default function Conversation({ pane, state, background, onOpenTerminal }: Props) {
   const client = useEventsClient();
   const { connected } = useEvents();
   const [thread, setThread] = useState<Thread>(emptyThread);
@@ -192,7 +194,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     const height = Math.min(end.current.height, el.scrollHeight);
     const view = Math.max(end.current.view, el.clientHeight);
     if (height - el.scrollTop - view < NEAR_BOTTOM_PX) toEnd(el);
-  }, [total, items.length, working, waiting]);
+  }, [total, items.length, working, waiting, background]);
 
   // Put away, the list forgets where it was and cannot be scrolled: put there once it is seen.
   useLayoutEffect(() => {
@@ -306,6 +308,11 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
           <div className="chat-waiting" role="status">
             <i aria-hidden="true" />
             {t.waiting}
+          </div>
+        )}
+        {!working && !waiting && background > 0 && (
+          <div className="chat-background" role="status">
+            {t.background(background)}
           </div>
         )}
       </div>
