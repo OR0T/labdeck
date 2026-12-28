@@ -1713,6 +1713,18 @@ test.describe("a terminal in the Mac's own look", () => {
     });
 });
 
+test("the page keeps its height while it is zoomed with two fingers", async ({ lab, signedIn: page, browserName }) => {
+  test.skip(browserName !== "chromium", "the zoom is set through Chromium");
+  await desktop(lab, page);
+  const height = () => page.locator(".desk").evaluate((element) => element.clientHeight);
+  const before = await height();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+  await expect.poll(() => page.evaluate(() => window.visualViewport!.scale)).toBeCloseTo(2, 1);
+  await page.waitForTimeout(300);
+  expect(Math.abs((await height()) - before)).toBeLessThan(3);
+});
+
 test("a window that fills the screen is whole among all windows, and covers no other", async ({ lab, signedIn: page }) => {
   const win = { path: "/settings", x: 0, y: 0, w: 700, h: 500, min: false, space: 0 };
   const kept = { windows: [{ ...win, id: 1, full: true }, { ...win, id: 2, full: false }, { ...win, id: 3, full: true }], next: 4 };
