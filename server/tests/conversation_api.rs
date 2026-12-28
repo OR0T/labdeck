@@ -515,6 +515,12 @@ async fn a_pane_whose_session_changed_tells_the_app_to_read_again() {
     // The same process goes on with another session, as after /clear.
     let second = fake::running(w.app.claude_dir.path(), w.app.proc_dir.path(), pane_pid, 4242, "/work/proj", "sess-next", "busy");
     append_line(&second, &user("n0", "새 세션"));
+    let stale = w.client.get(w.pane_url(&pane, "conversation?session_id=sess-4242")).send().await.unwrap();
+    assert_eq!(stale.status(), 409);
+    let stale = w.client.post(w.pane_url(&pane, "message")).json(&json!({
+        "text":"old draft", "kind":"claude", "session_id":"sess-4242"
+    })).send().await.unwrap();
+    assert_eq!(stale.status(), 409);
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut reset = false;
@@ -522,6 +528,7 @@ async fn a_pane_whose_session_changed_tells_the_app_to_read_again() {
         if let Message::Text(text) = message {
             let value: Value = serde_json::from_str(&text).unwrap();
             if value["type"] == "conversation" && value["pane"] == pane && value["reset"] == true {
+                assert_eq!(value["session_id"], "sess-next");
                 reset = true;
                 break;
             }

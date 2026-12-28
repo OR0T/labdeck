@@ -82,6 +82,6 @@ labdeck picks the viewer from what the file holds and then from its name. Only t
 
 ## Attachments and Claude messages
 
-- Files attached to a Claude Code message are stored under `~/.local/share/labdeck/attachments` and their path is inserted into the message. Each attachment can be up to 100 MiB and is deleted after 30 days.
+- Files attached to Claude Code or Codex are stored under `~/.local/share/labdeck/attachments` and their path is inserted into the message. Each attachment can be up to 100 MiB and is deleted after 30 days.
 - Typing `/` in a Claude Code message suggests commands and skills from the pane's project, `~/.claude`, and installed plugins.
 - When a session starts waiting for an answer, labdeck shows a notice and puts the count of waiting sessions in the page title. No notifications are sent while the app is closed.

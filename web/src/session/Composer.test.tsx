@@ -6,7 +6,7 @@ import { Composer } from "./Composer";
 vi.mock("../shell/useWide", () => ({ useWide: () => false }));
 
 const box = () => screen.getByLabelText("메시지") as HTMLTextAreaElement;
-const composer = <Composer pane="%1" state="done" onSend={() => {}} onOpenTerminal={() => {}} />;
+const composer = <Composer pane="%1" mailbox="%1" target={{ kind: "claude" }} state="done" onSend={() => {}} onOpenTerminal={() => {}} />;
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {

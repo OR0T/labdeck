@@ -3,13 +3,16 @@
 //! conversation, Antigravity's from `agy /usage`. Only the numbers are taken: no account
 //! names, no session names, nothing that was said.
 
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::app::AppState;
@@ -143,47 +146,91 @@ fn tag(minutes: u64) -> String {
     }
 }
 
-/// The last limits a conversation file was told, and when.
-fn last_limits(file: &Path) -> Option<(i64, Value)> {
-    let mut open = std::fs::File::open(file).ok()?;
+/// Keep the directory open until the candidate is read. Each lookup is relative to
+/// a pinned directory, even if a folder is renamed during the scan.
+struct Rollout {
+    modified: SystemTime,
+    day: Arc<File>,
+    name: std::ffi::OsString,
+}
+
+fn directory(path: &Path) -> Option<File> {
+    File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(path).ok()
+}
+
+fn pinned(dir: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+}
+
+/// A resumed session can be in any day's folder. Keep only the newest five across all days.
+fn newest(dir: File, depth: usize, files: &mut Vec<Rollout>) {
+    let dir = Arc::new(dir);
+    let Ok(entries) = std::fs::read_dir(pinned(&dir)) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(text) = name.to_str() else { continue };
+        if depth > 0 {
+            let width = if depth == 3 { 4 } else { 2 };
+            if text.len() == width && text.bytes().all(|b| b.is_ascii_digit()) {
+                if let Some(child) = directory(&entry.path()) {
+                    newest(child, depth - 1, files);
+                }
+            }
+        } else if text.starts_with("rollout-") && text.ends_with(".jsonl") {
+            let Ok(meta) = entry.metadata() else { continue };
+            if !meta.is_file() { continue; }
+            let Ok(modified) = meta.modified() else { continue };
+            let index = files.partition_point(|file| file.modified >= modified);
+            if index < NEWEST {
+                files.insert(index, Rollout { modified, day: dir.clone(), name });
+                files.truncate(NEWEST);
+            }
+        }
+    }
+}
+
+/// Ignore message text and other fields while parsing current and older limit events.
+#[derive(Deserialize)]
+struct Limits {
+    rate_limits: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct UsageEvent {
+    timestamp: Option<String>,
+    payload: Option<Limits>,
+    msg: Option<Limits>,
+    rate_limits: Option<Value>,
+}
+
+fn last_limits(file: &Rollout) -> Option<(i64, Value)> {
+    let mut open = crate::claude::reading::open(&pinned(&file.day).join(&file.name)).ok()?;
     let size = open.metadata().ok()?.len();
     open.seek(SeekFrom::Start(size.saturating_sub(TAIL))).ok()?;
-    let mut tail = Vec::new();
-    open.read_to_end(&mut tail).ok()?;
-    let text = String::from_utf8_lossy(&tail);
-    text.lines().rev().filter(|line| line.contains("\"rate_limits\"")).find_map(|line| {
-        // The first line may be cut by the tail, the last one still being written.
-        let told: Value = serde_json::from_str(line).ok()?;
-        let limits = ["payload", "msg"].into_iter().map(|key| &told[key]["rate_limits"]).chain([&told["rate_limits"]]).find(|limits| limits.is_object())?;
-        Some((told["timestamp"].as_str().and_then(iso).or_else(|| modified(file))?, limits.clone()))
+    let mut tail = Vec::with_capacity(size.min(TAIL) as usize);
+    open.take(TAIL).read_to_end(&mut tail).ok()?;
+    tail.rsplit(|b| *b == b'\n').find_map(|line| {
+        if memchr::memmem::find(line, b"\"rate_limits\"").is_none() { return None; }
+        let told: UsageEvent = serde_json::from_slice(line).ok()?;
+        let limits = [told.payload.and_then(|p| p.rate_limits), told.msg.and_then(|m| m.rate_limits), told.rate_limits]
+            .into_iter().flatten().find(Value::is_object)?;
+        let at = told.timestamp.as_deref().and_then(iso).or_else(|| Some(file.modified.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64))?;
+        Some((at, limits))
     })
 }
 
-fn modified(file: &Path) -> Option<i64> {
-    Some(file.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64)
-}
-
-fn folders(dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
-}
-
 pub fn codex(home: &Path, now: i64) -> Option<Tool> {
-    // sessions/YYYY/MM/DD/rollout-*.jsonl
-    let days = folders(&home.join(".codex/sessions")).iter().flat_map(|year| folders(year)).flat_map(|month| folders(&month)).collect::<Vec<_>>();
-    let mut files: Vec<(i64, PathBuf)> = days
-        .iter()
-        .flat_map(|day| folders(day))
-        .filter(|file| file.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("rollout-") && name.ends_with(".jsonl")))
-        .filter_map(|file| Some((modified(&file)?, file)))
-        .collect();
-    files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    let (at, limits) = files.iter().take(NEWEST).filter_map(|(_, file)| last_limits(file)).max_by_key(|(at, _)| *at)?;
+    let codex = directory(&home.join(".codex"))?;
+    let sessions = directory(&pinned(&codex).join("sessions"))?;
+    let mut files = Vec::with_capacity(NEWEST + 1);
+    newest(sessions, 3, &mut files);
+    let (at, limits) = files.iter().filter_map(last_limits).max_by_key(|(at, _)| *at)?;
     let windows: Vec<Window> = ["primary", "secondary"]
         .into_iter()
         .filter_map(|key| {
             let one = &limits[key];
             // An older form tells the seconds left when it was written.
-            let reset = whole(&one["resets_at"]).or_else(|| Some(at + one["resets_in_seconds"].as_i64()?));
+            let reset = whole(&one["resets_at"]).or_else(|| at.checked_add(one["resets_in_seconds"].as_i64()?));
             Some(window(&tag(one["window_minutes"].as_u64().unwrap_or(0)), one["used_percent"].as_f64()?, reset, now))
         })
         .collect();

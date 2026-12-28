@@ -3,9 +3,12 @@
 import { readPref, writePref } from "./prefs";
 
 export type AgentState = "question" | "permission" | "done" | "working";
+export type AgentKind = "claude" | "codex";
 
 export interface Agent {
-  kind: "claude";
+  kind: AgentKind;
+  session_id?: string;
+  process_id?: string;
   state: AgentState;
   /** One line: the question asked, the tool waiting, or how the answer began. */
   summary: string;
@@ -88,7 +91,7 @@ export type Item =
     })
   | (ItemBase & {
       kind: "question";
-      prompts: { question: string; options: { label: string; description: string }[] }[];
+      prompts: { id?: string; question: string; options: { label: string; description: string }[] }[];
       answered: boolean;
       /** What was picked, by question, once answered. */
       answers?: Record<string, string>;

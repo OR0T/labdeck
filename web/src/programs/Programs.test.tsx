@@ -2,13 +2,18 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
+import { Seen } from "../shell/seen";
+import { AgentDialog, AgentPane } from "./AgentPane";
 import Programs from "./Programs";
 import type { ProgramsOverview } from "./types";
+import type { Change } from "./usePrograms";
 
 vi.mock("../events-context", () => ({
   useEvents: () => ({ snapshot: { sessions: [] }, connected: true }),
   useEventsClient: () => ({ onPrograms: () => () => undefined }),
 }));
+
+vi.mock("../session/Terminal", () => ({ default: () => <div data-testid="agent-terminal" /> }));
 
 const place = { session: "$1", window: "@1", pane: "%1" };
 const baseOverview: ProgramsOverview = {
@@ -43,12 +48,64 @@ const show = () =>
     </MemoryRouter>,
   );
 
+const agents = ["claude", "codex", "agy"].map((kind) => ({ kind, path: null, available: kind !== "agy" }));
+const change: Change = (work) => work();
+const workspace = baseOverview.workspaces[0];
+const attached = { ...workspace, agent: { ...place, pane: "%2", kind: "claude", alive: true, version: "first" } };
+const endpoint = `/api/programs/workspaces/${workspace.id}/agent`;
+
 describe("Programs screen", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
   afterEach(() => {
     cleanup();
+  });
+
+  it("attaches only the selected installed AI to the open program", async () => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+    render(<AgentPane workspace={workspace} agents={agents} change={change} onAsk={vi.fn()} />);
+    expect(screen.getByTestId("agent-start")).toHaveTextContent("KLayout 0.30.12");
+    expect(screen.queryByRole("button", { name: /Antigravity/ })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Codex 시작" }));
+    expect(post).toHaveBeenCalledWith(endpoint, { kind: "codex", expected: "none" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Codex 시작" })).toBeEnabled());
+  });
+
+  it("does not mount the terminal in a workspace whose agent tab has not been visited", async () => {
+    const tab = (seen: boolean) => (
+      <Seen.Provider value={seen}>
+        <AgentPane workspace={attached} agents={agents} change={change} onAsk={vi.fn()} />
+      </Seen.Provider>
+    );
+    const { rerender } = render(tab(false));
+    expect(screen.queryByTestId("agent-terminal")).toBeNull();
+    rerender(tab(true));
+    expect(await screen.findByTestId("agent-terminal")).toBeInTheDocument();
+  });
+
+  it("replaces just the confirmed AI, without closing the program first", async () => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({});
+    const del = vi.spyOn(api, "del").mockResolvedValue(undefined);
+    const closed = vi.fn();
+    render(<AgentDialog workspace={attached} agents={agents} switching change={change} onClose={closed} />);
+    expect(screen.getByRole("button", { name: "Codex" })).toHaveAttribute("aria-pressed", "true");
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "끝내고 변경" }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledWith(endpoint, { kind: "codex", replace: true, expected: "first" });
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("refuses an old confirmation after another device restarts the AI (switching=%s)", (switching) => {
+    const dialog = (version: string) => (
+      <AgentDialog workspace={{ ...attached, agent: { ...attached.agent, version } }} agents={agents} switching={switching} change={change} onClose={vi.fn()} />
+    );
+    const { rerender } = render(dialog("first"));
+    rerender(dialog("second"));
+    expect(screen.getByRole("alert")).toHaveTextContent("바뀌었습니다");
+    expect(screen.getByRole("button", { name: switching ? "끝내고 변경" : "끝내기" })).toBeDisabled();
   });
 
   it("shows installation hint when xpra is missing or too old", async () => {

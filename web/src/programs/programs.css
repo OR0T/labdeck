@@ -392,6 +392,7 @@
 .ws-bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 40px;
@@ -428,6 +429,23 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+}
+.ws-starters .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ws-program-names {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--accent);
+}
+.ws-part > .ws-note {
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .ws-strip {
   flex: none;

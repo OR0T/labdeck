@@ -1,4 +1,6 @@
-//! Reading what Claude Code writes under `~/.claude`.
+//! The conversation shared by Claude Code and Codex panes.
+
+pub mod codex;
 
 pub mod commands;
 pub mod locate;
@@ -20,7 +22,18 @@ use crate::tmux::list::{Agent, Snapshot};
 use locate::{Located, PaneProcess};
 use status::{Last, LastKind, State};
 
-/// What is known about the Claude Code session in one pane.
+pub fn is_codex(path: &std::path::Path) -> bool {
+    // A new Codex pane has no rollout until the first turn.
+    path.as_os_str().is_empty() || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+}
+
+impl Info {
+    pub fn kind(&self) -> &'static str {
+        if self.located.process_id.is_some() { "codex" } else { "claude" }
+    }
+}
+
+/// What is known about the session in one pane.
 #[derive(Debug, Clone)]
 pub struct Info {
     pub located: Located,
@@ -106,8 +119,12 @@ impl Claude {
             }
         }
         // Read outside the cache lock so concurrent panes do not stall on one transcript.
-        let items = transcript::read_tail(path, None, 1).map(|page| page.items).unwrap_or_default();
-        let last = status::last_of(&items);
+        let last = if is_codex(path) {
+            transcript::codex_last(path).unwrap_or_else(|_| status::last_of(&[]))
+        } else {
+            let items = transcript::read_tail(path, None, 1).map(|page| page.items).unwrap_or_default();
+            status::last_of(&items)
+        };
         let mut tails = self.tails.lock().unwrap_or_else(|p| p.into_inner());
         tails.clock = tails.clock.wrapping_add(1);
         let tick = tails.clock;
@@ -121,7 +138,7 @@ impl Claude {
     }
 }
 
-/// Looks at the given panes now. Panes without Claude Code are absent from the result.
+/// Looks at the given panes now. Panes without a supported agent are absent from the result.
 pub async fn look(state: &AppState, panes: Vec<PaneRef>) -> HashMap<PaneId, Info> {
     look_at(state, panes, false).await.0
 }
@@ -136,7 +153,8 @@ async fn look_at(state: &AppState, panes: Vec<PaneRef>, everywhere: bool) -> (Ha
     let found = tokio::task::spawn_blocking(move || {
         let processes: Vec<PaneProcess<'_>> =
             panes.iter().map(|p| PaneProcess { pid: p.pid, command: &p.command, path: &p.path }).collect();
-        let (mut located, outside) = locate::all(&files.config.claude_dir, &files.config.proc_dir, &processes);
+        let (mut located, mut outside) = locate::all(&files.config.claude_dir, &files.config.proc_dir, &processes);
+        codex::find(&files.config, &processes, &mut located, everywhere.then_some(&mut outside));
         let mut found = Vec::new();
         for pane in &panes {
             if let Some(located) = located.remove(&pane.pid) {
@@ -168,6 +186,13 @@ async fn look_at(state: &AppState, panes: Vec<PaneRef>, everywhere: bool) -> (Ha
 }
 
 async fn judge(state: &AppState, pane: Option<&PaneId>, located: Located, last: Last, modified: i64) -> Info {
+    if located.process_id.is_some() {
+        let screen = match pane {
+            Some(pane) => state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.unwrap_or_default(),
+            None => String::new(),
+        };
+        return codex::judge(located, last, modified, &screen);
+    }
     let quiet = state.clock.now() - modified;
     let waits = located.status.as_deref() == Some("waiting");
     // The screen tells a permission prompt from a running tool, and what a question says.
@@ -204,14 +229,16 @@ pub fn panes_of(snapshot: &Snapshot) -> Vec<PaneRef> {
         .collect()
 }
 
-/// Fills in the `agent` field of every pane that runs Claude Code.
+/// Fills in the `agent` field of every pane with a supported agent.
 pub async fn annotate(state: &AppState, snapshot: &mut Snapshot) {
     let found = look(state, panes_of(snapshot)).await;
     for session in &mut snapshot.sessions {
         for window in &mut session.windows {
             for pane in &mut window.panes {
                 pane.agent = found.get(&pane.id).map(|info| Agent {
-                    kind: "claude",
+                    kind: info.kind(),
+                    session_id: info.located.session_id.clone(),
+                    process_id: info.located.process_id.clone(),
                     state: info.state.as_str(),
                     summary: info.summary.clone(),
                     since: info.since,

@@ -1,4 +1,4 @@
-//! Every Claude Code session at one look: what it is for, which steps it has, what it does now
+//! Every Claude Code and Codex session at one look: its steps, what it does now
 //! and what its subagents do.
 
 use std::collections::{HashMap, HashSet};
@@ -15,6 +15,9 @@ use super::{status::State, Info};
 use crate::app::AppState;
 use crate::tmux::ids::PaneId;
 use crate::tmux::list;
+
+mod rollout;
+pub(super) use rollout::Rollout;
 
 /// The most subagents shown of a session, those at work aside, which all are.
 const MOST_AGENTS: usize = 8;
@@ -76,6 +79,7 @@ pub struct Agents {
 
 #[derive(Debug, Serialize)]
 pub struct Session {
+    kind: &'static str,
     id: String,
     name: String,
     folder: String,
@@ -195,6 +199,10 @@ impl Kept {
                 found.push(Agent { id, name, state, now, changed });
             }
         }
+        Self::shown(found)
+    }
+
+    fn shown(mut found: Vec<Agent>) -> Agents {
         let running = found.iter().filter(|agent| agent.state == Going::Running).count();
         let total = found.len();
         // Those at work by name, so that a row stays where it is; then the latest that ended.
@@ -210,26 +218,40 @@ impl Kept {
         let located = info.located;
         let started = located.started;
         let id = located.session_id;
-        let transcript = inside(root, &located.transcript);
+        // Codex paths come from live process ownership checks, never a directory match.
+        let codex = super::is_codex(&located.transcript);
+        let transcript = if codex {
+            (!located.transcript.as_os_str().is_empty()).then_some(located.transcript)
+        } else {
+            inside(root, &located.transcript)
+        };
         let key = transcript.clone().unwrap_or_default();
         let mut reading = self.readings.remove(&key).unwrap_or_else(|| Reading::new(false));
         if let Some(path) = &transcript {
             let _ = reading.follow(path);
         }
 
-        let (mut steps, changed) = inside(root, &root.join("tasks").join(&id)).map_or_else(Default::default, |folder| self.steps(&folder));
+        let (mut steps, changed) = if codex {
+            reading.codex.as_ref().map(|s| (s.steps.clone(), s.changed)).unwrap_or_default()
+        } else {
+            inside(root, &root.join("tasks").join(&id)).map_or_else(Default::default, |folder| self.steps(&folder))
+        };
         let asked = reading.request.as_ref().map_or(0, |said| said.at);
         if steps.iter().all(|step| step.status == Progress::Completed) && asked > changed {
             // The list of work done before what was asked last.
             steps.clear();
         }
 
-        let agents = transcript
-            .and_then(|path| inside(root, &path.with_extension("").join("subagents")))
-            .map_or_else(Agents::default, |folder| {
-                let turn = if reading.ended { now } else { reading.turn };
-                self.agents(&folder, &reading, started, turn.min(now - ENDED_FOR))
-            });
+        let agents = if codex {
+            reading.codex.as_ref().map_or_else(Agents::default, |s| s.agents(started, now))
+        } else {
+            transcript
+                .and_then(|path| inside(root, &path.with_extension("").join("subagents")))
+                .map_or_else(Agents::default, |folder| {
+                    let turn = if reading.ended { now } else { reading.turn };
+                    self.agents(&folder, &reading, started, turn.min(now - ENDED_FOR))
+                })
+        };
 
         let request = reading.request.as_ref().map(|said| said.text.clone());
         let planned = reading.planned.as_ref().map(|said| said.text.clone());
@@ -238,6 +260,7 @@ impl Kept {
         // What it left running is work still going on, though the session itself takes a new request.
         let state = if info.state == State::Done && located.background > 0 { State::Working } else { info.state };
         let session = Session {
+            kind: if codex { "codex" } else { "claude" },
             // One without a name goes by its folder's, and one of no such folder by its id.
             name: [located.name, cwd.file_name().unwrap_or_default().to_string_lossy().into_owned()].into_iter().find(|name| !name.is_empty()).unwrap_or_else(|| id.clone()),
             folder: match cwd.strip_prefix(home) {
@@ -262,23 +285,34 @@ impl Kept {
             agents,
             id,
         };
-        self.readings.insert(key, reading);
+        if !key.as_os_str().is_empty() {
+            self.readings.insert(key, reading);
+        }
         session
     }
 
     /// Reads what changed of these sessions, and forgets every other.
     fn look(&mut self, claude_dir: &Path, home: &Path, found: Vec<(Option<PaneId>, Info)>, now: i64) -> Vec<Session> {
-        let Ok(root) = claude_dir.canonicalize() else { return Vec::new() };
+        let root = claude_dir.canonicalize().ok();
         let mut folders = HashSet::new();
+        let mut transcripts = HashSet::new();
         for (_, info) in &found {
+            if super::is_codex(&info.located.transcript) {
+                transcripts.insert(info.located.transcript.clone());
+                continue;
+            }
+            let Some(root) = &root else { continue };
             folders.insert(root.join("tasks").join(&info.located.session_id));
-            folders.extend(inside(&root, &info.located.transcript.with_extension("").join("subagents")));
+            folders.extend(inside(root, &info.located.transcript.with_extension("").join("subagents")));
+            transcripts.extend(inside(root, &info.located.transcript));
         }
-        let transcripts: HashSet<PathBuf> = found.iter().filter_map(|(_, info)| inside(&root, &info.located.transcript)).collect();
         self.tasks.keep(&folders);
         self.metas.keep(&folders);
         self.readings.retain(|path, _| transcripts.contains(path) || path.parent().is_some_and(|parent| folders.contains(parent)));
-        found.into_iter().map(|(pane, info)| self.session(&root, home, pane, info, now)).collect()
+        found.into_iter()
+            .filter(|(_, info)| root.is_some() || super::is_codex(&info.located.transcript))
+            .map(|(pane, info)| self.session(root.as_deref().unwrap_or(claude_dir), home, pane, info, now))
+            .collect()
     }
 }
 
@@ -356,6 +390,7 @@ mod tests {
         fn info(&self, state: State) -> Info {
             let located = Located {
                 transcript: self.dir.path().join("projects/p/s1.jsonl"),
+                process_id: None,
                 session_id: "s1".into(),
                 pid: Some(1),
                 status: None,
@@ -566,6 +601,56 @@ mod tests {
         info.located.transcript = link.join("projects/p/s1.jsonl");
         let session = &w.kept.look(&link, Path::new("/"), vec![(None, info)], NOW)[0];
         assert_eq!((session.request.as_deref(), session.steps.len()), (Some("표를 만들어줘"), 1));
+    }
+
+    #[test]
+    fn codex_alone_reads_the_plan_goal_and_children_incrementally() {
+        use std::io::Write;
+        let mut w = World::new();
+        let dir = w.dir.path().to_path_buf();
+        let path = dir.join("rollout-2026-12-20-test.jsonl");
+        let mut pending = w.info(State::Working);
+        pending.located.transcript = PathBuf::new();
+        let empty = w.kept.look(&dir.join("missing-claude"), &dir, vec![(None, pending)], NOW);
+        assert_eq!(empty[0].kind, "codex");
+        assert!(w.kept.readings.is_empty());
+        let look = |w: &mut World| {
+            let mut info = w.info(State::Working);
+            info.located.transcript = path.clone();
+            let sessions = w.kept.look(&dir.join("missing-claude"), &dir, vec![(None, info)], NOW);
+            serde_json::to_value(&sessions[0]).unwrap()
+        };
+        let record = |kind: &str, payload: Value| format!("{}\n",json!({"type":kind,"payload":payload,"timestamp":time(NOW-1)}));
+        assert_eq!(look(&mut w)["kind"],"codex");
+        let mut file = std::fs::File::create(&path).unwrap();
+        let plan = json!({"plan":[{"step":"실험","status":"in_progress"}]});
+        for line in [
+            record("event_msg", json!({"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"해줘"}]}})),
+            record("event_msg", json!({"type":"thread_goal_updated","goal":{"objective":"목표","status":"active"}})),
+            record("response_item",json!({"type":"function_call","name":"update_plan","call_id":"a","arguments":plan.to_string()})),
+            record("response_item",json!({"type":"function_call","name":"spawn_agent","call_id":"b","arguments":r#"{"task_name":"test"}"#})),
+            record("response_item",json!({"type":"function_call_output","call_id":"b","output":r#"{"agent_id":"123"}"#})),
+            record("response_item",json!({"type":"function_call","name":"exec_command","call_id":"c","arguments":r#"{"cmd":"pwd"}"#})),
+        ] { file.write_all(line.as_bytes()).unwrap(); }
+        let s = look(&mut w);
+        assert_eq!(s["request"],"해줘");
+        assert_eq!(s["goal"],"목표");
+        assert_eq!(s["steps"][0]["title"],"실험");
+        assert_eq!(s["steps"][0]["status"],"in_progress");
+        assert_eq!(s["agents"]["running"],1);
+        assert_eq!(s["now"]["target"],"pwd");
+        file.write_all(&vec![b'x';700_000]).unwrap();
+        writeln!(file).unwrap();
+        let done = record("event_msg",json!({"type":"item_completed","item":{"type":"SubAgentActivity","kind":"completed","agent_thread_id":"123"}}));
+        file.write_all(done.trim_end().as_bytes()).unwrap();
+        assert_eq!(look(&mut w)["agents"]["running"],1);
+        writeln!(file).unwrap();
+        let after = look(&mut w);
+        assert_eq!(after["agents"]["running"],0);
+        assert_eq!(after["agents"]["shown"][0]["name"],"test");
+        assert_eq!(after["request"],"해줘");
+        w.kept.look(&dir,&dir,vec![],NOW);
+        assert!(w.kept.readings.is_empty());
     }
 
     #[test]

@@ -56,6 +56,7 @@ struct Background {
 
 #[derive(Debug, Default)]
 pub struct Reading {
+    pub(super) codex: Option<Box<super::overview::Rollout>>,
     /// Whose transcript it is: every line of a subagent's is marked as not of the main talk.
     of_agent: bool,
     /// Just after the last complete line read.
@@ -74,7 +75,7 @@ pub struct Reading {
     /// When the talk last went on.
     pub last: i64,
     /// The last tool call of this turn.
-    tool: Option<Now>,
+    pub(super) tool: Option<Now>,
     /// The calls without a result: the tool, and what it said it does.
     calls: HashMap<String, (String, String)>,
     background: Vec<Background>,
@@ -192,6 +193,9 @@ impl Reading {
         let mut back = if self.of_agent { FIRST_OF_AGENT } else { FIRST };
         loop {
             *self = Reading::new(self.of_agent);
+            if super::is_codex(path) {
+                self.codex = Some(Box::default());
+            }
             self.read(&mut file, len.saturating_sub(back))?;
             if self.of_agent || self.request.is_some() || back >= len || back >= FURTHEST {
                 return Ok(());
@@ -209,17 +213,33 @@ impl Reading {
         let mut line = Vec::new();
         self.at = start;
         if from > 0 {
-            self.at += lines.read_until(b'\n', &mut line)? as u64;
+            self.at += lines.skip_until(b'\n')? as u64;
         }
         loop {
             line.clear();
-            let read = lines.read_until(b'\n', &mut line)?;
+            // An embedded image or a model request can be much larger than the dashboard.
+            // Skip oversized records without keeping an attachment-sized buffer per session.
+            const SUMMARY_LINE: u64 = 4 * 1024 * 1024; // Same boundary for image-bearing requests as chat.
+            let read = if self.codex.is_some() {
+                std::io::Read::take(&mut lines, SUMMARY_LINE).read_until(b'\n', &mut line)?
+            } else {
+                lines.read_until(b'\n', &mut line)?
+            };
             // A last line without its end is still being written.
             if line.last() != Some(&b'\n') {
+                if self.codex.is_some() && read as u64 == SUMMARY_LINE {
+                    self.at += (read + lines.skip_until(b'\n')?) as u64;
+                    continue;
+                }
                 return Ok(());
             }
             self.at += read as u64;
-            self.take(&line);
+            if let Some(mut codex) = self.codex.take() {
+                codex.take(self, &line);
+                self.codex = Some(codex);
+            } else {
+                self.take(&line);
+            }
         }
     }
 

@@ -28,7 +28,8 @@ export interface Workspace {
   created_at: number;
   folder: string;
   terminal: Place | null;
-  agent: (Place & { kind: string; alive: boolean }) | null;
+  /** Older servers have no version and cannot replace a running agent. */
+  agent: (Place & { kind: string; alive: boolean; version?: string }) | null;
   display: { state: "starting" | "on" | "failed" | "off"; number: number | null; why: string | null };
   windows: WindowInfo[];
   memory_bytes: number;

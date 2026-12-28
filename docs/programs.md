@@ -35,15 +35,17 @@ Before workspaces there was one session shared by all programs. If it still runs
 
 ## Agents
 
+Open **프로그램 → 새 작업 공간** and start your program in its terminal. You can use it without an AI. When you want help, choose **AI 연결** and select an installed CLI. Open the menu beside the current AI's name to change it. Confirming the change ends that agent's pane. Save any unfinished work there first. The main terminal, display and programs started there stay open. The new agent does not inherit the previous conversation.
+
 You can start `claude`, `agy` or `codex` in a workspace when it is on the `PATH` of your login shell. It runs in a second window, `agent`, of the same tmux session, started by your own shell with your own settings and account.
 
 - It is told in a short text (`server/src/desk_tool/guide.md`) what the workspace is and how to behave in it.
 - `claude` gets the workspace's tools as an MCP server from `mcp.json` in the workspace's folder. Only the tools that look (`windows`, `look`, `shell`, `wait`) are allowed without asking.
 - `agy` uses the same tools on the command line, `labdeck tool …`.
-- `codex` gets the MCP server through `-c mcp_servers.labdeck…`. This is untested: there was no `codex` on the machine labdeck was built on.
+- `codex` gets the MCP server through per-launch `-c mcp_servers.labdeck…` options. Its tool guide travels in the MCP initialization reply. Connecting sends no opening prompt and leaves the account's configuration and approval policy alone.
 - While there is an agent, or its tools were used in the last five minutes from anywhere, a line over the programs says what it does with them, with the 멈춤 button. On a phone the line is over all three tabs.
 - **Stopping it**: 멈춤 (pause) refuses every further action of the agent's tools at once and sends Escape to the agent. It holds until you press 계속 (go on), also over a restart of labdeck. When the server does not answer, the line says that the agent may still be moving.
-- Claude Code shows as its conversation or its terminal, as in the terminal app. When an agent ends, its last output stays, and you can start one again there.
+- Claude Code and [Codex](terminals.md#codex) have conversation and terminal views. Antigravity uses the terminal. When an agent ends, its last output stays, and you can start one again there.
 - **Your hands come first**: the viewer tells labdeck when you use the mouse, the keyboard or touch in it, and the terminal when you type there. Text the viewer puts on the clipboard counts too, because Hangul goes to a program that way. The agent's tools wait then. [`labdeck tool`](tool.md) describes them.
 
 ## Security
