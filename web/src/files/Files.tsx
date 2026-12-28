@@ -1474,7 +1474,7 @@ export default function Files() {
       {error && (
         <div className="files-banner bad" role="alert">
           <span>{error}</span>
-          <button type="button" className="banner-close" aria-label={strings.common.cancel} onClick={() => setError("")}>
+          <button type="button" className="banner-close" aria-label={strings.notices.close} onClick={() => setError("")}>
             ×
           </button>
         </div>
@@ -1490,7 +1490,7 @@ export default function Files() {
             <button
               type="button"
               className="banner-close"
-              aria-label={strings.common.cancel}
+              aria-label={strings.notices.close}
               onClick={() => setUndoBannerText(null)}
             >
               ×
