@@ -11,7 +11,7 @@ pub mod transcript;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::app::AppState;
 use crate::tmux::ids::PaneId;
@@ -33,6 +33,8 @@ pub struct Info {
 }
 
 const MAX_TAILS: usize = 128;
+/// How long after a device read a talk its pushes may still begin there.
+const JUST_READ: Duration = Duration::from_secs(30);
 
 struct Cached {
     len: u64,
@@ -53,6 +55,8 @@ pub struct Claude {
     tails: Mutex<TailCache>,
     /// What the latest look at each pane found.
     panes: Mutex<HashMap<PaneId, Info>>,
+    /// How far a device last read the talk of a pane, for the pushes that begin where it ended.
+    read: Mutex<HashMap<(i64, PaneId), (PathBuf, u64, Instant)>>,
     /// What the agents screen has read, kept from one look to the next.
     pub overview: Mutex<overview::Kept>,
 }
@@ -68,6 +72,19 @@ impl Claude {
     /// The latest known session of a pane, without looking again.
     pub fn info(&self, pane: &PaneId) -> Option<Info> {
         self.panes.lock().unwrap_or_else(|p| p.into_inner()).get(pane).cloned()
+    }
+
+    /// A device read the talk of a pane up to `end` of this file.
+    pub fn has_read(&self, device: i64, pane: &PaneId, path: PathBuf, end: u64) {
+        let mut read = self.read.lock().unwrap_or_else(|p| p.into_inner());
+        read.retain(|_, (_, _, at)| at.elapsed() < JUST_READ);
+        read.insert((device, pane.clone()), (path, end, Instant::now()));
+    }
+
+    /// Where that was, if it was just now.
+    pub fn just_read(&self, device: i64, pane: &PaneId) -> Option<(PathBuf, u64)> {
+        let found = self.read.lock().unwrap_or_else(|p| p.into_inner()).remove(&(device, pane.clone()));
+        found.filter(|(_, _, at)| at.elapsed() < JUST_READ).map(|(path, end, _)| (path, end))
     }
 
     fn last_item(&self, path: &PathBuf) -> (Last, i64) {
