@@ -620,8 +620,9 @@ fn anchors(root: &Node) -> Vec<Value> {
 }
 
 pub(super) fn read(package: &mut Package) -> Result<Book, Refused> {
-    let workbook = package.need("xl/workbook.xml")?;
-    let rels = package.rels("xl/workbook.xml")?;
+    let main = package.main("xl/workbook.xml")?;
+    let workbook = package.need(&main)?;
+    let rels = package.rels(&main)?;
     let target = |kind: &str| rels.values().find(|r| r.kind == kind && !r.external).map(|r| r.target.clone());
     let mut budget = package.budget();
     let shared = match package.bytes(&target("sharedStrings").unwrap_or_else(|| "xl/sharedStrings.xml".into()))? {
