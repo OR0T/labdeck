@@ -606,3 +606,15 @@ fn a_numbered_list_under_the_next_item_of_a_slide_starts_again() {
     let labels: Vec<&str> = slide["shapes"][0]["text"]["paras"].as_array().unwrap().iter().map(|p| p["bullet"]["text"].as_str().unwrap()).collect();
     assert_eq!(labels, ["1.", "a.", "b.", "2.", "a."]);
 }
+
+#[test]
+fn characters_excel_writes_by_number_are_read_as_themselves() {
+    let book = book(&[
+        ("xl/workbook.xml", br#"<workbook xmlns:r="r"><sheets><sheet name="s" r:id="a"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels", br#"<Relationships><Relationship Id="a" Type="x/worksheet" Target="s.xml"/></Relationships>"#),
+        ("xl/sharedStrings.xml", b"<sst><si><t>one_x000D_\ntwo</t></si><si><t>a_x005F_x000D_b _x12 _xZZZZ_</t></si></sst>"),
+        ("xl/s.xml", br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>x_x0009_y</t></is></c></row></sheetData></worksheet>"#),
+    ]);
+    let row = &book.rows(0, 0, 1).rows[0][1];
+    assert_eq!((&row[0][3], &row[1][3], &row[2][3]), (&"one\ntwo".into(), &"a_x000D_b _x12 _xZZZZ_".into(), &"x\ty".into()));
+}
