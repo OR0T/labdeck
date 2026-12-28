@@ -220,7 +220,12 @@ fn queued(record: &Map<String, Value>) -> Vec<Part> {
     if field("type") != "queued_command" || field("commandMode") != "prompt" || !human || meta {
         return Vec::new();
     }
-    let Some(text) = user_text(field("prompt")) else { return Vec::new() };
+    // With a picture in it the prompt is in blocks.
+    let prompt = match sent.get("prompt") {
+        Some(Value::Array(blocks)) => blocks.iter().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => field("prompt").to_string(),
+    };
+    let Some(text) = user_text(&prompt) else { return Vec::new() };
     let uuid = record.get("uuid").and_then(Value::as_str).unwrap_or("");
     let ts = record.get("timestamp").cloned().unwrap_or(Value::Null);
     vec![Part::Item(json!({"id": format!("{uuid}:0"), "ts": ts, "kind": "user", "text": text}))]
