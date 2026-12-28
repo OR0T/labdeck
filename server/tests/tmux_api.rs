@@ -372,3 +372,30 @@ async fn names_and_folders_are_taken_as_they_are_written() {
         assert_eq!(tmux.run(&["display-message", "-p", "-t", &window, "#{window_name}"]), name);
     }
 }
+
+#[tokio::test]
+async fn names_on_a_panes_screen_are_told_apart_from_files() {
+    let tmux = TestTmux::start();
+    let (app, client) = app_on(&tmux).await;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(folder.join("그림")).unwrap();
+    std::fs::write(folder.join("그림/a.png"), "12345").unwrap();
+    let pane = tmux.run(&["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "named", "-c", folder.to_str().unwrap()]);
+    let whole = folder.join("그림/a.png");
+    let whole = whole.to_str().unwrap();
+    let names = json!({"names": ["그림/a.png", "./그림/../그림/a.png", whole, "그림", "none.png", "~/none.png", ""]});
+    let address = app.url(&format!("/api/panes/{}/files", pane.replace('%', "%25")));
+    let at = std::time::Instant::now();
+    let found = loop {
+        let found: Value = client.post(&address).json(&names).send().await.unwrap().json().await.unwrap();
+        if found.as_array().unwrap().len() == 3 || at.elapsed() > Duration::from_secs(5) {
+            break found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let found = found.as_array().unwrap();
+    assert_eq!(found.iter().map(|file| file["name"].as_str().unwrap()).collect::<Vec<_>>(), ["그림/a.png", "./그림/../그림/a.png", whole]);
+    assert!(found.iter().all(|file| file["path"] == whole && file["size"] == 5 && file["modified"].as_u64().unwrap() > 1_600_000_000_000));
+    assert_eq!(app.client.post(&address).json(&names).send().await.unwrap().status(), 401);
+}

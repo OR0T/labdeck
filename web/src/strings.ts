@@ -192,6 +192,8 @@ export const strings = {
   terminal: {
     /** Over the cells of a picture labdeck could not get: Claude Code sends it again when it redraws (Ctrl-L). */
     pictureMissing: "그림을 다시 그리면 보입니다",
+    arrived: (name: string) => `받은 그림 ${name} 크게 보기`,
+    arrivedClose: "받은 그림 닫기",
     input: "명령 입력",
     capture: "터미널에 바로 입력",
     inputHint: "명령을 쓰고 Enter",

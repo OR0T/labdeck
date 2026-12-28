@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
 
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -8,6 +9,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::api::files::safety::normalize_lexical;
 use crate::api::tmux::tmux_error;
 use crate::app::AppState;
 use crate::auth::Authed;
@@ -18,6 +20,8 @@ use crate::tmux::ids::PaneId;
 use crate::tmux::ops;
 
 const MAX_MESSAGE_CHARS: usize = 100_000;
+/// The most names looked up at once: a line of a terminal holds fewer.
+const MAX_NAMES: usize = 64;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -28,6 +32,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/panes/{pane}/menu", get(menu).post(answer))
         .route("/api/panes/{pane}/mode", get(mode))
         .route("/api/panes/{pane}/commands", get(commands))
+        .route("/api/panes/{pane}/files", post(files))
 }
 
 #[derive(Deserialize)]
@@ -484,13 +489,53 @@ async fn mode(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path
     Json(json!({"mode": claude::status::mode(&screen)}))
 }
 
+/// The folder the program in the pane is in.
+async fn folder(state: &AppState, pane: &PaneId) -> Option<PathBuf> {
+    let out = state.tmux.run(&["display-message", "-p", "-t", pane.as_str(), "#{pane_current_path}"]).await.ok()?;
+    Some(PathBuf::from(out.trim_end_matches('\n'))).filter(|path| path.is_absolute())
+}
+
+#[derive(Deserialize)]
+struct Names {
+    names: Vec<String>,
+}
+
+/// Which of the names on the pane's screen are files, as a program in it would find them: whole
+/// paths, those from `~`, and those from the pane's folder. The others are left out.
+async fn files(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>, Body(asked): Body<Names>) -> Json<Value> {
+    let folder = folder(&state, &pane).await;
+    let home = state.config.home.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let mut found = Vec::new();
+        for name in asked.names.into_iter().take(MAX_NAMES) {
+            let path = match name.strip_prefix("~/") {
+                Some(rest) => home.join(rest),
+                None if name.starts_with('/') => PathBuf::from(&name),
+                None => match &folder {
+                    Some(folder) => folder.join(&name),
+                    None => continue,
+                },
+            };
+            let path = normalize_lexical(&path);
+            // One the page cannot name back is one it cannot open.
+            let (Ok(meta), Some(shown)) = (std::fs::metadata(&path), path.to_str()) else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let modified = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |at| at.as_millis() as u64);
+            found.push(json!({"name": name, "path": shown, "size": meta.len(), "modified": modified}));
+        }
+        found
+    });
+    Json(json!(found.await.unwrap_or_default()))
+}
+
 /// What can follow a slash in a message to the session in this pane.
 async fn commands(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>) -> Json<Value> {
     if claude::inspect(&state, &pane).await.is_some_and(|info| info.kind() == "codex") {
         return Json(json!(claude::codex::commands()));
     }
-    let folder = state.tmux.run(&["display-message", "-p", "-t", pane.as_str(), "#{pane_current_path}"]).await.ok();
-    let folder = folder.map(|out| std::path::PathBuf::from(out.trim_end_matches('\n'))).filter(|path| path.is_absolute());
+    let folder = folder(&state, &pane).await;
     let claude_dir = state.config.claude_dir.clone();
     let found = tokio::task::spawn_blocking(move || claude::commands::find(&claude_dir, folder.as_deref())).await.unwrap_or_default();
     Json(json!(found))

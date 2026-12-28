@@ -317,3 +317,56 @@
   background: color-mix(in srgb, var(--term-fg) 6%, transparent);
   outline: none;
 }
+/* A picture just handed over (Arrived.tsx). */
+.term-arrived {
+  position: absolute;
+  z-index: 8;
+  top: 10px;
+  right: 14px;
+  max-width: min(240px, 45%);
+  border-radius: var(--radius-control);
+  background: var(--term-bar);
+  color: var(--term-fg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+  overflow: hidden;
+}
+.term-arrived-open {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.term-arrived-open img {
+  display: block;
+  min-width: 96px;
+  min-height: 48px;
+  max-width: 100%;
+  max-height: 160px;
+  object-fit: contain;
+  align-self: center;
+}
+.term-arrived-open span {
+  max-width: 100%;
+  padding: 6px 10px;
+}
+.term-arrived-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-bottom-left-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--term-bar) 80%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}

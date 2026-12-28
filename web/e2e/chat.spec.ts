@@ -1,4 +1,4 @@
-import { symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Route } from "@playwright/test";
 import { age, append, expect, say, test, type Lab } from "./fixtures";
@@ -321,6 +321,86 @@ test("the line of a file handed over shows the file over the terminal, which goe
       await expect.poll(() => lab.screen("main:0.0")).toContain("echo again");
     }
     expect(lab.screen("main:0.0")).not.toContain("behind");
+  } finally {
+    unlinkSync(short);
+  }
+});
+
+/** Where the letter `column` of the terminal's row that starts so stands on the page. */
+async function letterAt(page: Page, start: string, column: number) {
+  const host = page.locator(".term-host[data-renderer]");
+  const rows = () => host.evaluate((element) => (element as HTMLElement & { labdeckView(): { rows: string[] } }).labdeckView().rows);
+  await expect.poll(async () => (await rows()).some((row) => row.startsWith(start))).toBe(true);
+  const screen = (await host.locator(".xterm-screen").boundingBox())!;
+  const cols = Number(await page.locator("[data-cols]").first().getAttribute("data-cols"));
+  const all = await rows();
+  return { x: screen.x + (screen.width * (column + 0.5)) / cols, y: screen.y + (screen.height * (all.findIndex((row) => row.startsWith(start)) + 0.5)) / all.length };
+}
+
+test("a file named in the terminal is looked at over it, by a click or a tap, and other words are not links", async ({ lab, signedIn: page, isMobile, hasTouch }) => {
+  lab.tmux("send-keys", "-t", "main:0.0", "C-c", "");
+  const folder = lab.tmux("display-message", "-p", "-t", "main:0.0", "#{pane_current_path}").trim();
+  const name = `named-${process.pid}.txt`;
+  writeFileSync(join(folder, name), "what the file says");
+  try {
+    lab.tmux("send-keys", "-t", "main:0.0", `clear; echo; printf 'at none.txt ./${name}:3:1\\n'`, "Enter");
+    await page.goto(`${lab.url}/s/main?view=term`);
+    const press = async (column: number) => {
+      const { x, y } = await letterAt(page, "at none.txt", column);
+      if (isMobile || hasTouch) return page.touchscreen.tap(x, y);
+      await page.mouse.move(x, y + 60);
+      await page.mouse.move(x, y);
+      await page.waitForTimeout(300);
+      await expect(page.locator(".term-host .xterm-cursor-pointer")).toHaveCount(column > 11 ? 1 : 0);
+      await page.mouse.click(x, y);
+    };
+    const look = page.getByRole("dialog", { name: new RegExp(name) });
+    await press(5);
+    await page.waitForTimeout(500);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await press(16);
+    await expect(look).toContainText("what the file says");
+    await page.keyboard.press("Escape");
+    await expect(look).toHaveCount(0);
+    expect(page.url()).toContain("/s/main");
+  } finally {
+    unlinkSync(join(folder, name));
+  }
+});
+
+test("a picture handed over comes up small in the terminal, once, and the keyboard stays there", async ({ lab, signedIn: page }) => {
+  const path = handOver(lab);
+  lab.tmux("send-keys", "-t", "main:0.0", "C-c", "");
+  const short = `/tmp/${process.pid}-a.png`;
+  symlinkSync(path, short);
+  const say = (after = "") => lab.tmux("send-keys", "-t", "main:0.0", `clear; printf '› [image] ${short} (1.6MB)\\n'${after}`, "Enter");
+  try {
+    await page.goto(`${lab.url}/s/main?view=term`);
+    await expect(page.locator(".term-host[data-renderer]")).toBeVisible();
+    // What was on the screen when it was opened is not news.
+    await page.waitForTimeout(2000);
+    const card = page.locator(".term-arrived");
+    say();
+    await expect(card.locator("img")).toBeVisible();
+    await card.getByRole("button", { name: "받은 그림 닫기" }).click();
+    await expect(card).toHaveCount(0);
+    lab.tmux("send-keys", "-t", "main:0.0", "clear", "Enter");
+    await page.waitForTimeout(800);
+    say("; echo drawn again");
+    await expect.poll(() => lab.screen("main:0.0")).toContain("drawn again");
+    await page.waitForTimeout(1000);
+    await expect(card).toHaveCount(0);
+    // Another picture under the same name is news.
+    utimesSync(path, new Date(), new Date(Date.now() + 5000));
+    lab.tmux("send-keys", "-t", "main:0.0", "clear", "Enter");
+    await page.waitForTimeout(800);
+    say();
+    await card.getByRole("button", { name: /크게 보기/ }).click();
+    const look = page.getByRole("dialog", { name: new RegExp(`${process.pid}-a\\.png`) });
+    await expect(look.locator("img")).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(look).toHaveCount(0);
   } finally {
     unlinkSync(short);
   }
