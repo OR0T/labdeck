@@ -506,3 +506,29 @@ fn damaged_files_never_panic() {
         }
     }
 }
+
+#[test]
+fn hwpx_shows_captions_with_their_numbers_and_every_shape_of_a_group() {
+    let caption = |side: &str, kind: &str, what: &str, n: u32, t: &str| {
+        format!(r#"<hp:caption side="{side}"><hp:subList><hp:p><hp:run><hp:t>{what} </hp:t><hp:ctrl><hp:autoNum num="{n}" numType="{kind}"><hp:autoNumFormat type="DIGIT"/></hp:autoNum></hp:ctrl><hp:t> {t}</hp:t></hp:run></hp:p></hp:subList></hp:caption>"#)
+    };
+    let boxed = |t: &str| format!("<hp:rect><hp:drawText><hp:subList><hp:p><hp:run><hp:t>{t}</hp:t></hp:run></hp:p></hp:subList></hp:drawText></hp:rect>");
+    let section = format!(
+        r#"<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run><hp:tbl>{}<hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>칸</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl></hp:run></hp:p><hp:p><hp:run><hp:pic><hp:img binaryItemIDRef="i"/>{}</hp:pic></hp:run></hp:p><hp:p><hp:run><hp:container>{}{}<hp:pic><hp:img binaryItemIDRef="i"/></hp:pic></hp:container></hp:run></hp:p></hs:sec>"#,
+        caption("TOP", "TABLE", "표", 3, "결과"),
+        caption("BOTTOM", "PICTURE", "그림", 4, "구조"),
+        boxed("하나"),
+        boxed("둘"),
+    );
+    let manifest = r#"<opf:package xmlns:opf="o"><opf:manifest><opf:item id="i" href="BinData/a.png"/></opf:manifest></opf:package>"#;
+    let value = doc(Kind::Hwpx, &[("Contents/section0.xml", section.as_bytes()), ("Contents/content.hpf", manifest.as_bytes()), ("BinData/a.png", b"\x89PNG\r\n\x1a\n")]);
+    let blocks = value["sections"][0]["blocks"].as_array().unwrap();
+    let texts: Vec<String> = blocks
+        .iter()
+        .map(|b| match b["runs"].as_array() {
+            Some(runs) => runs.iter().map(|r| r["text"].as_str().or(r["part"].as_str()).unwrap_or("?")).collect(),
+            None => b["t"].as_str().unwrap().to_string(),
+        })
+        .collect();
+    assert_eq!(texts, ["표 3 결과", "table", "BinData/a.png", "그림 4 구조", "BinData/a.png", "하나", "둘"]);
+}
