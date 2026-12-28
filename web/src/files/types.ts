@@ -110,7 +110,8 @@ export type TransferStatus = "queued" | "uploading" | "done" | "error" | "cancel
 
 export interface TransferItem {
   id: string;
-  file: File;
+  /** Finished rows keep their metadata, not the local file. */
+  file?: File;
   destPath: string;
   displayName: string;
   mkdirs: boolean;
