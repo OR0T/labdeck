@@ -57,6 +57,9 @@ pub fn decide_navigation(url: &Url, active_port: Option<u16>, labdeck_shown: boo
             NavigationDecision::OpenExternalBrowser
         }
         "https" | "mailto" => NavigationDecision::OpenExternalBrowser,
+        #[cfg(windows)]
+        _ => NavigationDecision::Stay,
+        #[cfg(not(windows))]
         _ => NavigationDecision::AllowInWebview,
     }
 }

@@ -34,7 +34,7 @@ async fn pods_are_told_as_the_monitor_left_them() {
     let ask = || async { client.get(app.url("/api/pods")).send().await.unwrap().json::<Value>().await.unwrap() };
     assert_eq!(app.client.get(app.url("/api/pods")).send().await.unwrap().status(), 401);
     // No monitor on this machine: nothing to tell, and no error.
-    assert_eq!(ask().await, json!({"name": "ncloud", "pods": []}));
+    assert_eq!(ask().await, json!({"name": "cloud", "pods": []}));
 
     let dir = app.state_dir.path().join("pods");
     std::fs::create_dir_all(&dir).unwrap();

@@ -1,3 +1,4 @@
+#[cfg(not(windows))]
 mod close;
 mod config;
 #[cfg(target_os = "macos")]
@@ -5,22 +6,34 @@ pub mod dialogs;
 mod proxy;
 mod ssh_config;
 mod tunnel;
+#[cfg_attr(windows, path = "windows_update.rs")]
 mod update;
 mod url_policy;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+mod windows_server;
+#[cfg(windows)]
+mod windows_ssh;
 
+#[cfg(not(windows))]
 use close::{Closing, OnClose};
 use config::{load_config, save_config, AppConfig, DEFAULT_REMOTE_PORT};
 use serde::Serialize;
 use ssh_config::{read_default_ssh_hosts, SshHost};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
-use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+#[cfg(not(windows))]
+use tauri::menu::PredefinedMenuItem;
+use tauri::menu::{MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 use tunnel::{TunnelManager, TunnelSnapshot, TunnelStatus};
 use update::Updates;
 use url_policy::{decide_navigation, decide_new_window, NavigationDecision, NewWindowDecision};
+#[cfg(windows)]
+use windows::build_app_menu;
 
 const MENU_SETTINGS: &str = "settings";
 const MENU_UPDATE: &str = "update";
@@ -75,13 +88,18 @@ fn connect_host(
         return Err("접속할 SSH 호스트를 입력해 주세요.".into());
     }
     let port = remote_port.unwrap_or(DEFAULT_REMOTE_PORT);
+    #[cfg(windows)]
+    windows_ssh::validate_target(&trimmed, port)?;
     let next_cfg = AppConfig {
         host: Some(trimmed.clone()),
         remote_port: port,
     };
     save_config(&state.config_dir, &next_cfg)?;
     *state.config.lock().unwrap() = next_cfg.clone();
-    *state.loaded_url.lock().unwrap() = None;
+    #[cfg(windows)]
+    windows::return_to_setup(&app, &state);
+    #[cfg(not(windows))]
+    { *state.loaded_url.lock().unwrap() = None; }
 
     state.tunnel.connect(trimmed, port);
 
@@ -106,13 +124,20 @@ fn disconnect(app: AppHandle, state: tauri::State<'_, Arc<AppState>>) {
     state.tunnel.disconnect();
     *state.loaded_url.lock().unwrap() = None;
     if let Some(main_win) = app.get_webview_window("main") {
-        if let Ok(local) = Url::parse("tauri://localhost/index.html") {
+        #[cfg(windows)]
+        let screen = windows::CONNECTION_SCREEN;
+        #[cfg(not(windows))]
+        let screen = "tauri://localhost/index.html";
+        if let Ok(local) = Url::parse(screen) {
             let _ = main_win.navigate(local);
+            #[cfg(windows)]
+            let _ = main_win.set_title("labdeck");
         }
     }
 }
 
-#[tauri::command]
+#[cfg_attr(windows, tauri::command(async))]
+#[cfg_attr(not(windows), tauri::command)]
 fn open_settings_window(app: AppHandle) -> Result<(), String> {
     show_or_create_settings(&app)
 }
@@ -149,6 +174,10 @@ fn format_menu_status(snap: &TunnelSnapshot) -> String {
 }
 
 fn handle_tunnel_change(app: &AppHandle, state: &Arc<AppState>, snap: TunnelSnapshot) {
+    #[cfg(windows)]
+    if snap.status == TunnelStatus::Error {
+        windows::return_to_setup(app, state);
+    }
     if let Some(item) = state.status_menu_item.lock().unwrap().as_ref() {
         let _ = item.set_text(format_menu_status(&snap));
     }
@@ -195,6 +224,7 @@ fn handle_tunnel_change(app: &AppHandle, state: &Arc<AppState>, snap: TunnelSnap
     }
 }
 
+#[cfg(not(windows))]
 fn build_app_menu(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let settings_item = MenuItemBuilder::with_id(MENU_SETTINGS, "설정…")
         .accelerator("CmdOrCtrl+,")
@@ -287,6 +317,8 @@ fn build_app_menu(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<tauri
 
 fn show_or_create_settings(app: &AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("settings") {
+        #[cfg(windows)]
+        let _ = existing.unminimize();
         let _ = existing.show();
         let _ = existing.set_focus();
         return Ok(());
@@ -313,7 +345,7 @@ fn create_main_window(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<(
     let nw_app = app.clone();
     let nw_state = Arc::clone(state);
 
-    let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("labdeck")
         .inner_size(1360.0, 880.0)
         .min_inner_size(420.0, 480.0)
@@ -340,8 +372,13 @@ fn create_main_window(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<(
                 }
                 NewWindowDecision::Ignore => NewWindowResponse::Deny,
             }
-        })
-        .build()?;
+        });
+    // Let the page handle terminal shortcuts and HTML file drops in WebView2.
+    #[cfg(windows)]
+    let builder = builder
+        .disable_drag_drop_handler()
+        .browser_accelerator_keys(false);
+    let win = builder.build()?;
 
     #[cfg(target_os = "macos")]
     win.with_webview(|view| {
@@ -349,7 +386,24 @@ fn create_main_window(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<(
         dialogs::install(unsafe { &*view.inner().cast::<objc2_web_kit::WKWebView>() });
     })?;
 
-    // On macOS, clicking the red close button hides the main window instead of quitting.
+    #[cfg(windows)]
+    {
+        let handle = app.clone();
+        win.on_window_event(move |event| {
+            if matches!(event, WindowEvent::CloseRequested { .. }) {
+                // Closing the main window also closes a separate settings window.
+                handle.exit(0);
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    hide_on_close(&win);
+    Ok(())
+}
+
+// On macOS, clicking the red close button hides the main window instead of quitting.
+#[cfg(not(windows))]
+fn hide_on_close(win: &tauri::WebviewWindow) {
     let win_for_close = win.clone();
     let closing = Closing::default();
     win.on_window_event(move |event| match event {
@@ -373,8 +427,6 @@ fn create_main_window(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<(
         }
         _ => {}
     });
-
-    Ok(())
 }
 
 fn apply_zoom(app: &AppHandle, state: &Arc<AppState>, delta: Option<f64>) {
@@ -392,16 +444,26 @@ fn apply_zoom(app: &AppHandle, state: &Arc<AppState>, delta: Option<f64>) {
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    let Some(activation) = windows::acquire_instance().expect("failed to register labdeck") else {
+        return;
+    };
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let config_dir = handle
                 .path()
                 .app_config_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
             let initial_cfg = load_config(&config_dir);
+            #[cfg(windows)]
+            let initial_cfg = match initial_cfg.host.as_deref() {
+                Some(host) if windows_ssh::validate_target(host, initial_cfg.remote_port).is_err() =>
+                    AppConfig::default(),
+                _ => initial_cfg,
+            };
 
             let state_holder: Arc<Mutex<Weak<AppState>>> = Arc::new(Mutex::new(Weak::new()));
             let holder_for_cb = Arc::clone(&state_holder);
@@ -430,6 +492,8 @@ pub fn run() {
             app.set_menu(menu)?;
 
             create_main_window(&handle, &state)?;
+            #[cfg(windows)]
+            windows::listen_for_activation(activation, handle.clone());
             state.updates.watch(&handle);
 
             if let Some(host) = initial_cfg.host {
@@ -441,7 +505,19 @@ pub fn run() {
         .on_menu_event(|app, event| {
             let state = app.state::<Arc<AppState>>();
             match event.id().as_ref() {
+                #[cfg(windows)]
+                windows::MENU_GUIDE => {
+                    let handle = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || windows::show_windows_help(handle));
+                }
                 MENU_SETTINGS | MENU_CONN_CHOOSE => {
+                    // WebView2 window creation must not block a synchronous UI callback.
+                    #[cfg(windows)]
+                    {
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn_blocking(move || show_or_create_settings(&handle));
+                    }
+                    #[cfg(not(windows))]
                     let _ = show_or_create_settings(app);
                 }
                 MENU_UPDATE => {
@@ -470,12 +546,17 @@ pub fn run() {
             connect_host,
             reconnect,
             disconnect,
-            open_settings_window
+            open_settings_window,
+            #[cfg(windows)]
+            windows::show_windows_help,
+            #[cfg(windows)]
+            windows_server::check_windows_server
         ])
         .build(tauri::generate_context!())
         .expect("error while building labdeck");
 
     app.run(|app_handle, event| match event {
+        #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             if let Some(main_win) = app_handle.get_webview_window("main") {
                 let _ = main_win.show();

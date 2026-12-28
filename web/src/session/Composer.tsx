@@ -164,8 +164,9 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     // On a phone, and on a tablet typing on its screen, Enter is a new line and the button sends.
     if (event.key !== "Enter" || event.shiftKey || !enterSends(wide, currentHeights())) return;
-    // While a Hangul syllable is being composed, Enter only finishes it.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    // While a Hangul syllable is being composed, Enter only finishes it. The key code does not tell:
+    // Safari gives the input method's (229) to an Enter that comes after the syllable is done.
+    if (event.nativeEvent.isComposing) return;
     event.preventDefault();
     send();
   }
