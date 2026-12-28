@@ -2,7 +2,7 @@
    shows through them, blurred. A window shows the wallpaper alone, from a small copy of its own:
    nothing is blurred again as windows move or what lies under them changes, and no words of a
    window behind show through. What is read, a talk or a list of files, lies on a denser pane than
-   what stands around it. Terminals, and pages in a frame, keep their own ground. theme.ts puts
+   what stands around it, and so does a terminal. Pages in a frame keep their own ground. theme.ts puts
    data-glass on the page, not where a device asks for less transparency: Safari knows no such
    question in a style sheet, and would leave out what depends on its answer. */
 .win-glass {
@@ -127,4 +127,18 @@
   background: color-mix(in srgb, var(--bg) 78%, transparent);
   -webkit-backdrop-filter: blur(20px);
   backdrop-filter: blur(20px);
+}
+
+/* A terminal in a window. One of the other lightness than the window's glass keeps more of its own. */
+:root[data-glass] .term .xterm-viewport,
+:root[data-glass] .term .xterm-scrollable-element {
+  background-color: transparent !important;
+}
+:root[data-glass] .desk .win .term {
+  --term-pane: 62%;
+  background: color-mix(in srgb, var(--term-bg) var(--term-pane), transparent);
+}
+:root[data-glass]:is([data-theme="light"], [data-theme="warm"]):is([data-term="dark"], [data-term="night"]) .desk .win .term,
+:root[data-glass]:is([data-theme="dark"], [data-theme="night"]):is([data-term="light"], [data-term="warm"]) .desk .win .term {
+  --term-pane: 82%;
 }

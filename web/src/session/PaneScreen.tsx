@@ -117,7 +117,7 @@ function selectionWaits(term: Xterm): () => void {
 
 /** What this needs of the emulator's own colours, which it offers no other way to reach. */
 interface Colours {
-  colors: { foreground: { rgba: number }; background: object; contrastCache: { setColor(bg: number, fg: number, drawn: object): void } };
+  colors: { foreground: { rgba: number }; background: { css: string; rgba: number }; contrastCache: { setColor(bg: number, fg: number, drawn: object): void } };
   onChangeColors(listener: () => void): unknown;
 }
 
@@ -129,7 +129,12 @@ interface Colours {
 function keepReversed(term: Xterm) {
   const theme = (term as unknown as { _core?: { _themeService?: Colours } })._core?._themeService;
   if (!theme?.onChangeColors || !theme.colors.contrastCache) return;
-  const put = () => theme.colors.contrastCache.setColor(theme.colors.foreground.rgba, theme.colors.foreground.rgba, theme.colors.background);
+  const put = () => {
+    const { foreground, background } = theme.colors;
+    // On glass the ground is clear, and the letters taken from it are not.
+    const letters = { css: background.css.slice(0, 7), rgba: (background.rgba | 0xff) >>> 0 };
+    theme.colors.contrastCache.setColor(foreground.rgba, foreground.rgba, letters);
+  };
   put();
   theme.onChangeColors(put);
 }
@@ -162,6 +167,53 @@ function askedRenderer(): string {
   } catch {
     return "";
   }
+}
+
+/** Whether the page is drawn as glass (theme.ts). */
+const glass = () => document.documentElement.hasAttribute("data-glass");
+
+/** What this needs of the drawing on the GPU, which the addon offers no way to reach. */
+interface GpuRenderer {
+  renderRows?(start: number, end: number): void;
+  _rectangleRenderer?: { value?: Rectangles };
+}
+interface Rectangles {
+  _updateRectangle?(vertices: { attributes: Float32Array }, offset: number, fg: number, bg: number, ...where: number[]): void;
+}
+/** In a cell's colours: which kind they are, none for the terminal's own, and that they are reversed. */
+const COLOUR_KIND = 0x3000000;
+const REVERSED = 0x4000000;
+
+/**
+ * Lets what is under the terminal through a canvas drawn on the GPU. The emulator mixes what it
+ * draws for an opaque ground: on a clear one its faint letters came out too bright, lost on a
+ * light ground, what was drawn before stayed until the browser had shown it, and faint or
+ * slanted letters, whose cells it takes for ones with a colour, had the full ground behind them.
+ */
+function drawnClear(addon: WebglAddon, gl: WebGL2RenderingContext | null) {
+  const renderer = (addon as unknown as { _renderer?: GpuRenderer })._renderer;
+  if (!gl || !renderer?.renderRows) return;
+  const mix = () => gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  const seen = new WeakSet<Rectangles>();
+  const ownGroundClear = (rectangles: Rectangles | undefined) => {
+    if (!rectangles?._updateRectangle || seen.has(rectangles)) return;
+    seen.add(rectangles);
+    const put = rectangles._updateRectangle.bind(rectangles);
+    rectangles._updateRectangle = (vertices, offset, fg, bg, ...where) => {
+      put(vertices, offset, fg, bg, ...where);
+      // The last of a rectangle's eight numbers is how opaque it is.
+      if (glass() && !(fg & REVERSED) && !(bg & COLOUR_KIND)) vertices.attributes[offset + 7] = 0;
+    };
+  };
+  const draw = renderer.renderRows.bind(renderer);
+  renderer.renderRows = (start, end) => {
+    ownGroundClear(renderer._rectangleRenderer?.value);
+    if (glass()) {
+      mix();
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    draw(start, end);
+  };
 }
 
 /**
@@ -204,6 +256,7 @@ function drawOnGpu(term: Xterm, host: HTMLElement, woken: () => void): { dispose
       const before = new Set(term.element?.querySelectorAll("canvas"));
       term.loadAddon(gpu);
       canvases = [...(term.element?.querySelectorAll("canvas") ?? [])].filter((canvas) => !before.has(canvas));
+      for (const canvas of canvases) drawnClear(gpu, canvas.getContext("webgl2") as WebGL2RenderingContext | null);
       addon = gpu;
       host.dataset.renderer = "webgl";
     } catch {
@@ -312,6 +365,7 @@ export function PaneScreen(props: Props) {
       // Also the width of the scrollbar, which the fit calculation leaves free.
       overviewRuler: { width: 6 },
       theme: terminalColours(),
+      allowTransparency: glass(),
       // A program colours the ground under its text for a light or a dark terminal of its own
       // choice, and the text would be lost on it in the other: it is then drawn lighter or darker.
       minimumContrastRatio: 4.5,
@@ -556,6 +610,7 @@ export function PaneScreen(props: Props) {
     now.current.onReady?.();
 
     const recolour = () => {
+      term.options.allowTransparency = glass();
       term.options.theme = terminalColours();
       // Another design brings another face; the same face is left alone, as setting it measures again.
       if (term.options.fontFamily !== terminalFont()) term.options.fontFamily = terminalFont();
