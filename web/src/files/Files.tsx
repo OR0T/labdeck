@@ -183,7 +183,7 @@ export default function Files() {
   }, []);
 
   const question = useRef(0);
-  const load = useCallback(
+  const loadShown = useCallback(
     (keepError = false) => {
       if (remembered) return;
       const mine = ++question.current;
@@ -232,7 +232,12 @@ export default function Files() {
     [asked, remembered, isTrashRoute],
   );
 
-  useEffect(() => load(), [load]);
+  // What ends after another folder was opened (a move, an upload) reads the one now shown.
+  const latest = useRef(loadShown);
+  latest.current = loadShown;
+  const load = useCallback((keepError = false) => latest.current(keepError), []);
+
+  useEffect(() => loadShown(), [loadShown]);
   useEffect(() => refreshTrashCount(), [refreshTrashCount]);
 
   // Clear selection when directory path actually changes
