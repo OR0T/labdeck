@@ -356,7 +356,7 @@ async fn page_of_another(status: u16) -> u16 {
 #[tokio::test]
 async fn another_accounts_shared_page_is_listed_with_its_owner() {
     let shared = page_of_another(200).await;
-    let app = spawn_app().await;
+    let app = common::spawn_app_with(|config| config.shared_pages = true).await;
     let client = app.login().await;
     let proc_dir = app.proc_dir.path();
     // Another account's fd folder cannot be read, so only its listening socket and its
@@ -373,7 +373,7 @@ async fn another_accounts_shared_page_is_listed_with_its_owner() {
 #[tokio::test]
 async fn another_accounts_page_that_answers_403_is_left_out() {
     let closed = page_of_another(403).await;
-    let app = spawn_app().await;
+    let app = common::spawn_app_with(|config| config.shared_pages = true).await;
     let client = app.login().await;
     let proc_dir = app.proc_dir.path();
     program(proc_dir, 100, "tex-mcp", me() + 1, &[]);
@@ -384,7 +384,7 @@ async fn another_accounts_page_that_answers_403_is_left_out() {
 #[tokio::test]
 async fn a_port_of_another_account_that_is_no_tool_is_left_out() {
     let other = serve(Router::new().route("/", get(|| async { "hello" }))).await;
-    let app = spawn_app().await;
+    let app = common::spawn_app_with(|config| config.shared_pages = true).await;
     let client = app.login().await;
     let proc_dir = app.proc_dir.path();
     program(proc_dir, 100, "tex-mcp", me() + 1, &[]);
@@ -392,6 +392,83 @@ async fn a_port_of_another_account_that_is_no_tool_is_left_out() {
     program(proc_dir, 200, "python", me() + 2, &[]);
     sockets(proc_dir, &[socket(LOOPBACK, other, "0A", me() + 1, 11), socket(LOOPBACK, other, "0A", me() + 2, 12)]);
     assert_eq!(reviews(&app, &client).await, json!([]));
+}
+
+#[tokio::test]
+async fn another_accounts_ports_are_not_asked_unless_the_settings_say_so() {
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let theirs = serve(Router::new().fallback(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        async { Json(json!({"main_file": "main.tex"})) }
+    }))
+    .await;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "tex-mcp", me() + 1, &[]);
+    sockets(proc_dir, &[socket(LOOPBACK, theirs, "0A", me() + 1, 11)]);
+    assert_eq!(reviews(&app, &client).await, json!([]));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_tool_run_as_a_python_module_is_listed_as_the_tool() {
+    let paper = serve(Router::new().route("/paper", get(|| async { Json(json!({"main_file": "main.tex"})) }))).await;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    // As the plugin starts it: Linux names the process after the interpreter.
+    program(proc_dir, 100, "python", me(), &[11]);
+    put(proc_dir, "100/cmdline", "/home/me/.venv/bin/python\0-m\0tex_mcp_web.cli\0mcp\0");
+    // Other programs of the interpreter are no tool, whatever their arguments say.
+    let other = dead_port().await;
+    program(proc_dir, 200, "python3.11", me(), &[22]);
+    put(proc_dir, "200/cmdline", "python3.11\0notes.py\0-m\0tex_mcp_web\0");
+    program(proc_dir, 300, "python3", me(), &[22]);
+    put(proc_dir, "300/cmdline", "python3\0-m\0tex_mcp_webby\0");
+    sockets(proc_dir, &[socket(LOOPBACK, paper, "0A", me(), 11), socket(LOOPBACK, other, "0A", me(), 22)]);
+    let found = reviews(&app, &client).await;
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    assert_eq!((&found[0]["tool"], &found[0]["port"]), (&json!("tex-mcp"), &json!(paper)));
+}
+
+#[tokio::test]
+async fn a_tool_that_answers_late_does_not_hold_the_others() {
+    // Answers at once the first time, and not in time after that.
+    let times = std::sync::Arc::new(AtomicUsize::new(0));
+    let late = serve(Router::new().route(
+        "/paper",
+        get(move || {
+            let nth = times.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if nth > 0 {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                }
+                Json(json!({"main_file": "late.tex"}))
+            }
+        }),
+    ))
+    .await;
+    // Listens, and never says anything.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = common::spawn_app_with(|config| config.shared_pages = true).await;
+    let client = app.login().await;
+    let proc_dir = app.proc_dir.path();
+    program(proc_dir, 100, "tex-mcp", me(), &[11]);
+    program(proc_dir, 200, "tex-mcp", me() + 1, &[]);
+    sockets(proc_dir, &[socket(LOOPBACK, late, "0A", me(), 11), socket(LOOPBACK, silent.local_addr().unwrap().port(), "0A", me() + 1, 12)]);
+    for nth in 0..4 {
+        if nth == 3 {
+            // Long enough for the one that is late to have been given up.
+            tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+        }
+        let began = std::time::Instant::now();
+        let found = reviews(&app, &client).await;
+        assert!(began.elapsed() < std::time::Duration::from_millis(1500), "{:?}", began.elapsed());
+        assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+        assert_eq!(found[0]["items"][0]["name"], "late.tex");
+    }
 }
 
 /// An account folder with datadeck's token file, as datadeck writes it.

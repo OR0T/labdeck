@@ -16,6 +16,11 @@
 # `tailscale serve --bg --https=8443 8770`, and so on for each port.
 # tool_ports = [8443, 8444, 8445, 8446]
 
+# The Pages screen lists the tools of your own account. true also lists tex-mcp and html-mcp
+# pages other accounts of this machine share with you, for which labdeck asks every port they
+# listen on.
+# shared_pages = false
+
 # Programs asked for numbers. Left out, they are looked for on PATH (agy and cloudflared
 # also in ~/.local/bin); an empty value means never.
 # nvidia_smi = "/usr/bin/nvidia-smi"

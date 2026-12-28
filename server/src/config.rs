@@ -49,6 +49,8 @@ pub struct Config {
     /// Ports of `public_host` that also come to this server, where tools are opened from outside
     /// instead of through a tunnel each. Empty: none.
     pub tool_ports: Vec<u16>,
+    /// Whether the ports of other accounts are asked for review pages shared with the user.
+    pub shared_pages: bool,
     /// `cloudflared`, started for an address outside when the owner asks for one.
     pub cloudflared: Option<PathBuf>,
     /// `xpra`, used to run X11 programs inside labdeck.
@@ -202,6 +204,8 @@ pub struct Settings {
     pub public_host: Option<String>,
     /// Ports of `public_host` that tools are opened at.
     pub tool_ports: Option<Vec<u16>>,
+    /// Whether review pages other accounts share with the user are listed; false unless set true.
+    pub shared_pages: Option<bool>,
     /// Programs asked for numbers; an empty value means never.
     pub nvidia_smi: Option<String>,
     pub getent: Option<String>,
@@ -352,6 +356,7 @@ pub fn build(given: Given, set: &Settings, home: &std::path::Path) -> Config {
         sunlight_site: sunlight_site(set.sunlight),
         leaves_sunlight: set.sunlight == Some(false),
         tool_ports: set.tool_ports.clone().unwrap_or_default(),
+        shared_pages: set.shared_pages.unwrap_or(false),
         public_host: public_host.as_deref().map(str::trim).filter(|name| !name.is_empty()).map(str::to_ascii_lowercase),
         gpu_wait: GPU_WAIT,
         // The system disk and the account's own; one on the file system of an earlier one is

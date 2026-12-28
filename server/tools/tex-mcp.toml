@@ -2,6 +2,7 @@
 name = "tex-mcp"
 kind = "paper"
 commands = ["tex-mcp", "tex-mcp-web", "tex-web"]
+modules = ["tex_mcp_web"]
 open = "/"
 
 [list]

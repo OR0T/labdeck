@@ -438,7 +438,7 @@ async fn the_relay_reaches_a_shared_page() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let app = spawn_app().await;
+    let app = common::spawn_app_with(|config| config.shared_pages = true).await;
     let signed = app.login().await;
     let other = unsafe { libc::getuid() } + 1;
     let proc_dir = app.proc_dir.path();
@@ -516,7 +516,10 @@ async fn another_accounts_datadeck_never_gets_the_users_token() {
     let account = tempfile::tempdir().unwrap();
     put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "OWNERSECRET", "port": mine, "pid": 1}).to_string());
     let home = account.path().to_path_buf();
-    let app = common::spawn_app_with(|config| config.account = home).await;
+    let app = common::spawn_app_with(|config| {
+        config.account = home;
+        config.shared_pages = true;
+    }).await;
     let signed = app.login().await;
     // Another account runs a program named datadeck on loopback; the user runs the real one.
     let (me, other) = (unsafe { libc::getuid() }, unsafe { libc::getuid() } + 1);
@@ -641,7 +644,10 @@ async fn a_name_made_for_another_accounts_port_does_not_reach_the_users_datadeck
     let account = tempfile::tempdir().unwrap();
     put(&account.path().join(".local/share/datadeck/session.json"), &json!({"token": "OWNERSECRET", "port": port, "pid": 1}).to_string());
     let home = account.path().to_path_buf();
-    let app = common::spawn_app_with(|config| config.account = home).await;
+    let app = common::spawn_app_with(|config| {
+        config.account = home;
+        config.shared_pages = true;
+    }).await;
     let signed = app.login().await;
     let (me, other) = (unsafe { libc::getuid() }, unsafe { libc::getuid() } + 1);
     let proc_dir = app.proc_dir.path();

@@ -154,6 +154,14 @@ export class Lab {
     this.server = undefined;
   }
 
+  /** Starts the server again with the setting that lists pages other accounts share. */
+  async listShared() {
+    mkdirSync(join(this.home, ".config/labdeck"), { recursive: true });
+    writeFileSync(join(this.home, ".config/labdeck/config.toml"), "shared_pages = true\n");
+    this.stopServer();
+    await this.start();
+  }
+
   setupCode(): string {
     const out = execFileSync(BINARY, ["setup-code", "--state-dir", join(this.dir, "state")], { encoding: "utf8" });
     return out.split("\n")[0].replace("Setup code: ", "").trim();
