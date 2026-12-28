@@ -102,7 +102,9 @@ export function Toolbar(props: ToolbarProps) {
       setDraftPath(path);
       setEditingPath(true);
     }
-  }, [pathEditTrigger, path]);
+    // Only when asked, not in every folder gone to after.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathEditTrigger]);
 
   useEffect(() => {
     if (editingPath) {
