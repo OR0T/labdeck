@@ -122,9 +122,13 @@ expect ACTIVE check 9010 0
 mv "$state/serve.pid" "$state/supervise.pid"
 printf 'labdeck\000supervise\000--port=9008\000' > "$proc/cmdline"
 expect 'running 9008' check 9010 0
+# The supervisor has reused a stale child's pid. Still try the matching role.
+cp "$state/supervise.pid" "$state/serve.pid"
+expect 'running 9008' check 9010 0
 ln -sfn "$dir/server" "$proc/exe"
 expect ACTIVE check 9010 0
-rm "$state/supervise.pid" "$dir/running-9008"
+expect ACTIVE start 9010 1010
+rm "$state/serve.pid" "$state/supervise.pid" "$dir/running-9008"
 
 expect 'start 1010 reader' check 9010 0
 expect CHANGED install 9010 1010

@@ -83,6 +83,7 @@ main() {
     fi
     if [ "$action" != check ] && [ "$action" != "$needed" ]; then finish CHANGED; fi
     [ "$(uname -s)" = Linux ] || finish OS
+    active=no
     for role in serve supervise; do
         file="$HOME/.local/share/labdeck/$role.pid"
         [ ! -L "$file" ] || finish UNKNOWN
@@ -92,11 +93,14 @@ main() {
         case "$pid" in ''|*[!0-9]*|0*|1) finish UNKNOWN ;; esac
         [ "$pid" -le 2147483647 ] 2>/dev/null || finish UNKNOWN
         if kill -0 "$pid" 2>/dev/null; then
+            # A reused child pid shouldn't hide a verifiable supervisor.
+            active=yes
             if [ "$needed" = start ]; then status_from_pid; fi
-            finish ACTIVE
+        elif [ -d "/proc/$pid" ]; then
+            finish UNKNOWN
         fi
-        [ ! -d "/proc/$pid" ] || finish UNKNOWN
     done
+    [ "$active" = no ] || finish ACTIVE
     [ "$uid" != 0 ] || finish ROOT
     check_port
     if [ -z "${LABDECK_TMUX:-}" ]; then LABDECK_TMUX=$(command -v tmux || true); fi
