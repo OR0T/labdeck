@@ -128,33 +128,44 @@ export function streamSearch(
 export function watchFolder(path: string, onChanged: () => void): () => void {
   const ctrl = new AbortController();
   const url = `/api/files/watch?path=${encodeURIComponent(path)}`;
-  (async () => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const watch = async (again: boolean) => {
     try {
       const resp = await fetch(url, {
         headers: withKey(),
         credentials: "same-origin",
         signal: ctrl.signal,
       });
-      if (!resp.ok || !resp.body) return;
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx: number;
-        while ((idx = buf.indexOf("\n\n")) !== -1) {
-          const frame = buf.slice(0, idx);
-          buf = buf.slice(idx + 2);
-          if (frame.split("\n").some((line) => line.startsWith("event:") && line.slice(6).trim() === "changed")) {
-            onChanged();
+      if (!resp.ok && resp.status < 500) return;
+      if (resp.ok && resp.body) {
+        // What changed while nobody watched is not told any more.
+        if (again) onChanged();
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx: number;
+          while ((idx = buf.indexOf("\n\n")) !== -1) {
+            const frame = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            if (frame.split("\n").some((line) => line.startsWith("event:") && line.slice(6).trim() === "changed")) {
+              onChanged();
+            }
           }
         }
       }
     } catch {
       // Aborted or disconnected
     }
-  })();
-  return () => ctrl.abort();
+    // The connection was lost: the server restarted, or the phone slept.
+    if (!ctrl.signal.aborted) timer = setTimeout(() => void watch(true), 3000);
+  };
+  void watch(false);
+  return () => {
+    ctrl.abort();
+    clearTimeout(timer);
+  };
 }

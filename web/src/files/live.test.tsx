@@ -1,6 +1,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { strings } from "../strings";
+import { watchFolder } from "./api";
 import { fakeServer, fakeUploads, file, folder, names, openFiles, pickUploads, press, row } from "./testServer";
 
 const t = strings.files;
@@ -83,6 +84,27 @@ it("shows what changed in the folder while the page was hidden", async () => {
   document.dispatchEvent(new Event("visibilitychange"));
   await tick(250);
   expect(names()).toEqual(["a.txt", "b.txt"]);
+});
+
+it("watches the folder again after the connection was lost, and looks at once", async () => {
+  vi.useFakeTimers();
+  const ask = vi.fn(async () => new Response(new ReadableStream({ start: (c) => c.close() })));
+  vi.stubGlobal("fetch", ask);
+  const changed = vi.fn();
+  const stop = watchFolder("/w", changed);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(changed).not.toHaveBeenCalled();
+  ask.mockRejectedValueOnce(new TypeError("offline"));
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(changed).not.toHaveBeenCalled();
+  ask.mockResolvedValueOnce(new Response(new ReadableStream()));
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(ask).toHaveBeenCalledTimes(3);
+  expect(changed).toHaveBeenCalledTimes(1);
+  stop();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(ask).toHaveBeenCalledTimes(3);
 });
 
 it("keeps the list on the screen when looking again finds no server", async () => {
