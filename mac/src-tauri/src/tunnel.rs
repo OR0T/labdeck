@@ -1202,20 +1202,24 @@ mod tests {
     #[test]
     fn disconnecting_while_it_waits_to_try_again_is_shown() {
         let tunnel = failing();
+        let port = tunnel.snapshot().remote_port;
         tunnel.disconnect();
         let now = wait_for(&tunnel, |now| now.status == TunnelStatus::Idle);
         assert_eq!((now.host.as_deref(), now.last_error), (Some("labdeck-test.invalid"), None));
+        assert_eq!((now.remote_port, now.local_port), (port, None));
         tunnel.shutdown();
     }
 
     #[test]
     fn reconnecting_after_disconnecting_connects_again() {
         let tunnel = failing();
+        let port = tunnel.snapshot().remote_port;
         tunnel.disconnect();
         wait_for(&tunnel, |now| now.status == TunnelStatus::Idle);
         tunnel.reconnect();
         let now = wait_for(&tunnel, |now| now.status != TunnelStatus::Idle);
         assert_eq!(now.host.as_deref(), Some("labdeck-test.invalid"));
+        assert_eq!(now.remote_port, port);
         tunnel.shutdown();
     }
 
