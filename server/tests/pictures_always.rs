@@ -615,7 +615,12 @@ async fn a_pane_is_asked_once_however_often_it_is_opened() {
     let pane = start_fake(&tmux, &fake, "claude", "never");
     let app = app_on(&tmux).await;
     eventually("the session has a reader", Duration::from_secs(3), || control_clients(&tmux) == 1).await;
-    for _ in 0..4 {
+    // Not for so long that the second try comes, which a page that still looks gets.
+    let began = Instant::now();
+    for n in 0..4 {
+        if n > 1 && began.elapsed() > labdeck::tmux::control::RETRY_PAUSE / 2 {
+            break;
+        }
         let mut ws = open(&app, &pane, "native").await;
         next_text(&mut ws, "reset", Duration::from_secs(2)).await;
         tokio::time::sleep(Duration::from_millis(400)).await;
