@@ -186,13 +186,23 @@ struct Attach {
     name: String,
 }
 
+/// A name on disk holds 255 bytes, and an attachment's has the time and a tag before it.
+const CLEAN_NAME_MAX: usize = 200;
+
 /// Keeps letters (Hangul included), digits, dots, dashes and underscores.
 fn clean_name(name: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or("");
     let cleaned: String =
-        base.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).take(100).collect();
+        base.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
     let cleaned = cleaned.trim_start_matches('.');
-    if cleaned.is_empty() { "file".to_string() } else { cleaned.to_string() }
+    if cleaned.is_empty() {
+        return "file".to_string();
+    }
+    if cleaned.len() <= CLEAN_NAME_MAX {
+        return cleaned.to_string();
+    }
+    let extension = cleaned.rfind('.').map(|at| &cleaned[at..]).filter(|e| e.len() <= 20).unwrap_or("");
+    format!("{}{extension}", &cleaned[..cleaned.floor_char_boundary(CLEAN_NAME_MAX - extension.len())])
 }
 
 fn attachments_dir(state_dir: &Path) -> PathBuf {

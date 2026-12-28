@@ -203,6 +203,8 @@ export function LineViewer({ path, opened, start, at: place, render, header, onP
   // Follow: the last line is read again, with what came after it.
   const seen = useSeen();
   const missed = useRef(false);
+  /** What following said when it failed last: gone again with the first answer. */
+  const failed = useRef("");
   useEffect(() => {
     if (!follow || !ready) return;
     if (!seen) {
@@ -224,6 +226,7 @@ export function LineViewer({ path, opened, start, at: place, render, header, onP
         const again = !filter && last;
         const page = await lines({ at: again ? last.o : window.to }, filter);
         if (mine !== generation.current) return;
+        setError((shown) => (shown === failed.current ? "" : shown));
         if (page.id !== opened.id && !opened.gz) setNote(t.anew);
         if (page.size < size || page.id !== opened.id || (again && rewritten(last, page))) {
           anew(page.id);
@@ -233,7 +236,8 @@ export function LineViewer({ path, opened, start, at: place, render, header, onP
           show(append(window, page), page);
         }
       } catch (e) {
-        if (mine === generation.current) setError((e as Error).message);
+        failed.current = (e as Error).message;
+        if (mine === generation.current) setError(failed.current);
       } finally {
         if (mine === generation.current) loading.current = false;
       }

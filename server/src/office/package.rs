@@ -140,6 +140,15 @@ impl Package {
         self.xml(name)?.ok_or(Refused::Broken)
     }
 
+    /// The part the file opens with: the one of the `usual` name, else the one the package names.
+    pub fn main(&mut self, usual: &str) -> Result<String, Refused> {
+        if self.has(usual) {
+            return Ok(usual.to_string());
+        }
+        let named = self.rels("")?.values().find(|r| r.kind == "officeDocument" && !r.external).map(|r| r.target.clone());
+        named.ok_or(Refused::Broken)
+    }
+
     /// The relationships of a part, their targets made into names of entries, gathered once.
     pub fn rels(&mut self, part: &str) -> Result<Rc<Rels>, Refused> {
         if let Some(rels) = self.rels.get(part) {

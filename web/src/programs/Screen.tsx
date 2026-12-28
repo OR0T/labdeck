@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useFront } from "../shell/seen";
+import { copyText } from "../session/copy";
 import { addTaker, settleKeyboard, typesUnasked } from "../session/keyboard";
 import { strings } from "../strings";
 import { isDarkTheme, THEME_CHANGED } from "../theme";
@@ -145,8 +146,7 @@ export function Screen({ workspace, on, shown, off, empty, strip, children }: Pr
   }
 
   async function copyFromX11() {
-    if (!clipFromX11) return;
-    await navigator.clipboard?.writeText(clipFromX11).catch(() => {});
+    if (!clipFromX11 || !(await copyText(clipFromX11))) return;
     setClipCopied(true);
     setTimeout(() => setClipCopied(false), 1500);
   }

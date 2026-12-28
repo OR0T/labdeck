@@ -180,3 +180,18 @@ it("saves at once when the page is being left", async () => {
   expect(saves).toHaveLength(1);
   expect(kept).toEqual([true]);
 });
+
+it("goes on trying to save after it was closed while the server was away", async () => {
+  book.add("1", stroke(0.2));
+  fail = new Error("offline");
+  void book.flush(true);
+  book.dispose();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(saves).toHaveLength(0);
+  fail = null;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(saves).toHaveLength(1);
+  expect(saves[0].pages["1"]).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(saves).toHaveLength(1);
+});

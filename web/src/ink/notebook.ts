@@ -24,6 +24,7 @@ interface Step {
 
 /** How long writing without a pause may go unsaved. */
 const SAVE_AT_LATEST_MS = 3000;
+const RETRY_AFTER_MS = 5000;
 
 /**
  * What was changed here since `base`, done again on `theirs`: strokes added here are put
@@ -65,6 +66,7 @@ export class Notebook {
   private undone: Step[] = [];
   private listeners = new Set<() => void>();
   private disposed = false;
+  private retries = 120;
 
   constructor(private io: NotesIo) {}
 
@@ -153,6 +155,7 @@ export class Notebook {
         this.dirty = true;
         this.saving = false;
         this.say("failed");
+        this.later();
         return;
       }
       // Another device wrote first. Its notes are taken, with what was written here since
@@ -170,6 +173,7 @@ export class Notebook {
         this.dirty = true;
         this.saving = false;
         this.say("failed");
+        this.later();
         return;
       }
     }
@@ -197,6 +201,11 @@ export class Notebook {
     } catch {
       // the next save will tell
     }
+  }
+
+  /** Closed, nobody is left to press the button for it: tried again by itself, for ten minutes. */
+  private later() {
+    if (this.disposed && this.retries-- > 0) this.timer = setTimeout(() => void this.flush(), RETRY_AFTER_MS);
   }
 
   dispose() {

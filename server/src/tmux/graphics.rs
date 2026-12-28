@@ -466,14 +466,19 @@ impl Kept {
     /// Takes the picture commands out of one pane's output, as tmux client `client` read it;
     /// see `Graphics::feed`.
     pub fn feed(&self, pane: &PaneId, client: u64, data: Vec<u8>) -> (Vec<u8>, Vec<Found>) {
+        // A stopped client still draining its buffer must not disturb the newer one.
+        self.feed_unless_newer(pane, client, data).unwrap_or_default()
+    }
+
+    /// The same, but gives the output back when a newer client reads the pane.
+    pub fn feed_unless_newer(&self, pane: &PaneId, client: u64, data: Vec<u8>) -> Result<(Vec<u8>, Vec<Found>), Vec<u8>> {
         let mut panes = self.panes.lock().unwrap_or_else(|p| p.into_inner());
         if !panes.contains_key(pane) && memchr::memchr(0x1b, &data).is_none() {
-            return (data, Vec::new());
+            return Ok((data, Vec::new()));
         }
         let entry = panes.entry(pane.clone()).or_default();
         if client < entry.client {
-            // A stopped client still draining its buffer must not disturb the newer one.
-            return (Vec::new(), Vec::new());
+            return Err(data);
         }
         if client > entry.client {
             // Another client reads from where the pane is now, not from where the last one stopped.
@@ -484,12 +489,12 @@ impl Kept {
         // Every pane's output comes through here, read or not: the other panes are looked at only
         // when this one sent a picture.
         if fed.1.is_empty() {
-            return fed;
+            return Ok(fed);
         }
         let stamp = panes.values().map(|p| p.stamp).max().unwrap_or(0) + 1;
         panes.get_mut(pane).expect("entered above").stamp = stamp;
         if !fed.1.iter().any(|found| matches!(found, Found::Image(_))) {
-            return fed;
+            return Ok(fed);
         }
         loop {
             let bytes: usize = panes.values().map(|p| p.graphics.bytes()).sum();
@@ -502,7 +507,14 @@ impl Kept {
             // Its pictures only: a command it is in the middle of is still read as one.
             oldest.graphics.drop_pictures();
         }
-        fed
+        Ok(fed)
+    }
+
+    /// This tmux client reads no more: any other that reads its panes keeps their pictures now.
+    pub fn left(&self, client: u64) {
+        for pane in self.panes.lock().unwrap_or_else(|p| p.into_inner()).values_mut().filter(|p| p.client == client) {
+            pane.client = 0;
+        }
     }
 
     pub fn images(&self, pane: &PaneId) -> Vec<Arc<Image>> {

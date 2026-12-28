@@ -57,6 +57,22 @@ fn colored(value: Option<&str>) -> Option<String> {
     color::hex(value).map(|c| color::css(c, 1.0))
 }
 
+/// The name `numeral` has for a kind of number.
+fn numbered(format: Option<&str>) -> &'static str {
+    match format {
+        Some("CIRCLED_DIGIT") => "decimalEnclosedCircle",
+        Some("ROMAN_CAPITAL") => "upperRoman",
+        Some("ROMAN_SMALL") => "lowerRoman",
+        Some("LATIN_CAPITAL") => "upperLetter",
+        Some("LATIN_SMALL") => "lowerLetter",
+        Some("HANGUL_SYLLABLE") => "ganada",
+        Some("HANGUL_JAMO") => "chosung",
+        _ => "decimal",
+    }
+}
+
+const SHAPES: [&str; 9] = ["rect", "ellipse", "polygon", "container", "arc", "curve", "line", "connectLine", "textart"];
+
 impl Reader {
     fn new(budget: Budget) -> Reader {
         Reader {
@@ -190,16 +206,7 @@ impl Reader {
         }
         let mut label = levels.get(&level)?.2.clone();
         for l in 0..=level {
-            let format = match levels.get(&l).map(|l| l.1.as_str()) {
-                Some("CIRCLED_DIGIT") => "decimalEnclosedCircle",
-                Some("ROMAN_CAPITAL") => "upperRoman",
-                Some("ROMAN_SMALL") => "lowerRoman",
-                Some("LATIN_CAPITAL") => "upperLetter",
-                Some("LATIN_SMALL") => "lowerLetter",
-                Some("HANGUL_SYLLABLE") => "ganada",
-                Some("HANGUL_JAMO") => "chosung",
-                _ => "decimal",
-            };
+            let format = numbered(levels.get(&l).map(|l| l.1.as_str()));
             label = label.replacen(&format!("^{}", l + 1), &numeral(counts.get(l).copied().unwrap_or(1), format), 1);
         }
         Some(label)
@@ -267,7 +274,33 @@ impl Reader {
         out.append(&mut after);
     }
 
+    /// One thing in a run, with the caption it has.
     fn item(&mut self, node: &Node, chars: &CharShape, runs: &mut Vec<Value>, after: &mut Vec<Value>, depth: usize) {
+        let caption = node.child("caption");
+        let list = caption.and_then(|c| c.child("subList"));
+        let above = caption.is_some_and(|c| c.attr("side") == Some("TOP"));
+        if let Some(list) = list.filter(|_| above) {
+            self.paragraphs(list, after, depth + 1);
+        }
+        self.thing(node, chars, runs, after, depth);
+        if let Some(list) = list.filter(|_| !above) {
+            self.paragraphs(list, after, depth + 1);
+        }
+    }
+
+    /// The text and the pictures in a drawn shape; a group has several.
+    fn shape(&mut self, node: &Node, chars: &CharShape, runs: &mut Vec<Value>, after: &mut Vec<Value>, depth: usize) {
+        for kid in node.elements() {
+            match kid.name.as_str() {
+                "subList" => self.paragraphs(kid, after, depth + 1),
+                "pic" => self.item(kid, chars, runs, after, depth),
+                name if name == "drawText" || SHAPES.contains(&name) => self.shape(kid, chars, runs, after, depth),
+                _ => {}
+            }
+        }
+    }
+
+    fn thing(&mut self, node: &Node, chars: &CharShape, runs: &mut Vec<Value>, after: &mut Vec<Value>, depth: usize) {
         let text = |t: &str| {
             let mut run = chars.run.clone();
             run.insert("k".into(), "text".into());
@@ -332,6 +365,13 @@ impl Reader {
                             self.notes.push(with(note, "blocks", blocks));
                             self.budget.put(runs, json!({"k": "note", "n": n}));
                         }
+                        // The number in a caption. A note's is shown with the note, a page's nowhere.
+                        "autoNum" if matches!(ctrl.attr("numType"), Some("TABLE" | "PICTURE" | "EQUATION")) => {
+                            let format = ctrl.child("autoNumFormat");
+                            let written = |key: &str| format.and_then(|f| f.attr(key)).unwrap_or("");
+                            let n = numeral(ctrl.num("num").unwrap_or(1.0) as u64, numbered(format.and_then(|f| f.attr("type"))));
+                            self.budget.put(runs, text(&format!("{}{n}{}", written("prefixChar"), written("suffixChar"))));
+                        }
                         _ => {}
                     }
                 }
@@ -342,12 +382,10 @@ impl Reader {
             "ole" | "video" => {
                 self.budget.put(runs, json!({"k": "mark", "label": "object"}));
             }
-            "rect" | "ellipse" | "polygon" | "container" | "arc" | "curve" | "line" | "connectLine" | "textart" => {
-                let before = after.len();
-                if let Some(list) = node.find("subList") {
-                    self.paragraphs(list, after, depth + 1);
-                }
-                if after.len() == before {
+            name if SHAPES.contains(&name) => {
+                let before = (runs.len(), after.len());
+                self.shape(node, chars, runs, after, depth);
+                if (runs.len(), after.len()) == before {
                     self.budget.put(runs, json!({"k": "mark", "label": "drawing"}));
                 }
             }

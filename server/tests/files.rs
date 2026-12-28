@@ -359,6 +359,19 @@ async fn attach_stores_under_the_state_folder_with_a_clean_name() {
 }
 
 #[tokio::test]
+async fn a_file_with_a_long_hangul_name_is_attached_and_keeps_its_extension() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    // 84 syllables and the extension: 256 bytes, which a Mac or an iPhone allows, with the time before it too long here.
+    let encoded = encode(Path::new(&format!("{}.png", "가".repeat(84))));
+    let response = client.post(app.url(&format!("/api/files/attach?name={encoded}"))).body("PNG").send().await.unwrap();
+    assert_eq!(response.status(), 201);
+    let path = response.json::<Value>().await.unwrap()["path"].as_str().unwrap().to_string();
+    assert!(path.contains("-가가가") && path.ends_with("가.png"), "{path}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "PNG");
+}
+
+#[tokio::test]
 async fn attachments_older_than_thirty_days_are_removed() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("attachments");
@@ -399,4 +412,26 @@ async fn put_into_a_folder_that_cannot_be_written_says_so() {
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(refused.status(), 403);
     assert_eq!(refused.json::<Value>().await.unwrap()["message"], "이 폴더에 쓸 권한이 없습니다.");
+}
+
+#[tokio::test]
+async fn an_edited_file_stays_in_its_group() {
+    use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared.txt");
+    std::fs::write(&path, "one").unwrap();
+    let own = std::fs::metadata(&path).unwrap().gid();
+    // Needs an account that is in two groups.
+    let mut groups = [0 as libc::gid_t; 256];
+    let count = unsafe { libc::getgroups(256, groups.as_mut_ptr()) }.max(0) as usize;
+    let Some(lab) = groups[..count].iter().copied().find(|g| *g != own) else { return };
+    chown(&path, None, Some(lab)).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
+    let url = format!("{}&overwrite=1&edit=1", content_url(&app, &path));
+    let saved = client.put(&url).body("two").send().await.unwrap();
+    assert_eq!(saved.status(), 201);
+    let meta = std::fs::metadata(&path).unwrap();
+    assert_eq!((std::fs::read_to_string(&path).unwrap().as_str(), meta.gid(), meta.mode() & 0o7777), ("two", lab, 0o660));
 }
