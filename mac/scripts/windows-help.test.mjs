@@ -69,6 +69,20 @@ test("first-use searches lead to the SSH, port and login instructions, including
   }
 });
 
+test("Codex help covers program-first use, switching agents and starting from a shell", () => {
+  const { search, visible } = guide();
+  for (const [query, steps] of [
+    ["프로그램 코덱스", /새 작업 공간[\s\S]*툴 창[\s\S]*에이전트[\s\S]*Codex 시작[\s\S]*멈춤/],
+    ["AI 변경", /변경[\s\S]*프로그램[\s\S]*이전 AI의 대화/],
+    ["tmux Codex", /새 세션[\s\S]*codex[\s\S]*대화[\s\S]*터미널/],
+  ]) {
+    search(query);
+    assert.equal(visible().length, 1, query);
+    assert.match(visible()[0].textContent, steps, query);
+  }
+  assert.doesNotMatch(html, /Claude Code용입니다/);
+});
+
 test("print restores search results and Esc restores expanded topics outside IME composition", () => {
   const { search, visible, items, events } = guide();
   items[2].open = true;
