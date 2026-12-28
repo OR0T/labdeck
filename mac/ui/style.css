@@ -357,3 +357,62 @@ code {
 .hidden {
   display: none !important;
 }
+
+body:not(.windows) .win-only, .windows .advanced summary, .windows [hidden] {
+  display: none;
+}
+
+.windows {
+  font: 14px/1.6 "Segoe UI", "Malgun Gothic", sans-serif;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.windows .shell { max-width: 690px; padding-top: clamp(18px, 5vh, 60px); gap: 16px; }
+.windows .brand { flex-wrap: wrap; }
+.windows h1 { font-size: 21px; }
+.windows .brand-text { min-width: 170px; }
+.windows .section-head h2 { color: var(--text); font-size: 15px; }
+.windows .card { padding: 18px 20px; border-radius: 18px; box-shadow: 0 3px 12px #00000006; }
+.windows .btn { min-height: 36px; border-radius: 10px; font-size: 13px; font-weight: 600; }
+.windows .btn-primary { background: #07665d; min-width: 96px; }
+.windows .btn-primary:hover { background: #045249; }
+.windows .btn:disabled { opacity: .55; cursor: default; }
+.windows .host-list { max-height: 190px; gap: 2px; }
+.windows .host-item { border-color: transparent; padding: 9px 12px; border-radius: 11px; }
+.windows .host-item.active { background: var(--accent-soft); }
+.windows .host-item.active .host-badge::before { content: "✓ "; }
+.windows .host-badge { color: var(--ok-text); }
+.windows .host-alias { font-family: inherit; font-size: 14px; }
+.windows .manual-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(214px, .8fr); gap: 14px; }
+.windows .manual-form > :is(.note, .check-block, .form-actions) { grid-column: 1 / -1; }
+.windows .field input { min-height: 38px; font-size: 14px; }
+.windows .field span, .windows .note, .windows .subtitle { font-size: 13px; }
+.windows .note { margin: 0; color: var(--muted); }
+.windows .advanced[open] { display: flex; gap: 8px; align-items: end; }
+.windows .advanced::details-content { display: contents; }
+.windows .advanced .btn { white-space: nowrap; }
+.windows .advanced .field { flex: 1; min-width: 0; }
+.windows .form-actions { gap: 10px; }
+.windows .check-block { padding: 13px 15px; border-radius: 12px; background: var(--bg); }
+.windows .check-block[data-state="error"] { background: var(--err-bg); color: var(--err-text); }
+.windows .check-block[data-state="ready"] { background: var(--ok-bg); color: var(--ok-text); }
+.windows .check-block[data-state="offer"] { background: var(--accent-soft); }
+.windows #check-result { white-space: pre-line; }
+.windows .check-block .btn { margin-top: 12px; }
+.windows .check-block[data-state="busy"] #check-result::before {
+  content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 8px;
+  border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .windows .check-block[data-state="busy"] #check-result::before { animation: checking 1s linear infinite; }
+  @keyframes checking { to { transform: rotate(360deg); } }
+}
+.windows .error-box { max-height: 160px; font: inherit; }
+.windows button:focus-visible, .windows input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 540px) {
+  .windows .manual-form { grid-template-columns: minmax(0, 1fr); gap: 11px; }
+  .windows .shell { padding: 16px 12px; gap: 10px; }
+  .windows .card { padding: 13px; }
+  .windows .brand { gap: 8px; }
+  .windows .host-list { max-height: 145px; }
+}
