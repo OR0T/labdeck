@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { strings } from "../strings";
 import { watchFolder } from "./api";
 import { FilePreviewBody } from "./FilePreviewBody";
+import { sortEntries } from "./format";
 import { QuickLook } from "./QuickLook";
 import { fakeServer, fakeUploads, file, folder, names, openFiles, pickUploads, press, row } from "./testServer";
 
@@ -300,4 +301,16 @@ it("says so when the connection breaks in the middle of a file", async () => {
     url.startsWith("/api/files/content") ? new Response(new ReadableStream({ pull: (c) => c.error(new TypeError("network")) }), { headers: { "content-type": "text/plain" } }) : undefined;
   render(<FilePreviewBody path="/w/broken.md" zoom={1} onZoom={() => undefined} />);
   expect((await screen.findByRole("alert")).textContent).toBe(t.unreachable);
+});
+
+it("sorts a folder of very many files without making the page wait", () => {
+  const many = Array.from({ length: 20_000 }, (_, n) => file(`run_${(n * 7919) % 20_000}_result.log`));
+  const plain = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const time = (work: () => unknown) => {
+    const from = performance.now();
+    work();
+    return performance.now() - from;
+  };
+  const least = time(() => [...many].sort((a, b) => plain.compare(a.name, b.name)));
+  expect(time(() => sortEntries(many, "name", "asc"))).toBeLessThan(least * 5);
 });
