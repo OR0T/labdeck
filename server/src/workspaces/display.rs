@@ -15,6 +15,7 @@ pub enum Phase {
     Starting,
     On,
     Failed,
+    Taken,
     Off,
 }
 
@@ -86,11 +87,15 @@ impl Display {
         let state = match now.phase {
             Phase::Starting => "starting",
             Phase::On => "on",
-            Phase::Failed => "failed",
+            Phase::Taken | Phase::Failed => "failed",
             Phase::Off => "off",
         };
         let why = now.why.clone().or_else(|| (stale && now.phase == Phase::On).then(|| "지금 터미널은 이 화면이 켜지기 전에 시작했습니다. 새 터미널을 여세요.".to_string()));
-        json!({"state": state, "number": number, "why": why})
+        let mut report = json!({"state": state, "number": number, "why": why});
+        if now.phase == Phase::Taken {
+            report["needs_terminal"] = json!(true);
+        }
+        report
     }
 
     /// Takes the display for a start. False when it is on or starting already.
@@ -108,6 +113,10 @@ impl Display {
 
     pub fn failed(&self, why: String) {
         self.set(Phase::Failed, Some(why));
+    }
+
+    pub fn taken(&self, why: String) {
+        self.set(Phase::Taken, Some(why));
     }
 
     /// Starts the session; `begin` was called before. No page is let in before `on`.
@@ -172,4 +181,18 @@ impl Display {
         }
         stopped
     }
+}
+
+#[test]
+fn only_a_lost_display_number_requires_a_new_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let display = Display::new(dir.path().into(), Arc::default());
+    display.taken("taken".into());
+    let lost = display.report(Some(250), false);
+    assert_eq!(lost["state"], "failed");
+    assert_eq!(lost["needs_terminal"], true);
+    assert!(display.begin());
+    assert!(display.report(Some(251), false).get("needs_terminal").is_none());
+    display.failed("other failure".into());
+    assert!(display.report(Some(251), false).get("needs_terminal").is_none());
 }

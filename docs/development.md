@@ -19,6 +19,10 @@ For the optional Codex integration test on Linux, run
 `LABDECK_TEST_CODEX="$(command -v codex)" cargo test -p labdeck --test codex_cli -- --ignored`.
 It starts the actual CLI in a private tmux server with a temporary home and a loopback Responses fixture. It needs neither a login nor paid inference. Run `npx playwright test --project=phone --project=tablet e2e/codex.spec.ts` in `web` for synthetic UI coverage.
 
+To check a switch from a test Claude process to the npm Codex CLI, build the server and the web app first. From `web` on Linux, run
+`LABDECK_TEST_CODEX="$(command -v codex)" npx playwright test e2e/codex-workspace.spec.ts --project=tablet --workers=1`.
+The test checks that the terminal and its running process survive the switch, then exchanges English and Korean messages with a loopback fixture. Use an isolated test environment with no external network access. The test uses a temporary CLI home and reads the actual process table for its own panes.
+
 ## Performance measurements
 
 Benchmarks and instructions for repeating them are in [`docs/perf/`](perf/).

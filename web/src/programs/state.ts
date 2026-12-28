@@ -4,6 +4,9 @@ import type { Workspace } from "./types";
 
 const t = strings.programs;
 
+const agentNames: Record<string, string> = { ...strings.agentName, agy: "Antigravity" };
+export const agentName = (kind: string) => agentNames[kind] ?? kind;
+
 export type Tab = "terminal" | "tool" | "agent";
 
 /** The terminal and the programs stand beside each other from this width of the screen's own frame. */
@@ -19,11 +22,15 @@ export function leftWidth(ratio: number, width: number): number {
 }
 
 /** Where tmux has the terminal or the agent now. */
-export function placeIn(snapshot: Snapshot | null, place: { window: string; pane: string } | null): { window: TmuxWindow; pane: Pane } | null {
+export function placeIn(snapshot: Snapshot | null, place: Workspace["terminal"] | Workspace["agent"]): { window: TmuxWindow; pane: Pane } | null {
   if (!place) return null;
   for (const session of snapshot?.sessions ?? []) {
+    if (session.id !== place.session) continue;
     const window = session.windows.find((window) => window.id === place.window);
-    const pane = window?.panes.find((pane) => pane.id === place.pane) ?? window?.panes[0];
+    // A split window may outlive an agent. Never inherit another pane's chat or alerts.
+    const exact = window?.panes.find((pane) => pane.id === place.pane);
+    if ("kind" in place && (!exact || (exact.agent && exact.agent.kind !== place.kind))) return null;
+    const pane = exact ?? window?.panes[0];
     if (window && pane) return { window, pane };
   }
   return null;
@@ -35,7 +42,7 @@ export function contents(workspace: Workspace, snapshot: Snapshot | null): Recor
   return {
     terminal: workspace.terminal ? `${placeIn(snapshot, workspace.terminal)?.window.activity ?? ""}` : "closed",
     tool: workspace.windows.map((window) => window.wid).sort((a, b) => a - b).join(" "),
-    // Claude's state says when it has something for the owner; of others only the output is known.
+    // Prefer a known agent state. Terminal-only providers expose just activity.
     agent: workspace.agent ? `${workspace.agent.alive} ${agent?.pane.agent?.state ?? agent?.window.activity ?? ""}` : "none",
   };
 }
@@ -63,7 +70,7 @@ export function agentState(workspace: Workspace, snapshot: Snapshot | null): str
   if (!agent) return "";
   const state = placeIn(snapshot, agent)?.pane.agent?.state;
   const how = !agent.alive ? t.agentOver : control.paused ? t.agentPaused : state ? strings.state[state] : t.agentRunning;
-  return `${agent.kind} · ${how}`;
+  return `${agentName(agent.kind)} · ${how}`;
 }
 
 /** The names of the programs that have windows open, each once. */

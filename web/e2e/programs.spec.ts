@@ -280,7 +280,7 @@ test.describe("on a wide screen with a mouse", () => {
         const workspace = await make(lab, page);
         await page.getByRole("tab", { name: "에이전트" }).click();
         await expect(page.getByTestId("agent-strip")).toHaveCount(0);
-        await page.getByRole("button", { name: "claude 시작" }).click();
+        await page.getByRole("button", { name: "Claude 시작" }).click();
         await expect(page.getByTestId("agent").locator(".term")).toBeVisible({ timeout: 60_000 });
         const strip = page.getByTestId("agent-strip");
         await expect(strip).toContainText("조작하지 않고 있습니다", { timeout: 60_000 });
@@ -308,7 +308,7 @@ test.describe("on a wide screen with a mouse", () => {
 
         // It ends by itself: its last words stay, and it can be started again or put away.
         lab.tmux("send-keys", "-t", (await agent()).pane, "q");
-        await expect(page.getByTestId("agent")).toContainText("claude가 끝났습니다", { timeout: 20_000 });
+        await expect(page.getByTestId("agent")).toContainText("Claude가 끝났습니다", { timeout: 20_000 });
         await expect(strip).toHaveCount(0);
         await page.getByTestId("agent").getByRole("button", { name: "끝내기" }).click();
         await page.getByRole("dialog").getByRole("button", { name: "끝내기" }).click();

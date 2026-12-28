@@ -599,6 +599,221 @@ async fn a_terminal_keeps_its_display_when_others_attach_and_typing_there_is_not
     p.close(id(&made)).await;
 }
 
+/// Each server learns PATH once. Serialize just that step so the agent tests
+/// can run in parallel without finding one another's fake CLIs.
+async fn with_agents(bin: &Path, folder: Option<&Path>) -> (Programs, Value) {
+    static PATH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = PATH_LOCK.lock().await;
+    let path = std::env::var("PATH").unwrap();
+    let fake = format!("{}:{path}", bin.display());
+    std::env::set_var("PATH", &fake);
+    let p = Programs::start().await;
+    // A later new-window can get PATH from its tmux client, after the process
+    // PATH below has been restored. Pin the fixture in every shell it opens.
+    let bin = labdeck::workspaces::shell::quote(bin.to_str().unwrap());
+    let shell = format!("export PATH={bin}:\"$PATH\"; exec /bin/sh -i");
+    p.tmux.run(&["set-option", "-g", "default-command", &shell]);
+    let made = p.make_on().await;
+    p.on(id(&made), "agent", json!({"kind": "claude", "folder": folder})).await;
+    std::env::set_var("PATH", path);
+    (p, made)
+}
+
+#[tokio::test]
+async fn a_failed_switch_keeps_the_confirmed_agent_and_removes_only_the_provisional_pane() {
+    use labdeck::workspaces::{agent::Kind, shell::quote, start_agent};
+    let bin = tempfile::tempdir().unwrap();
+    write_exec(bin.path(), "claude", "#!/bin/sh\ntouch \"$LABDECK_WORKSPACE/ready\"\nread -r reply\n");
+    write_exec(bin.path(), "codex", r#"#!/bin/sh
+echo $$ > "$LABDECK_WORKSPACE/started"
+if [ -e "$LABDECK_WORKSPACE/fail" ]; then exit 42; fi
+read -r reply
+"#);
+    let (p, made) = with_agents(bin.path(), None).await;
+    let id = id(&made);
+    let folder = p.folder(id);
+    let old = p.until(id, |w| w["agent"]["alive"] == true && folder.join("ready").exists()).await;
+    let pane = old["agent"]["pane"].as_str().unwrap();
+    let expected = old["agent"]["version"].as_str().unwrap();
+    p.tmux.run(&["split-window", "-d", "-t", pane, "/bin/sh"]);
+    let panes = || p.tmux.run(&["list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{@labdeck_part}"]);
+    let before = panes();
+    let record = || std::fs::read(folder.join("workspace.json")).unwrap();
+    let saved = record();
+    let unchanged = async || {
+        let now = &p.overview().await["workspaces"][0];
+        assert_eq!(now["agent"], old["agent"]);
+        assert_eq!(now["terminal"], old["terminal"]);
+        assert_eq!(now["display"]["number"], old["display"]["number"]);
+        assert_eq!(panes(), before);
+        assert_eq!(record(), saved);
+    };
+    let switch = json!({"kind": "codex", "replace": true, "expected": expected});
+    let started = folder.join("started");
+    let exited = async || {
+        let pid: u32 = std::fs::read_to_string(&started).unwrap().trim().parse().unwrap();
+        wait_until("the provisional CLI exited", || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| !stat.contains("(codex)") || stat.contains(") Z "))
+        }).await;
+        std::fs::remove_file(&started).unwrap();
+    };
+    std::fs::write(folder.join("fail"), "").unwrap();
+    assert_eq!(p.refused(id, "agent", switch.clone()).await, (409, "agent_start_failed".into()));
+    assert!(started.exists(), "the failing CLI actually ran");
+    unchanged().await;
+    std::fs::remove_file(folder.join("fail")).unwrap();
+    exited().await;
+
+    // Block the atomic write even when the test runs as root.
+    std::fs::create_dir(folder.join("workspace.tmp")).unwrap();
+    assert_eq!(p.refused(id, "agent", switch).await.0, 500);
+    assert!(started.exists());
+    unchanged().await;
+    std::fs::remove_dir(folder.join("workspace.tmp")).unwrap();
+    exited().await;
+
+    // Only this call goes through the shim. All other commands, including
+    // cleanup, still go to the private, real tmux server.
+    let mut state = p.app.state.clone();
+    let workspace = state.workspaces.get(id).unwrap();
+    let tmux = quote(common::tmux_bin().to_str().unwrap());
+    let retire = format!("kill-pane -t {pane}");
+    for (fail, launched) in [("@labdeck_part starting", false), ("Enter", false), ("@labdeck_part agent", true), (retire.as_str(), true)] {
+        let shim = format!("#!/bin/sh\ncase \" $* \" in *\" {fail} \"*) exit 71;; esac\nexec {tmux} \"$@\"\n");
+        state.tmux.bin = write_exec(bin.path(), "tmux-fault", &shim);
+        let error = start_agent(&state, &workspace, Kind::Codex, None, Some(expected.into()), true).await.unwrap_err();
+        assert_eq!(error.status.as_u16(), 500, "{fail}: {error:?}");
+        assert_eq!(started.exists(), launched, "{fail}");
+        unchanged().await;
+        if launched {
+            exited().await;
+        }
+    }
+    // Hold promotion until the old CLI has returned to its prompt. The
+    // switch must now be refused even though the new CLI started successfully.
+    let gate = folder.join("promoting");
+    let shim = format!(r#"#!/bin/sh
+case " $* " in *" @labdeck_part agent "*)
+  touch {}
+  timeout 20 {tmux} -L {} wait-for proceed || exit 72;;
+esac
+exec {tmux} "$@"
+"#, quote(gate.to_str().unwrap()), p.tmux.socket);
+    state.tmux.bin = write_exec(bin.path(), "tmux-fault", &shim);
+    let attempt = start_agent(&state, &workspace, Kind::Codex, None, Some(expected.into()), true);
+    let (result, ended) = tokio::join!(attempt, async {
+        wait_until("the new CLI is ready", || gate.exists()).await;
+        p.tmux.run(&["send-keys", "-t", pane, "Enter"]);
+        let ended = p.until(id, |w| w["agent"]["alive"] == false).await;
+        p.tmux.run(&["wait-for", "-S", "proceed"]);
+        ended
+    });
+    assert_eq!(result.unwrap_err().code, "agent_changed");
+    assert_eq!(panes(), before);
+    assert_eq!(record(), saved);
+    exited().await;
+    let path = format!("/workspaces/{id}/agent");
+    assert_eq!(p.ask(Method::DELETE, &format!("{path}?expected={expected}"), json!({})).await.0, 409);
+    let idle = ended["agent"]["version"].as_str().unwrap();
+    // A half-written command belongs to the owner, even if it looks like a
+    // prompt. Neither a new launch nor an idle close may clear or submit it.
+    let draft = r#"echo preserved > "$LABDECK_WORKSPACE/draft" # $"#;
+    p.tmux.run(&["send-keys", "-t", pane, "-l", draft]);
+    p.shows(pane, "echo preserved").await;
+    let reuse = json!({"kind": "codex", "expected": idle});
+    assert_eq!(p.refused(id, "agent", reuse.clone()).await, (409, "agent_input_pending".into()));
+    let close_idle = format!("{path}?expected={idle}");
+    assert_eq!(p.ask(Method::DELETE, &close_idle, json!({})).await.1["error"], "agent_input_pending");
+    assert!(!started.exists() && !folder.join("draft").exists());
+    assert_eq!(record(), saved);
+    p.tmux.run(&["send-keys", "-t", pane, "Enter"]);
+    wait_until("the owner could still submit their own line", || std::fs::read_to_string(folder.join("draft")).is_ok_and(|s| s == "preserved\n")).await;
+    // Even a different CLI in the reused shell must not start on a failed write.
+    std::fs::create_dir(folder.join("workspace.tmp")).unwrap();
+    assert_eq!(p.refused(id, "agent", reuse).await.0, 500);
+    std::fs::remove_dir(folder.join("workspace.tmp")).unwrap();
+    assert!(!started.exists());
+    assert_eq!(record(), saved);
+    assert_eq!(panes(), before);
+    assert_eq!(p.ask(Method::DELETE, &format!("{path}?expected={idle}"), json!({})).await.0, 204);
+    p.close(id).await;
+}
+
+#[tokio::test]
+async fn losing_the_reply_after_kill_keeps_the_replacement_and_its_record() {
+    use labdeck::workspaces::{agent::Kind, shell::quote, start_agent};
+    let bin = tempfile::tempdir().unwrap();
+    for cli in ["claude", "codex"] {
+        write_exec(bin.path(), cli, "#!/bin/sh\nread -r reply\n");
+    }
+    let (p, made) = with_agents(bin.path(), None).await;
+    let id = id(&made);
+    let old = p.until(id, |w| w["agent"]["alive"] == true).await;
+    let pane = old["agent"]["pane"].as_str().unwrap();
+    let expected = old["agent"]["version"].as_str().unwrap();
+    let mut state = p.app.state.clone();
+    let workspace = state.workspaces.get(id).unwrap();
+    let tmux = quote(common::tmux_bin().to_str().unwrap());
+    let lost = bin.path().join("lost");
+    let shim = format!(r#"#!/bin/sh
+case " $* " in *" kill-pane -t {pane} "*)
+    {tmux} "$@" || exit 72
+    touch {}
+    exit 71;;
+esac
+exec {tmux} "$@"
+"#, quote(lost.to_str().unwrap()));
+    state.tmux.bin = write_exec(bin.path(), "tmux-lost-reply", &shim);
+    start_agent(&state, &workspace, Kind::Codex, None, Some(expected.into()), true).await.unwrap();
+    assert!(lost.exists(), "the shim ran the real kill first");
+    let now = &p.overview().await["workspaces"][0];
+    assert_eq!(now["terminal"], made["terminal"]);
+    assert_eq!(now["agent"]["kind"], "codex");
+    assert_eq!(now["agent"]["alive"], true);
+    let kept: Value = serde_json::from_slice(&std::fs::read(p.folder(id).join("workspace.json")).unwrap()).unwrap();
+    assert_eq!(kept["agent_pane"], now["agent"]["pane"]);
+    assert_eq!(kept["agent"], "codex");
+    assert!(!p.tmux.run(&["list-panes", "-a", "-F", "#{pane_id}"]).lines().any(|id| id == pane));
+    let end = format!("/workspaces/{id}/agent");
+    assert_eq!(p.ask(Method::DELETE, &format!("{end}?expected={expected}"), json!({})).await.0, 409);
+    // Change just the foreground job after the server checked /proc but
+    // before tmux executes its conditional kill. The shell PID is unchanged.
+    let current = now["agent"]["pane"].as_str().unwrap();
+    let gate = bin.path().join("closing");
+    let shim = format!(r#"#!/bin/sh
+case " $* " in *" kill-pane -t {current} "*)
+    touch {}
+    timeout 20 {tmux} -L {} wait-for close-now || exit 72;;
+esac
+exec {tmux} "$@"
+"#, quote(gate.to_str().unwrap()), p.tmux.socket);
+    state.tmux.bin = write_exec(bin.path(), "tmux-delay-close", &shim);
+    let close = labdeck::workspaces::end_agent(&state, &workspace, now["agent"]["version"].as_str().unwrap());
+    let command = || p.tmux.run(&["display-message", "-p", "-t", current, "#{pane_current_command}"]);
+    let (result, ()) = tokio::join!(close, async {
+        wait_until("tmux reached the conditional kill", || gate.exists()).await;
+        p.tmux.run(&["send-keys", "-t", current, "Enter"]);
+        p.until(id, |w| w["agent"]["alive"] == false).await;
+        p.tmux.run(&["send-keys", "-t", current, "sleep 60", "Enter"]);
+        wait_until("the owner's job is in front", || command() == "sleep").await;
+        p.tmux.run(&["wait-for", "-S", "close-now"]);
+    });
+    assert_eq!(result.unwrap_err().code, "agent_changed");
+    assert_eq!(command(), "sleep");
+    p.tmux.run(&["send-keys", "-t", current, "C-c"]);
+    p.until(id, |w| w["agent"]["alive"] == false).await;
+    // A hand-started command with the very same name must survive even a
+    // confirmation made after that job became visible.
+    p.tmux.run(&["send-keys", "-t", current, "codex", "Enter"]);
+    let other = p.until(id, |w| w["agent"]["alive"] == true).await;
+    let version = other["agent"]["version"].as_str().unwrap();
+    assert_ne!(version, now["agent"]["version"].as_str().unwrap());
+    assert_eq!(p.ask(Method::DELETE, &format!("{end}?expected={version}"), json!({})).await.0, 409);
+    assert_eq!(p.refused(id, "agent", json!({"kind":"claude","replace":true,"expected":version})).await.0, 409);
+    assert_eq!(p.overview().await["workspaces"][0]["agent"], other["agent"]);
+    p.close(id).await;
+}
+
 #[tokio::test]
 async fn an_agent_is_started_stopped_and_started_again_in_its_own_window() {
     // An agent that writes down how it was started and which keys it gets.
@@ -608,18 +823,16 @@ async fn an_agent_is_started_stopped_and_started_again_in_its_own_window() {
         "claude",
         &format!("#!/bin/sh\npwd > {0}/folder\nprintf '%s\\n' \"$@\" > {0}/args.new; mv {0}/args.new {0}/args\nstty -icanon -echo -isig\nwhile :; do k=$(dd bs=1 count=1 2>/dev/null | od -An -tx1); echo $k >> {0}/keys; [ \"$k\" = ' 71' ] && {{ stty sane; exit; }}; done\n", bin.path().display()),
     );
-    write_exec(bin.path(), "codex", &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {0}/next.new; mv {0}/next.new {0}/next\nexec sleep 60\n", bin.path().display()));
-    std::env::set_var("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap()));
-    let p = Programs::start().await;
+    // Keep the script as the foreground CLI. An exec of sleep is a different job.
+    write_exec(bin.path(), "codex", &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {0}/next.new; mv {0}/next.new {0}/next\nread -r reply\n", bin.path().display()));
+    let folder = bin.path().join("it's a 칩; $(x)");
+    std::fs::create_dir(&folder).unwrap();
+    let (p, made) = with_agents(bin.path(), Some(&folder)).await;
     let agents = p.overview().await["agents"].clone();
     assert_eq!(agents[0], json!({"kind": "claude", "available": true, "path": bin.path().join("claude")}));
-    let folder = p.tmp.path().join("it's a 칩; $(x)");
-    std::fs::create_dir(&folder).unwrap();
-    let made = p.make_on().await;
     let id = id(&made);
     assert_eq!(p.refused(id, "agent", json!({"kind": "claude", "folder": "/nowhere/at/all"})).await.0, 400);
 
-    p.on(id, "agent", json!({"kind": "claude", "folder": folder})).await;
     let args = wait_file(&bin.path().join("args"));
     assert_eq!(args.lines().take(2).collect::<Vec<_>>(), ["--mcp-config", p.folder(id).join("mcp.json").to_str().unwrap()]);
     assert_eq!(std::fs::read_to_string(bin.path().join("folder")).unwrap().trim_end(), folder.to_str().unwrap());
@@ -653,6 +866,10 @@ async fn an_agent_is_started_stopped_and_started_again_in_its_own_window() {
     p.tmux.run(&["send-keys", "-t", terminal, "sleep 60", "Enter"]);
     let other = p.until(id, |w| w["agent"]["alive"] == true).await;
     assert_eq!(p.refused(id, "agent", json!({"kind":"codex","replace":true,"expected":other["agent"]["version"]})).await.0, 409);
+    let end = format!("/workspaces/{id}/agent");
+    let other_version = other["agent"]["version"].as_str().unwrap();
+    assert_eq!(p.ask(Method::DELETE, &format!("{end}?expected={other_version}"), json!({})).await.0, 409);
+    assert_eq!(p.ask(Method::DELETE, &end, json!({})).await.0, 409);
     assert_eq!(p.tmux.run(&["display-message", "-p", "-t", terminal, "#{pane_current_command}"]), "sleep");
     p.tmux.run(&["send-keys", "-t", terminal, "C-c"]);
     p.until(id, |w| w["agent"]["alive"] == false).await;
@@ -665,6 +882,8 @@ async fn an_agent_is_started_stopped_and_started_again_in_its_own_window() {
     let beside = p.tmux.run(&["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", again["agent"]["pane"].as_str().unwrap(), "/bin/sh"]);
     let expected = again["agent"]["version"].as_str().unwrap();
     assert_ne!(expected, runs["agent"]["version"].as_str().unwrap(), "the agent restarted in the same pane");
+    let first = runs["agent"]["version"].as_str().unwrap();
+    assert_eq!(p.ask(Method::DELETE, &format!("{end}?expected={first}"), json!({})).await.0, 409);
     assert_eq!(p.refused(id, "agent", json!({"kind": "codex", "replace": true})).await.0, 409);
     assert_eq!(p.refused(id, "agent", json!({"kind": "codex", "replace": true, "expected": runs["agent"]["version"]})).await.0, 409);
     assert_eq!(p.refused(id, "agent", json!({"kind": "codex", "replace": true, "expected": expected, "folder": "/nowhere/at/all"})).await.0, 400);
@@ -682,8 +901,16 @@ async fn an_agent_is_started_stopped_and_started_again_in_its_own_window() {
     assert_eq!(now["terminal"], made["terminal"]);
     assert_eq!(now["display"]["number"], made["display"]["number"]);
     assert_ne!(now["agent"]["pane"], again["agent"]["pane"]);
-    assert_eq!(p.ask(Method::DELETE, &format!("/workspaces/{id}/agent?expected={expected}"), json!({})).await.0, 409);
-    assert_eq!(p.ask(Method::DELETE, &format!("/workspaces/{id}/agent"), json!({})).await.0, 204);
+    assert!(!p.tmux.run(&["list-panes", "-a", "-F", "#{pane_id}"]).lines().any(|pane| pane == terminal));
+    assert_eq!(p.ask(Method::DELETE, &format!("{end}?expected={expected}"), json!({})).await.0, 409);
+    for path in [&end, &format!("{end}?expected=")] {
+        let (status, error) = p.ask(Method::DELETE, path, json!({})).await;
+        assert_eq!(status, 409);
+        assert!(error["message"].as_str().unwrap().contains("새로고침"));
+    }
+    assert_eq!(p.overview().await["workspaces"][0]["agent"], now["agent"]);
+    let current = now["agent"]["version"].as_str().unwrap();
+    assert_eq!(p.ask(Method::DELETE, &format!("{end}?expected={current}"), json!({})).await.0, 204);
     let alone = p.until(id, |w| w["agent"].is_null()).await;
     assert!(p.tmux.run(&["list-panes", "-a", "-F", "#{pane_id}"]).lines().any(|pane| pane == beside));
     assert_eq!(alone["terminal"], made["terminal"]);
