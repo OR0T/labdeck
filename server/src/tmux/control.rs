@@ -186,7 +186,7 @@ pub struct Session {
     /// Told when tmux's sessions change and when this client ends.
     changed: Arc<Notify>,
     started: Instant,
-    commands: mpsc::UnboundedSender<(String, Pending)>,
+    commands: mpsc::UnboundedSender<(String, Vec<Pending>)>,
     shared: Mutex<Shared>,
     alive: AtomicBool,
     child: Mutex<Option<Child>>,
@@ -223,7 +223,7 @@ impl Session {
             .spawn()?;
         let mut stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
-        let (commands, mut queue) = mpsc::unbounded_channel::<(String, Pending)>();
+        let (commands, mut queue) = mpsc::unbounded_channel::<(String, Vec<Pending>)>();
         let session = Arc::new_cyclic(|me| Session {
             id,
             me: me.clone(),
@@ -248,11 +248,12 @@ impl Session {
         // One writer, so the order of `pending` always matches the order tmux reads commands in.
         let writer = Arc::downgrade(&session);
         tokio::spawn(async move {
-            while let Some((line, pending)) = queue.recv().await {
+            while let Some((mut line, pending)) = queue.recv().await {
                 let Some(session) = writer.upgrade() else { break };
-                session.shared().pending.push_back(pending);
+                session.shared().pending.extend(pending);
                 drop(session);
-                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.write_all(b"\n").await.is_err() {
+                line.push('\n');
+                if stdin.write_all(line.as_bytes()).await.is_err() {
                     break;
                 }
             }
@@ -295,7 +296,7 @@ impl Session {
     }
 
     fn send(&self, line: String, pending: Pending) {
-        let _ = self.commands.send((line, pending));
+        let _ = self.commands.send((line, vec![pending]));
     }
 
     /// Runs a tmux command and waits for what it printed.
@@ -336,11 +337,12 @@ impl Session {
 
     /// Asks for the pane's screen. The viewer gets it as its next `Event::Screen`.
     fn snapshot(&self, pane: &PaneId, viewer: u64) {
-        self.send(
-            format!("display-message -p -t {pane} '#{{cursor_x}} #{{cursor_y}} #{{pane_width}} #{{pane_height}} {MODES}'"),
-            Pending::Info { pane: pane.clone(), viewer },
-        );
-        self.send(format!("capture-pane -p -e -J -S -{HISTORY} -t {pane}"), Pending::Capture { pane: pane.clone(), viewer });
+        let info = format!("display-message -p -t {pane} '#{{cursor_x}} #{{cursor_y}} #{{pane_width}} #{{pane_height}} {MODES}'");
+        let capture = format!("capture-pane -p -e -J -S -{HISTORY} -t {pane}");
+        // In one write: tmux reads no output between two commands that come together, so the
+        // cursor is the captured screen's.
+        let pending = vec![Pending::Info { pane: pane.clone(), viewer }, Pending::Capture { pane: pane.clone(), viewer }];
+        let _ = self.commands.send((format!("{info}\n{capture}"), pending));
     }
 
     pub fn unsubscribe(&self, pane: &PaneId, viewer: u64) {
