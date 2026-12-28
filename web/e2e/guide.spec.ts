@@ -62,3 +62,24 @@ test("a temporary failure on arrival reports the retry and preserves the deep li
   await expect(page.getByText("3단계 둘러보기")).toHaveCount(0);
   await expect(page).toHaveURL(lab.url + "/settings");
 });
+
+test("desktop search finds both names for the terminal and can reopen the guide", async ({ lab, page }) => {
+  await page.setViewportSize({ width: 600, height: 480 });
+  await lab.signIn(page);
+  await page.goto(lab.url);
+  const bar = page.getByRole("banner", { name: "메뉴 막대" });
+  await bar.getByRole("button", { name: "검색" }).click();
+  const input = page.getByRole("combobox", { name: "검색" });
+  for (const name of ["세션", "터미널"]) {
+    await input.fill(name);
+    await expect(page.getByRole("option", { name: "터미널 앱" })).toBeVisible();
+    await expect(input).toHaveAttribute("aria-activedescendant", "search-choice-0");
+  }
+  await input.fill("도움말");
+  await input.press("Enter");
+  const guide = page.getByRole("dialog", { name: "사용 안내" });
+  await expect(guide).toContainText("Dock");
+  await page.setViewportSize({ width: 320, height: 480 });
+  await expect(guide).toContainText("아래 메뉴");
+  expect(await guide.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+});

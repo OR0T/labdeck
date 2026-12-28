@@ -1,6 +1,8 @@
 // Every sentence the app shows lives here.
 export const strings = {
   appName: "labdeck",
+  loading: "불러오는 중…",
+  reconnecting: "다시 연결하는 중…",
   guide: {
     label: "사용 안내",
     title: "연구 서버에서 시작하기",
@@ -10,8 +12,6 @@ export const strings = {
     skip: "건너뛰기",
     again: "설정 → 사용 안내에서 다시 볼 수 있어요.",
   },
-  loading: "불러오는 중…",
-  reconnecting: "다시 연결하는 중…",
   ipv6Held: (port: number) =>
     `다른 프로그램이 [::1]:${port}을 차지하고 있습니다. 이 서버의 브라우저에서는 localhost 대신 http://127.0.0.1:${port} 로 들어오세요.`,
   nav: { label: "주 메뉴", sessions: "세션", files: "파일", machine: "서버", reviews: "페이지", papers: "논문", programs: "프로그램", agents: "에이전트", settings: "설정", hide: "메뉴 숨기기", show: "메뉴 보이기" },
