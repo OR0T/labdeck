@@ -38,6 +38,7 @@ case "$1" in
     status)
         port=8770
         if [ "$#" = 3 ]; then port=$3; fi
+        echo "$port" >> "$FIXTURE/checked"
         if [ -e "$FIXTURE/running-$port" ]; then
             echo "running on port $port (pid 123)"
             echo "outside private"
@@ -102,6 +103,13 @@ expect UNKNOWN check 9010 0
 mv "$state/saved" "$state/serve.pid"
 ln -s "$bin" "$proc/exe"
 expect ACTIVE check 9010 0
+# A slow service at one of the ports already checked must not get another probe.
+for seen in 9010 8770; do
+    printf 'labdeck\000serve\000--port\000%s\000' "$seen" > "$proc/cmdline"
+    : > "$dir/checked"
+    expect ACTIVE check 9010 0
+    test "$(cat "$dir/checked")" = "$(printf '9010\n8770')" || { cat "$dir/checked"; exit 1; }
+done
 printf 'labdeck\000serve\000--port\0009008\000' > "$proc/cmdline"
 expect ACTIVE check 9010 0
 touch "$dir/running-9008"

@@ -10,7 +10,10 @@ status() {
         [ -n "$port_found" ] || finish UNKNOWN
         finish running "$port_found"
     else
-        case "$reply" in 'not running on port '*) return 0 ;; *) finish UNKNOWN ;; esac
+        case "$reply" in
+            'not running on port '*) last_port=${reply#not running on port } ;;
+            *) finish UNKNOWN ;;
+        esac
     fi
 }
 
@@ -30,8 +33,10 @@ status_from_pid() {
                 exit
             }' cmdline 2>/dev/null
     ) || return 0
+    # The child and supervisor can both repeat a port whose health check already timed out.
+    case "$candidate" in ''|"$port"|"$configured_port"|"$last_port") return 0 ;; esac
     # A pid or command line alone never proves ownership. Check the instance-id.
-    [ -z "$candidate" ] || status --port "$candidate"
+    status --port "$candidate"
 }
 
 check_port() {
@@ -75,6 +80,7 @@ main() {
         # status verifies /api/health against this user's instance-id.
         status --port "$port"
         status
+        configured_port=$last_port
         needed=start
     else
         bin="$HOME/.local/bin/labdeck"
