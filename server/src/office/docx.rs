@@ -458,7 +458,8 @@ impl Reader {
                 }
                 continue;
             }
-            if self.field.last() == Some(&true) {
+            // Of a field in the instruction of another, not even the result is part of the text.
+            if self.field.contains(&true) {
                 continue;
             }
             let run = match piece.name.as_str() {
