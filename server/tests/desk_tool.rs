@@ -1003,6 +1003,17 @@ fn text_that_is_in_most_lines_of_a_long_output_is_found() {
 }
 
 #[test]
+fn a_line_break_of_two_characters_is_one_enter() {
+    let Some(mut desk) = desk() else { return };
+    let script = "import tkinter as tk, sys\nr = tk.Tk(); r.title('enters'); t = tk.Text(r, insertofftime=0); t.pack(); t.focus_set()\nt.bind('<KeyRelease>', lambda e: open(sys.argv[1] + '/written', 'w').write(t.get('1.0', 'end-1c')))\nr.mainloop()\n";
+    desk.script("/usr/bin/python3", script, "enters");
+    desk.look("enters");
+    let window = desk.window("enters");
+    desk.done(json!({"do": "type", "text": "one\r\ntwo", "window": window}));
+    assert_eq!(desk.until("written", |text| text.ends_with("two")), "one\ntwo");
+}
+
+#[test]
 fn the_mcp_server_gives_pictures_and_ends_a_call_that_is_called_off() {
     let Some(mut desk) = desk() else { return };
     desk.logger("one", "400x230+50+60");
