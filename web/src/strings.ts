@@ -4,6 +4,13 @@ export const strings = {
   agentName: { claude: "Claude", codex: "Codex" },
   loading: "불러오는 중…",
   reconnecting: "다시 연결하는 중…",
+  mishap: {
+    title: "이 화면을 보여 주지 못했습니다",
+    text: "서버에서 하던 작업은 그대로 있습니다.",
+    again: "다시 열기",
+    reload: "labdeck 새로 고침",
+    file: "이 파일을 보여 주지 못했습니다",
+  },
   guide: {
     label: "사용 안내",
     title: "labdeck 시작하기",
@@ -663,6 +670,7 @@ export const strings = {
     uploadLabel: "파일 올리기",
     uploading: (name: string, percent: number) => `${name} 올리는 중 · ${percent}%`,
     uploadFailed: "올리지 못했습니다. 연결을 확인해 주세요.",
+    unreadable: (names: string[]) => `읽을 수 없어 올리지 못한 것: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` 외 ${names.length - 3}개` : ""}`,
     empty: "빈 폴더입니다.",
     emptyTrash: "휴지통이 비어 있습니다.",
     truncated: "처음 50,000개만 보입니다. 나머지는 터미널에서 확인해 주세요.",
@@ -828,7 +836,7 @@ export const strings = {
     reloadFromDisk: "디스크에서 다시 불러오기",
     forceOverwrite: "내 내용으로 덮어쓰기",
     unsavedConfirm: "저장하지 않은 변경 내용이 있습니다. 닫을까요?",
-    csvRows: (rows: number, cols: number) => `${rows.toLocaleString()}행 · ${cols}열`,
+    csvRows: (rows: number, cols: number, cut = false) => `${cut ? "앞에서부터 " : ""}${rows.toLocaleString()}행 · ${cols}열`,
     htmlSandboxNote: "보안을 위해 스크립트가 차단된 미리 보기입니다.",
   },
   filesEn: {
@@ -844,6 +852,7 @@ export const strings = {
     uploadLabel: "Upload files",
     uploading: (name: string, percent: number) => `Uploading ${name} · ${percent}%`,
     uploadFailed: "Upload failed. Check your connection.",
+    unreadable: (names: string[]) => `Could not be read, so not uploaded: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`,
     empty: "This folder is empty.",
     emptyTrash: "Trash is empty.",
     truncated: "Showing the first 50,000 items. Use the terminal for the rest.",
@@ -1000,7 +1009,7 @@ export const strings = {
     reloadFromDisk: "Reload from disk",
     forceOverwrite: "Overwrite with my version",
     unsavedConfirm: "You have unsaved changes. Close anyway?",
-    csvRows: (rows: number, cols: number) => `${rows.toLocaleString()} rows · ${cols} cols`,
+    csvRows: (rows: number, cols: number, cut = false) => `${cut ? "first " : ""}${rows.toLocaleString()} rows · ${cols} cols`,
     htmlSandboxNote: "Scripts are blocked in this preview for security.",
   },
   gds: {

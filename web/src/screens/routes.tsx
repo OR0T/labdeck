@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, Route } from "react-router-dom";
 import { later } from "../later";
+import { KeptApart } from "../Mishap";
 
 // Each screen is fetched when first opened, so the first paint stays small.
 const Sessions = later(() => import("./Sessions"));
@@ -22,7 +23,7 @@ const Settings = later(async () => ({ default: (await import("./Settings")).Sett
 /** Every screen of the app, for whatever frames them: a shell, or a window of the desktop. */
 export function screenRoutes(onSignedOut: () => void): ReactNode {
   return (
-    <>
+    <Route element={<KeptApart />}>
       {/* The sessions are where the app starts. */}
       <Route index element={<Navigate to="/sessions" replace />} />
       <Route path="sessions" element={<Sessions />} />
@@ -41,6 +42,6 @@ export function screenRoutes(onSignedOut: () => void): ReactNode {
       <Route path="agents" element={<Agents />} />
       <Route path="settings" element={<Settings onSignedOut={onSignedOut} />} />
       <Route path="*" element={<Navigate to="/sessions" replace />} />
-    </>
+    </Route>
   );
 }

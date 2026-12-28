@@ -390,7 +390,7 @@ function TextAndCodePane({
         {formatTags.length > 0 && <span className="num meta">· {formatTags.join(" · ")}</span>}
         {viewKind === "csv" && csvData && showRendered && (
           <span className="num meta">
-            · {t.csvRows(csvData.rows.length, csvData.rows[0]?.length ?? 0)}
+            · {t.csvRows(csvData.rows.length, csvData.rows[0]?.length ?? 0, csvData.truncated)}
           </span>
         )}
         {start > 0 && !editing && (

@@ -46,6 +46,7 @@ import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { Toolbar } from "./Toolbar";
 import { QuickLook } from "./QuickLook";
+import { copyText } from "../session/copy";
 import { extractDroppedFiles, keepBothPath, uploadOne, type DroppedFile, type UploadHandle } from "./transfers";
 import { TransfersPanel } from "./TransfersPanel";
 import { putAway } from "../shell/seen";
@@ -650,12 +651,7 @@ export default function Files() {
   const doCopyPath = useCallback(
     async (paths: string[]) => {
       const text = paths.join("\n");
-      try {
-        await navigator.clipboard.writeText(text);
-        flashNote(t.pathCopied);
-      } catch {
-        flashNote(text);
-      }
+      flashNote((await copyText(text)) ? t.pathCopied : text);
     },
     [flashNote],
   );
@@ -677,6 +673,9 @@ export default function Files() {
       if (shellRef.current && target && !shellRef.current.contains(target) && target !== document.body) {
         return;
       }
+
+      // On a button the keyboard was taken to, these press it.
+      if ((e.key === "Enter" || e.key === " ") && target?.closest("button, a, select, summary")) return;
 
       const mod = e.metaKey || e.ctrlKey;
       const curIdx = focusedKey ? entryKeys.indexOf(focusedKey) : -1;
@@ -861,6 +860,18 @@ export default function Files() {
     openEntry,
     openQuickLook,
   ]);
+
+  // Leaving the page ends what is still on its way up.
+  const uploading = transfers.some((x) => x.status === "uploading" || x.status === "queued");
+  useEffect(() => {
+    if (!uploading) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [uploading]);
 
   if (remembered) return <Navigate to={folderUrl(remembered)} replace />;
 
@@ -1115,6 +1126,14 @@ export default function Files() {
     queueTransfers(batch);
   }
 
+  function takeDropped(destDir: string, data: DataTransfer) {
+    const missed: string[] = [];
+    void extractDroppedFiles(data, (name) => missed.push(safeDisplayName(name))).then((dropped) => {
+      if (missed.length) setError(t.unreadable(missed));
+      enqueueDropped(destDir, dropped);
+    });
+  }
+
   function enqueueDropped(destDir: string, dropped: DroppedFile[]) {
     if (dropped.length === 0) return;
     // Never silently merge a dropped folder into an already-existing folder without asking.
@@ -1214,7 +1233,7 @@ export default function Files() {
       return;
     }
     if (e.dataTransfer.types.includes("Files")) {
-      void extractDroppedFiles(e.dataTransfer).then((dropped) => enqueueDropped(destDir, dropped));
+      takeDropped(destDir, e.dataTransfer);
     }
   }
 
@@ -1433,7 +1452,7 @@ export default function Files() {
         e.preventDefault();
         dragCounter.current = 0;
         setExternalDragOver(false);
-        void extractDroppedFiles(e.dataTransfer).then((dropped) => enqueueDropped(listing.path, dropped));
+        takeDropped(listing.path, e.dataTransfer);
       }}
     >
       <Toolbar

@@ -445,3 +445,42 @@ test("HTML and Markdown previews block external requests, CP949/CRLF edits round
   await expect(symQl.getByRole("button", { name: "편집" })).toBeDisabled();
   await page.keyboard.press("Escape");
 });
+
+test("Enter on a button presses it and leaves the picked file closed", async ({ lab, signedIn: page }, testInfo) => {
+  test.skip(testInfo.project.name === "phone", "with a keyboard");
+  await page.goto(at(lab, tree(lab)));
+  await rows(page).filter({ hasText: "notes.md" }).click();
+  const button = page.getByRole("button", { name: "새 폴더" }).first();
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByRole("dialog")).not.toContainText("실험 노트");
+  await page.keyboard.press("Escape");
+  // On the list it opens the file, as before.
+  await rows(page).filter({ hasText: "notes.md" }).click();
+  await page.keyboard.press(" ");
+  await expect(page.getByRole("dialog")).toContainText("실험 노트");
+});
+
+test("the browser asks before the page is left with a file still going up", async ({ lab, signedIn: page }) => {
+  await page.goto(at(lab, tree(lab)));
+  await expect(rows(page)).toHaveCount(4);
+  const asks = () =>
+    page.evaluate(() => {
+      const leaving = new Event("beforeunload", { cancelable: true });
+      dispatchEvent(leaving);
+      return leaving.defaultPrevented;
+    });
+  let go = () => undefined as void;
+  const held = new Promise<void>((done) => (go = done));
+  await page.route(/\/api\/files\/content/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  expect(await asks()).toBe(false);
+  await page.getByLabel("파일 올리기").setInputFiles([{ name: "slow.txt", mimeType: "text/plain", buffer: Buffer.from("x") }]);
+  await expect.poll(asks).toBe(true);
+  go();
+  await expect(rows(page).filter({ hasText: "slow.txt" })).toBeVisible();
+  await expect.poll(asks).toBe(false);
+});

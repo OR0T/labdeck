@@ -156,21 +156,41 @@ export const keyed = (url: string) => `${url}${url.includes("?") ? "&" : "?"}key
 /** The headers every request to the server carries, and `more`. */
 export const withKey = (more: Record<string, string> = {}) => ({ ...more, [KEY_HEADER]: deviceKey() });
 
+const unreached = () => new ApiError(0, "offline", "서버에 닿지 않습니다. 연결을 확인해 주세요.");
+
 // Wrong passwords also answer 401 on these, and that is not "signed out".
 const PASSWORD_PATHS = ["/api/auth/login", "/api/auth/setup", "/api/auth/password", "/api/auth/totp/confirm", "/api/auth/totp/off"];
 
+/** Longer than an answer takes the server to make, but for these: a large file is read whole first. */
+const SLOW = /^\/api\/files\/(gds|office)\b/;
+/** A connection that died unnoticed, as one does while a tablet sleeps, would else leave what waits
+ *  for it waiting. */
+const GET_MS = 90_000;
+
 async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
+  if (method !== "GET" || SLOW.test(path)) return ask(method, path, body, keepalive);
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), GET_MS);
+  try {
+    return await ask<T>(method, path, body, keepalive, late.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function ask<T>(method: string, path: string, body?: unknown, keepalive = false, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
       method,
       credentials: "same-origin",
       keepalive,
+      signal,
       headers: withKey(body === undefined ? {} : { "content-type": "application/json" }),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(0, "offline", "서버에 닿지 않습니다. 연결을 확인해 주세요.");
+    throw unreached();
   }
   // A sign-in answers with the key of the new device.
   const given = response.headers.get(KEY_HEADER);
@@ -196,7 +216,9 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
     throw new ApiError(response.status, code, message, conflicts);
   }
   if (response.status === 204) return undefined as T;
-  const text = await response.text();
+  const text = await response.text().catch(() => {
+    throw unreached();
+  });
   return (text ? JSON.parse(text) : undefined) as T;
 }
 

@@ -1,7 +1,7 @@
 import { warm } from "../reviews/warm";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPath, MemoryRouter, parsePath, Routes, UNSAFE_LocationContext, UNSAFE_NavigationContext, UNSAFE_RouteContext, useLocation, type To } from "react-router-dom";
-import { api, keyed } from "../api";
+import { api, ApiError, keyed } from "../api";
 import { useEvents } from "../events-context";
 import { fileSize } from "../files/format";
 import { HostContext } from "../host";
@@ -57,6 +57,7 @@ const TOOLS_EVERY_MS = 10_000;
 const HANDLES: desk.Handle[] = ["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"];
 /** The windows go to the server this long after they last changed. */
 const SAVE_MS = 400;
+const SAVE_AGAIN_MS = 5000;
 /** The keys of the window menu, held with Control and Alt: neither a terminal nor the browser uses those. */
 const KEYS = { new: "KeyN", close: "KeyW", minimise: "KeyM", full: "KeyF", left: "ArrowLeft", right: "ArrowRight", all: "ArrowUp", search: "KeyK" } as const;
 type Act = keyof typeof KEYS;
@@ -558,6 +559,27 @@ export function useCovered(state: Desk, area: Area | null, overview: boolean, le
   return (id) => now.includes(id) && were.includes(String(id));
 }
 
+/** What was not saved yet when the page was left. The page that comes next in this tab, after a
+ *  reload, asks the server for the windows before the last save has reached it, if it does at all. */
+const LEFT = "labdeck.desk-left";
+const LEFT_MS = 10_000;
+function keepLeft(state: Desk) {
+  try {
+    sessionStorage.setItem(LEFT, JSON.stringify({ at: Date.now(), desk: state }));
+  } catch {
+    // The server's stands.
+  }
+}
+function takeLeft(): Desk | null {
+  try {
+    const left = JSON.parse(sessionStorage.getItem(LEFT) ?? "null") as { at: number; desk: Desk } | null;
+    sessionStorage.removeItem(LEFT);
+    return left && Math.abs(Date.now() - left.at) < LEFT_MS ? left.desk : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The whole screen as a desktop: a menu bar, windows, and a Dock of applications. */
 export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const host = useContext(HostContext);
@@ -598,7 +620,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     api.get<{ desk: Desk | null }>("/api/desk").then(
       (kept) => {
         if (over) return;
-        if (kept.desk) setState(kept.desk);
+        const last = takeLeft() ?? kept.desk;
+        if (last) setState(last);
         setLoaded(true);
       },
       () => !over && setLoaded(true),
@@ -612,6 +635,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     if (area) change((now) => desk.fit(now, area));
   }, [area, loaded, change]);
   const unsaved = useRef<Desk | null>(null);
+  /** On its way to the server; leaving the page stops it. */
+  const sending = useRef<Desk | null>(null);
   useEffect(() => {
     writePref("desk", state);
     if (!loaded) return;
@@ -625,10 +650,21 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     return () => window.removeEventListener("pagehide", left);
   }, []);
   const save = (leaving: boolean) => {
-    const now = unsaved.current;
+    const now = unsaved.current ?? (leaving ? sending.current : null);
     if (!now) return;
     unsaved.current = null;
-    api.put("/api/desk", { desk: now }, leaving).catch(() => undefined);
+    sending.current = now;
+    if (leaving) keepLeft(now);
+    const over = () => {
+      if (sending.current === now) sending.current = null;
+    };
+    api.put("/api/desk", { desk: now }, leaving).then(over, (error: unknown) => {
+      over();
+      // Tried again while the server is not there, unless a later state is on its way already.
+      if (leaving || unsaved.current || !(error instanceof ApiError) || error.status !== 0) return;
+      unsaved.current = now;
+      setTimeout(() => save(false), SAVE_AGAIN_MS);
+    });
   };
 
   // An address the page is opened at, or sent to by a notice, is a window: the one already
