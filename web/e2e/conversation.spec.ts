@@ -502,3 +502,22 @@ test("older items still load after the connection broke while some were on their
     await expect(page.getByText("질문 0", { exact: true })).toBeVisible({ timeout: 500 });
   }).toPass({ timeout: 10_000 });
 });
+
+test("what is being written stays when Claude Code goes on with another session, and can be sent at once", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0", { session: "sess-old", status: "idle" }), say.user("옛 질문"), say.assistant("옛 답변"));
+  await open(lab, page);
+  await expect(page.getByText("옛 답변")).toBeVisible();
+  await box(page).fill("다음 일");
+  await box(page).focus();
+  // As after /clear, or a plan taken with a fresh context.
+  const next = lab.claude("main:0.0", { session: "sess-new", status: "idle" });
+  append(next, say.assistant("새 세션"));
+  const sent = page.waitForResponse((response) => response.url().endsWith("/message"));
+  await page.getByRole("button", { name: "보내기" }).click();
+  expect((await sent).status()).toBe(204);
+  await box(page).fill("그다음 일");
+  await expect(page.getByText("새 세션", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("옛 답변")).toHaveCount(0);
+  await expect(box(page)).toHaveValue("그다음 일");
+  await expect(box(page)).toBeFocused();
+});

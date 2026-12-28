@@ -49,7 +49,10 @@ type Status = "loading" | "ready" | "unavailable" | "failed";
 
 /** Reset the thread, menu and command cache when an agent is replaced in the same pane. */
 export default function Conversation(props: Props) {
-  const { pane, kind = "claude", sessionId, processId } = props;
+  const { pane, kind = "claude", processId } = props;
+  // Claude Code goes on in its pane with another session, after /clear or a plan taken with a fresh
+  // context: what is written and sent meanwhile is for the pane.
+  const sessionId = kind === "codex" ? props.sessionId : undefined;
   const target = useMemo(() => ({ kind, session_id: sessionId }), [kind, sessionId]);
   const box = useMemo(() => mailbox(pane, target, processId), [pane, target, processId]);
   useLayoutEffect(() => rememberFirst(pane, target, processId), [pane, target, processId]);

@@ -8,12 +8,13 @@ export type Target = Pick<Agent, "kind" | "session_id">;
  *  pane so the draft and pending sends survive it, but never follow /new or /resume. */
 export function mailbox(pane: string, target: Target, processId?: string): string {
   const { kind, session_id: id } = target;
-  if (kind === "codex" && processId && id) {
+  if (kind === "claude") return pane;
+  if (processId && id) {
     const first = readPref<{ process: string; id?: string } | null>(`first.${pane}`, null);
     const initial = first?.process === processId ? !first.id || first.id === id : id.startsWith("pending-");
     if (initial) return `${pane}.first.${processId}`;
   }
-  return !id && kind === "claude" ? pane : `${pane}.${kind}.${id ?? ""}`;
+  return `${pane}.${kind}.${id ?? ""}`;
 }
 
 /** Called after rendering, only when the active agent changes. */
