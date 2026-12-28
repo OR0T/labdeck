@@ -61,8 +61,7 @@ export function Notices() {
     // put away, on another desktop, under others or small in a desktop's card shows nothing.
     const onScreen = [...document.querySelectorAll<HTMLElement>("[data-pane]")].filter((column) => !column.closest(".win[hidden], .win[data-under], .win[data-in-card]"));
     const shown = new Set(onScreen.map((column) => column.dataset.pane));
-    const place = fresh.find((candidate) => !shown.has(candidate.pane.id));
-    if (place) {
+    for (const place of fresh.filter((candidate) => !shown.has(candidate.pane.id))) {
       raise({
         title: `${place.session.name} · ${strings.state[place.agent.state]}`,
         text: place.agent.summary,
