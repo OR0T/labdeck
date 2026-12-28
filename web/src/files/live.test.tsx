@@ -186,3 +186,15 @@ it("sends the rest of an upload when the screen is left with the question open",
   await tick();
   expect(sent.map((one) => one.path)).toEqual(["/w/one", "/w/two"]);
 });
+
+it("opens the box for a path only when asked, not in every folder after", async () => {
+  fakeServer({ "/w": [folder("a")], "/w/a": [file("in-a.txt")] });
+  openFiles("/w/a");
+  await row("in-a.txt");
+  press("l", { ctrlKey: true });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: t.pathInput }), { key: "Escape" });
+  fireEvent.click(screen.getByRole("link", { name: "w" }));
+  await row("a");
+  await tick();
+  expect(screen.queryByRole("textbox", { name: t.pathInput })).toBeNull();
+});
