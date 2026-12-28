@@ -70,3 +70,17 @@ it("does not scroll back to the file picked when the folder changes", async () =
   await server.changed();
   expect(scrollTo).not.toHaveBeenCalled();
 });
+
+it("shows what changed in the folder while the page was hidden", async () => {
+  const server = fakeServer({ "/w": [file("a.txt")] });
+  openFiles("/w");
+  await row("a.txt");
+  const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  server.folders["/w"] = [file("a.txt"), file("b.txt")];
+  await server.changed();
+  expect(names()).toEqual(["a.txt"]);
+  seen.mockReturnValue("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await tick(250);
+  expect(names()).toEqual(["a.txt", "b.txt"]);
+});

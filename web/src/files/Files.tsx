@@ -253,14 +253,22 @@ export default function Files() {
   useEffect(() => {
     if (isTrashRoute || !listing?.path) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const stop = watchFolder(listing.path, () => {
-      if (document.visibilityState === "hidden") return;
+    let missed = false;
+    const look = () => {
+      missed = document.visibilityState === "hidden";
+      if (missed) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => load(true), 150);
-    });
+    };
+    const onShown = () => {
+      if (missed) look();
+    };
+    const stop = watchFolder(listing.path, look);
+    document.addEventListener("visibilitychange", onShown);
     return () => {
       if (timer) clearTimeout(timer);
       stop();
+      document.removeEventListener("visibilitychange", onShown);
     };
   }, [listing?.path, isTrashRoute, load]);
 
