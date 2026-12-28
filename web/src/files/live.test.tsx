@@ -1,7 +1,9 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { strings } from "../strings";
 import { fakeServer, fakeUploads, file, folder, names, openFiles, pickUploads, press, row } from "./testServer";
 
+const t = strings.files;
 const tick = (ms = 20) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
 
 afterEach(() => {
@@ -33,4 +35,17 @@ it("keeps the quick look on its file when another file comes into the folder", a
   await server.changed();
   expect(names()).toHaveLength(3);
   expect(screen.getByRole("dialog").getAttribute("aria-label")).toContain("b.txt");
+});
+
+it("keeps a name being typed when the folder changes", async () => {
+  const server = fakeServer({ "/w": [file("b.txt")] });
+  openFiles("/w");
+  fireEvent.click(await row("b.txt"));
+  press("F2");
+  const box = await screen.findByRole("textbox", { name: t.rename });
+  fireEvent.change(box, { target: { value: "half typ" } });
+  server.folders["/w"] = [file("a.txt"), file("b.txt")];
+  await server.changed();
+  expect(names()).toHaveLength(2);
+  expect((screen.getByRole("textbox", { name: t.rename }) as HTMLInputElement).value).toBe("half typ");
 });
