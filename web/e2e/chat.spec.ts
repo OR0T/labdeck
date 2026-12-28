@@ -1,4 +1,4 @@
-import { symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Route } from "@playwright/test";
 import { age, append, expect, say, test, type Lab } from "./fixtures";
@@ -404,6 +404,26 @@ test("a picture handed over comes up small in the terminal, once, and the keyboa
   } finally {
     unlinkSync(short);
   }
+});
+
+test("a picture handed over is known also when its long name is broken over rows", async ({ lab, signedIn: page }) => {
+  const folder = join(lab.home, "a folder with a name long enough to be broken", "on a telephone and on anything else that is narrow");
+  mkdirSync(folder, { recursive: true });
+  const path = join(folder, `plot-${process.pid}.png`);
+  copyFileSync(handOver(lab), path);
+  lab.tmux("send-keys", "-t", "main:0.0", "C-c", "");
+  const line = join(lab.dir, "line.txt");
+  // As the program breaks it itself, and with the rest of its rows set in.
+  writeFileSync(line, `  › [image] ${path} (1.6MB)`.replace(/(.{38})(?=.)/g, "$1\n     ") + "\n");
+  await page.goto(`${lab.url}/s/main?view=term`);
+  const host = page.locator(".term-host[data-renderer]");
+  await expect(host).toBeVisible();
+  await page.waitForTimeout(2000);
+  lab.tmux("send-keys", "-t", "main:0.0", `clear; cat ${line}`, "Enter");
+  const card = page.locator(".term-arrived");
+  await expect(card.locator("img")).toBeVisible();
+  await card.getByRole("button", { name: /크게 보기/ }).click();
+  await expect(page.getByRole("dialog", { name: new RegExp(`plot-${process.pid}`) }).locator("img")).toBeVisible();
 });
 
 test("a file named in an answer is looked at over the talk", async ({ lab, signedIn: page }) => {

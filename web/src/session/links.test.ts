@@ -29,7 +29,7 @@ describe("what a line of the terminal names", () => {
 /** A terminal of rows, each a text and whether it goes on from the row before. */
 function rows(...lines: [string, boolean][]) {
   const cells = lines.map(([text]) => [...text].flatMap((letter) => (/[가-힣]/.test(letter) ? [{ letter, wide: 2 }, { letter: "", wide: 0 }] : [{ letter, wide: 1 }])));
-  const getLine = (y: number) => cells[y] && { isWrapped: lines[y][1], length: cells[y].length, getCell: (x: number) => ({ getWidth: () => cells[y][x].wide, getChars: () => cells[y][x].letter }) };
+  const getLine = (y: number) => cells[y] && { translateToString: () => lines[y][0].trimEnd(), isWrapped: lines[y][1], length: cells[y].length, getCell: (x: number) => ({ getWidth: () => cells[y][x].wide, getChars: () => cells[y][x].letter }) };
   return { buffer: { active: { viewportY: 0, getLine } } } as never;
 }
 
@@ -65,6 +65,14 @@ describe("links in the terminal", () => {
   it("go on over the edge of the screen", () => {
     const links = new Links(rows(["see out/lo", false], ["ng.txt now", true]), there, { file: vi.fn(), address: vi.fn() });
     for (const y of [1, 2]) expect(at(links, y).map((link) => [link.text, link.range])).toEqual([["out/long.txt", { start: { x: 5, y: 1 }, end: { x: 6, y: 2 } }]]);
+  });
+
+  it("lead to a file handed over from each row its line is broken over", async () => {
+    const file = vi.fn();
+    const links = new Links(rows(["› [image] /at/a", false], ["     .txt (1KB)", false], ["now", false]), there, { file, address: vi.fn() });
+    expect([1, 2, 3].map((y) => at(links, y).map((link) => [link.range.start.x, link.range.end.x]))).toEqual([[[11, 15]], [[6, 9]], []]);
+    at(links, 2)[0].activate({} as MouseEvent, "");
+    await vi.waitFor(() => expect(file).toHaveBeenCalledTimes(1));
   });
 
   it("are asked for again after the server did not answer", async () => {

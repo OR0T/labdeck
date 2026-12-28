@@ -2,7 +2,7 @@
 // names are files, seen from the folder of the pane, so that nothing else is underlined.
 
 import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
-import { handedPath } from "./handed";
+import { handedOver, handedPath, MOST_ROWS } from "./handed";
 
 export interface NamedFile {
   name: string;
@@ -89,24 +89,47 @@ export class Links implements ILinkProvider {
   ) {}
 
   provideLinks(y: number, tell: (links: ILink[] | undefined) => void) {
+    const handed = this.handed(y - 1);
+    if (handed) return tell([handed]);
     const { text, cells } = written(this.term, y - 1);
     const all = named(text);
-    this.learn(all);
+    this.learn(all.filter((one) => one.kind === "file").map((one) => one.text));
     const links: ILink[] = [];
     for (const one of all) {
       const [start, end] = [cells[one.from], cells[one.to - 1]];
       if (y < start.y || y > end.y) continue;
       const range = { start: { x: start.x, y: start.y }, end: { x: end.x + end.wide - 1, y: end.y } };
-      links.push(one.kind === "address" ? { text: one.text, range, activate: () => this.open.address(one.text) } : this.file(one.text, range));
+      links.push(one.kind === "address" ? { text: one.text, range, activate: () => this.open.address(one.text) } : this.file([one.text], range));
     }
     tell(links.length ? links : undefined);
   }
 
-  private file(name: string, range: ILink["range"]): ILink {
-    const file = this.known.get(name)!.file;
+  /** The row's part of the path of a file handed over, whose line may be broken over several rows. */
+  private handed(y: number): ILink | null {
+    const buffer = this.term.buffer.active;
+    const row = (at: number) => buffer.getLine(at)?.translateToString(true) ?? "";
+    for (let first = y; first >= 0 && first > y - MOST_ROWS; first--) {
+      if (!row(first).includes("› [")) continue;
+      const over = handedOver(Array.from({ length: MOST_ROWS }, (_, more) => row(first + more)));
+      if (!over || first + over.rows <= y) return null;
+      const text = row(y);
+      const from = /^\s*(› \[[^\]]+\]\s*)?/.exec(text)![0].length;
+      const size = / ?\([\d.]*( ?[KMGT]?B?\)?)$/.exec(text)?.[0].length ?? 0;
+      if (from >= text.length - size) return null;
+      // What stands before the path and its size take one cell a letter; the path may hold Hangul.
+      let end = buffer.getLine(y)!.length;
+      while (end > 0 && !buffer.getLine(y)!.getCell(end - 1)?.getChars().trim() && buffer.getLine(y)!.getCell(end - 1)?.getWidth() !== 0) end--;
+      this.learn(over.paths);
+      return this.file(over.paths, { start: { x: from + 1, y: y + 1 }, end: { x: end - size, y: y + 1 } });
+    }
+    return null;
+  }
+
+  private file(names: string[], range: ILink["range"]): ILink {
+    const file = Promise.all(names.map((name) => this.known.get(name)!.file)).then((files) => files.find((found) => found) ?? null);
     let over = false;
     const link: ILink = {
-      text: name,
+      text: names[0],
       range,
       decorations: { underline: false, pointerCursor: false },
       activate: () => void file.then((found) => found && this.open.file(found.path)),
@@ -122,9 +145,9 @@ export class Links implements ILinkProvider {
     return link;
   }
 
-  private learn(all: Named[]) {
+  private learn(all: string[]) {
     const now = Date.now();
-    const names = [...new Set(all.filter((one) => one.kind === "file").map((one) => one.text))].filter((name) => !((this.known.get(name)?.until ?? 0) > now));
+    const names = [...new Set(all)].filter((name) => !((this.known.get(name)?.until ?? 0) > now));
     if (!names.length) return;
     if (this.known.size > 500) for (const [name, { until }] of this.known) if (until <= now) this.known.delete(name);
     const asked = this.ask(names).catch(() => {

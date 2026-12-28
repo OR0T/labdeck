@@ -3,7 +3,7 @@ import type { Terminal } from "@xterm/xterm";
 import { keyed } from "../api";
 import { baseName, contentUrl, isImageName } from "../files/format";
 import { strings } from "../strings";
-import { handedPath } from "./handed";
+import { handedOver, MOST_ROWS } from "./handed";
 import type { NamedFile } from "./links";
 
 const t = strings.terminal;
@@ -22,20 +22,23 @@ export function watchHanded(term: Terminal, ask: (names: string[]) => Promise<Na
   let timer: ReturnType<typeof setTimeout> | undefined;
   const look = () => {
     timer = undefined;
-    const now = new Set<string>();
+    const now = new Map<string, string[]>();
     const buffer = term.buffer.active;
+    const row = (y: number) => (y < term.rows ? (buffer.getLine(buffer.baseY + y)?.translateToString(true) ?? "") : "");
     for (let y = 0; y < term.rows; y++) {
-      const line = buffer.getLine(buffer.baseY + y)?.translateToString(true);
-      const path = line?.includes("› [") ? handedPath(line)?.path : undefined;
-      if (path && isImageName(path)) now.add(path);
+      if (!row(y).includes("› [")) continue;
+      const paths = handedOver(Array.from({ length: MOST_ROWS }, (_, more) => row(y + more)))?.paths.filter(isImageName);
+      if (paths?.length) now.set(paths[0], paths);
     }
-    const fresh = [...now].filter((path) => !before.has(path));
-    before = now;
+    const fresh = [...now].filter(([first]) => !before.has(first)).map(([, paths]) => paths);
+    before = new Set(now.keys());
     if (!fresh.length) return;
     const old = Date.now() < oldUntil;
-    ask(fresh).then(
+    ask(fresh.flat().slice(0, 64)).then(
       (files) => {
-        for (const file of files) {
+        for (const paths of fresh) {
+          const file = files.find(({ name }) => paths.includes(name));
+          if (!file) continue;
           const changed = known.get(file.path) !== file.modified;
           known.set(file.path, file.modified);
           if (changed && !old && file.size <= LARGEST) came(file);
