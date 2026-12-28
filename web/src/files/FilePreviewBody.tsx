@@ -3,6 +3,7 @@ import Markdown from "react-markdown";
 import { keyed, withKey } from "../api";
 import { strings } from "../strings";
 import { baseName, contentUrl, extensionOf, fileSize, viewAs, type ViewKind } from "./format";
+import { CsvTable } from "./CsvTable";
 import { isHighlightable, parseCsv, tokenizeCode } from "./preview";
 import { putAway } from "../shell/seen";
 import { MD_PLUGINS, SAFE_MD_COMPONENTS, sandboxHtml } from "./safeRender";
@@ -510,30 +511,7 @@ function TextAndCodePane({
           </Markdown>
         </div>
       ) : showRendered && viewKind === "csv" && csvData ? (
-        <div className="fileview-csv">
-          <table className="csv-table num">
-            {csvData.rows.length > 0 && (
-              <thead>
-                <tr>
-                  <th className="csv-rn">#</th>
-                  {csvData.rows[0].map((cell, ci) => (
-                    <th key={ci}>{cell}</th>
-                  ))}
-                </tr>
-              </thead>
-            )}
-            <tbody>
-              {csvData.rows.slice(1).map((r, ri) => (
-                <tr key={ri}>
-                  <td className="csv-rn">{ri + 1}</td>
-                  {r.map((cell, ci) => (
-                    <td key={ci}>{cell}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <CsvTable key={path} rows={csvData.rows} />
       ) : showRendered && viewKind === "html" ? (
         <div className="fileview-html-wrap">
           <div className="html-sandbox-bar">{t.htmlSandboxNote}</div>
