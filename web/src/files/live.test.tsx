@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { fakeServer, fakeUploads, file, folder, names, openFiles, pickUploads, row } from "./testServer";
+import { fakeServer, fakeUploads, file, folder, names, openFiles, pickUploads, press, row } from "./testServer";
 
 const tick = (ms = 20) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
 
@@ -21,4 +21,16 @@ it("stays in the folder gone to when an upload into the one before ends", async 
   await sent[0].end(201);
   await tick();
   expect(names()).toEqual(["a"]);
+});
+
+it("keeps the quick look on its file when another file comes into the folder", async () => {
+  const server = fakeServer({ "/w": [file("b.txt"), file("c.txt")] });
+  openFiles("/w");
+  fireEvent.click(await row("b.txt"));
+  press(" ");
+  await screen.findByRole("dialog", { name: /b\.txt/ });
+  server.folders["/w"] = [file("a.txt"), file("b.txt"), file("c.txt")];
+  await server.changed();
+  expect(names()).toHaveLength(3);
+  expect(screen.getByRole("dialog").getAttribute("aria-label")).toContain("b.txt");
 });

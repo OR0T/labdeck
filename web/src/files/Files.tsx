@@ -129,7 +129,7 @@ export default function Files() {
 
   // Context menu & dialogs
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: FileEntry | null } | null>(null);
-  const [quickLookIndex, setQuickLookIndex] = useState<number | null>(null);
+  const [quickLookKey, setQuickLookKey] = useState<string | null>(null);
   const [infoPath, setInfoPath] = useState<string | null>(null);
   const [createDialog, setCreateDialog] = useState<{ kind: "folder" | "file"; name: string } | null>(null);
   const [emptyTrashConfirm, setEmptyTrashConfirm] = useState(false);
@@ -311,10 +311,14 @@ export default function Files() {
 
   const openQuickLook = useCallback(
     (entry: FileEntry) => {
-      const idx = previewableEntries.findIndex((e) => entryKey(e) === entryKey(entry));
-      if (idx >= 0) setQuickLookIndex(idx);
+      if (entry.kind === "file") setQuickLookKey(entryKey(entry));
     },
-    [previewableEntries],
+    [],
+  );
+  // By its name: files that come and go move the others up and down the list.
+  const quickLookIndex = useMemo(
+    () => (quickLookKey === null ? -1 : previewableEntries.findIndex((e) => entryKey(e) === quickLookKey)),
+    [previewableEntries, quickLookKey],
   );
 
   const selectedEntries = useMemo(
@@ -640,7 +644,7 @@ export default function Files() {
       ) {
         return;
       }
-      if (createDialog || infoPath || quickLookIndex !== null || emptyTrashConfirm || permanentConfirm || overwriteConfirm || dragMoveConfirm || mergeFolderConfirm || uploadConflict || ctxMenu) {
+      if (createDialog || infoPath || quickLookIndex >= 0 || emptyTrashConfirm || permanentConfirm || overwriteConfirm || dragMoveConfirm || mergeFolderConfirm || uploadConflict || ctxMenu) {
         return;
       }
       if (shellRef.current && target && !shellRef.current.contains(target) && target !== document.body) {
@@ -1687,25 +1691,25 @@ export default function Files() {
         />
       )}
 
-      {quickLookIndex !== null && listing && previewableEntries[quickLookIndex] && (
+      {quickLookIndex >= 0 && listing && (
         <QuickLook
           dirPath={listing.path}
           items={previewableEntries}
           index={quickLookIndex}
           onIndexChange={(nextIdx) => {
-            setQuickLookIndex(nextIdx);
             const nextEntry = previewableEntries[nextIdx];
             if (nextEntry) {
               const k = entryKey(nextEntry);
+              setQuickLookKey(k);
               setSelected(new Set([k]));
               setFocusedKey(k);
             }
           }}
           onOpenFull={(p) => {
-            setQuickLookIndex(null);
+            setQuickLookKey(null);
             navigate(viewUrl(p));
           }}
-          onClose={() => setQuickLookIndex(null)}
+          onClose={() => setQuickLookKey(null)}
           onSaved={() => load(true)}
         />
       )}
