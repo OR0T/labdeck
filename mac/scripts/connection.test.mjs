@@ -6,14 +6,16 @@ import { runInNewContext } from "node:vm";
 const source = readFileSync(new URL("../ui/app.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../ui/index.html", import.meta.url), "utf8");
 
-function windowsScreen(check = async () => 8770) {
+function windowsScreen(check = async () => ({state:"running", port:8770}), hosts = []) {
   const events = {}, calls = [];
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(([, id]) => [
-    id, { value: "", classList: { toggle() {}, add() {}, remove() {} }, focus() {},
+    id, { value: "", dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, focus() {},
+      appendChild(child) { (this.children ??= []).push(child); },
       addEventListener(type, fn) { events[id + ":" + type] = fn; } },
   ]));
   const state = { config: { host: "example", remote_port: 9001 }, tunnel: { status: "idle" } };
   const document = {
+    createElement: () => ({classList:{toggle(){}}, appendChild() {}, addEventListener(){}, setAttribute() {}}),
     body: { classList: { add() {} } },
     querySelector: () => ({}), getElementById: id => elements.get(id),
   };
@@ -22,9 +24,9 @@ function windowsScreen(check = async () => 8770) {
     __TAURI__: {
       event: { listen: async (name, fn) => { events[name] = fn; } },
       core: { invoke: async (name, args) => {
-        if (name === "list_ssh_hosts") return [];
+        if (name === "list_ssh_hosts") return hosts;
         if (name !== "get_state") calls.push({ name, args });
-        if (name === "check_windows_server") return check();
+        if (name === "check_windows_server") return check(args);
         return state;
       } },
     },
@@ -32,6 +34,65 @@ function windowsScreen(check = async () => 8770) {
   runInNewContext(source, { document, window });
   return { events, calls, state, get: id => elements.get(id) };
 }
+
+for (const [action, label] of [["install", "설치하고 실행"], ["start", "서버 실행"]]) {
+  test("Windows requires an explicit " + action + " on the checked account", async () => {
+    const { events, calls, get } = windowsScreen(async ({operation}) =>
+      operation === "check" ? {state:"available",action,account:"researcher"} : {state:"running",port:9001});
+    await new Promise(resolve => setImmediate(resolve));
+    await events["btn-check:click"]();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].args.operation, "check");
+    assert.equal(get("btn-setup").textContent, label);
+    assert.match(get("check-result").textContent, /researcher/);
+    assert.equal(get("btn-connect").hidden, true);
+    const first = events["btn-setup:click"]();
+    events["btn-setup:click"]();
+    events["manual-form:submit"]({preventDefault() {}});
+    assert.equal(get("host-input").disabled, true);
+    await first;
+    assert.deepEqual(calls.map(c => c.args.operation), ["check",action]);
+    assert.equal(get("btn-setup").hidden, true);
+    assert.equal(get("btn-connect").hidden, false);
+    assert.equal(get("port-input").disabled, false);
+    assert.match(get("check-result").textContent, /9001/);
+  });
+}
+
+test("editing a host or port invalidates an installation offer", async () => {
+  const {events,calls,get} = windowsScreen(async () => ({state:"available",action:"install",account:"reader"}));
+  await new Promise(resolve => setImmediate(resolve));
+  for (const id of ["host-input","port-input"]) {
+    await events["btn-check:click"]();
+    events[id+":input"]();
+    assert.equal(get("btn-setup").hidden, true);
+    await events["btn-setup:click"]();
+  }
+  assert.deepEqual(calls.map(c => c.args.operation), ["check","check"]);
+});
+
+test("a failed download returns to check without reconnecting or implicitly retrying", async () => {
+  const {events,calls,get} = windowsScreen(async ({operation}) => {
+    if (operation === "check") return {state:"available",action:"install",account:"reader"};
+    throw "체크섬 오류";
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  await events["btn-check:click"]();
+  await events["btn-setup:click"]();
+  assert.match(get("check-result").textContent, /체크섬 오류/);
+  assert.equal(get("btn-check").disabled, false);
+  assert.equal(get("btn-setup").hidden, true);
+  assert.equal(calls.length, 2);
+});
+
+test("tunnel status changes and typing do not replace the SSH host buttons", async () => {
+  const {events, state, get} = windowsScreen(undefined,[{alias:"example"},{alias:"reader"}]);
+  await new Promise(resolve => setImmediate(resolve));
+  get("host-input").value = "reader";
+  events["host-input:input"]();
+  for (let i=0;i<10;i++) events["tunnel-state-changed"]({payload:state});
+  assert.equal(get("host-list").children.length, 2);
+});
 
 test("Windows keeps a port edit across tunnel events", async () => {
   const { events, state, get } = windowsScreen();
@@ -96,7 +157,7 @@ for (const hostname of ["localhost", "tauri.localhost"]) {
   test(`connection help and initial state on ${hostname}`, async () => {
     const foot = { textContent: html.match(/<footer class="foot">([\s\S]*?)<\/footer>/)[1] };
     const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(([, id]) => [
-      id, { addEventListener() {}, classList: { toggle() {}, add() {} } },
+      id, { value: "", dataset: {}, addEventListener() {}, classList: { toggle() {}, add() {} } },
     ]));
     const document = {
       body: { classList: { add() {} } },
