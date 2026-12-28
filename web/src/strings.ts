@@ -109,7 +109,7 @@ export const strings = {
     dockAuto: "자동",
     dockSides: { left: "왼쪽", bottom: "아래", right: "오른쪽" },
     wallpaper: "배경화면",
-    wallpapers: { dusk: "노을", sea: "바다", mist: "안개", plain: "단색", image: "올린 이미지" },
+    wallpapers: { dusk: "노을", sea: "바다", mist: "안개", mountain: "산", plain: "단색", image: "올린 이미지" },
     putUp: "이미지 올리기",
     licenses: "서버 화면의 라이선스 좌석",
     licensesHow: { show: "보이기", hide: "숨기기" },

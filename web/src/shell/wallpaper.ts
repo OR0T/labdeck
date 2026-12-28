@@ -4,7 +4,7 @@
 import { ApiError, UNAUTHORIZED, withKey } from "../api";
 import { readPref, writePref } from "../prefs";
 
-export const WALLPAPERS = ["dusk", "sea", "mist", "plain", "image"] as const;
+export const WALLPAPERS = ["dusk", "sea", "mist", "mountain", "plain", "image"] as const;
 export type Wallpaper = (typeof WALLPAPERS)[number];
 
 const CHANGED = "labdeck:wallpaper";

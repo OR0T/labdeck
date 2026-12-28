@@ -85,6 +85,11 @@ test("the bare address is the wallpaper alone, which Settings chooses or takes f
   const settings = win(page, "설정");
   await settings.getByRole("combobox", { name: "배경화면" }).selectOption("sea");
   await expect(space).toHaveAttribute("data-wallpaper", "sea");
+  // The photograph comes with labdeck.
+  const photo = page.waitForResponse((response) => response.url().endsWith(".webp"));
+  await settings.getByRole("combobox", { name: "배경화면" }).selectOption({ label: "산" });
+  expect([(await photo).status(), (await photo).headers()["content-type"]]).toEqual([200, "image/webp"]);
+  expect(await space.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain(".webp");
   // A picture put up is the account's, and is shown at once.
   await settings.locator('input[type="file"]').setInputFiles({
     name: "beach.png",

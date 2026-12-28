@@ -170,7 +170,7 @@
 }
 
 /* The wallpaper, behind the windows and the Dock's strip, and in the small pictures of the
-   desktops: labdeck's own are drawn, the one put up is a picture. */
+   desktops: labdeck's own are drawn but for one photograph, the one put up is a picture. */
 .desk-wall,
 .space-mini {
   background: center / cover no-repeat;
@@ -197,6 +197,11 @@
     radial-gradient(ellipse 70% 60% at 20% 25%, #e8e2f4 0%, transparent 65%),
     radial-gradient(ellipse 70% 60% at 80% 75%, #d6e8ef 0%, transparent 65%),
     linear-gradient(170deg, #f3efe8 0%, #dfe4ea 100%);
+}
+/* A photograph, and its middle tone until it has come. */
+[data-wallpaper="mountain"] {
+  background-color: #4a505c;
+  background-image: url("./mountain.webp");
 }
 .desk-area {
   grid-column: 1;
