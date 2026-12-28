@@ -359,6 +359,19 @@ async fn attach_stores_under_the_state_folder_with_a_clean_name() {
 }
 
 #[tokio::test]
+async fn a_file_with_a_long_hangul_name_is_attached_and_keeps_its_extension() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    // 84 syllables and the extension: 256 bytes, which a Mac or an iPhone allows, with the time before it too long here.
+    let encoded = encode(Path::new(&format!("{}.png", "가".repeat(84))));
+    let response = client.post(app.url(&format!("/api/files/attach?name={encoded}"))).body("PNG").send().await.unwrap();
+    assert_eq!(response.status(), 201);
+    let path = response.json::<Value>().await.unwrap()["path"].as_str().unwrap().to_string();
+    assert!(path.contains("-가가가") && path.ends_with("가.png"), "{path}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "PNG");
+}
+
+#[tokio::test]
 async fn attachments_older_than_thirty_days_are_removed() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("attachments");
