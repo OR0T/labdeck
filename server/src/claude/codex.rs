@@ -36,16 +36,21 @@ fn foreground(dir: &Path) -> Option<String> {
     // Only a local interactive CLI. An exec/review command may also have a tty.
     let mut bytes = [0; 4096];
     let n = fs::File::open(dir.join("cmdline")).ok()?.read(&mut bytes).ok()?;
-    // A truncated option list may hide the actual command. Keep the scan bounded.
-    if n == bytes.len() { return None; }
-    let mut arguments = bytes[..n].strip_suffix(&[0])?.split(|b| *b == 0).skip(1);
+    // Only the start of a long line is read. A question that runs past it is still one, but options
+    // that do may hide the actual command.
+    let cut = n == bytes.len();
+    let mut arguments = bytes[..n].strip_suffix(&[0]).or(cut.then_some(&bytes[..n]))?.split(|b| *b == 0).skip(1);
+    let mut settled = !cut;
     while let Some(arg) = arguments.next() {
         match arg {
             b"exec" | b"e" | b"review" | b"app-server" | b"mcp" | b"mcp-server" | b"login" | b"logout" | b"update" | b"debug"
             | b"sandbox" | b"cloud" | b"apply" | b"a" | b"remote-control" | b"exec-server" | b"agents" | b"queue" | b"plugin"
             | b"completion" | b"doctor" | b"archive" | b"unarchive" | b"delete" | b"migrate-rollouts" | b"migrate-nfs-db"
             | b"features" | b"help" | b"--help" | b"-h" | b"--version" | b"-V" | b"--cloud" => return None,
-            b"--" => break,
+            b"--" => {
+                settled = true;
+                break;
+            }
             // Skip a separate value, even one called "exec". Attached values
             // (-sread-only and --sandbox=read-only) already occupy one argument.
             b"-c" | b"--config" | b"-C" | b"--cd" | b"-m" | b"--model" | b"-p" | b"--profile"
@@ -54,9 +59,15 @@ fn foreground(dir: &Path) -> Option<String> {
                 arguments.next()?;
             }
             _ if arg.starts_with(b"--remote") => return None,
-            _ if !arg.starts_with(b"-") => break,
+            _ if !arg.starts_with(b"-") => {
+                settled = true;
+                break;
+            }
             _ => (),
         }
+    }
+    if !settled {
+        return None;
     }
     fields.nth(13).map(str::to_owned) // /proc stat field 22, starttime
 }
@@ -82,6 +93,10 @@ fn options_do_not_hide_a_noninteractive_codex_command() {
     assert!(chat(&["-s", "read-only", "--add-dir", "exec", "resume", "--last"]));
     assert!(chat(&["-p", "review", "explain this"]));
     assert!(chat(&["--", "exec"]));
+    // A long first question is more than is read of the line; a long list of options hides what follows.
+    let long = "a ".repeat(4096);
+    assert!(chat(&["-s", "read-only", &long]));
+    assert!(!chat(&["-c", &long, "exec", "task"]));
 }
 
 fn children(dir: &Path) -> Vec<u32> {
