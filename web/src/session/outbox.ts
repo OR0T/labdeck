@@ -70,20 +70,15 @@ function list(pane: string): Sent[] {
   let kept = lists.get(pane);
   if (!kept) {
     const stored = readPref<Sent[]>(`sent.${pane}`, NONE);
-    if (!Array.isArray(stored) || !stored.length) return NONE;
-    lists.set(pane, (kept = stored));
+    lists.set(pane, (kept = Array.isArray(stored) ? stored : NONE));
   }
   return kept;
 }
 
 function keep(pane: string, next: Sent[]) {
-  if (next.length) {
-    lists.set(pane, next);
-    writePref(`sent.${pane}`, next);
-  } else {
-    lists.delete(pane);
-    removePref(`sent.${pane}`);
-  }
+  lists.set(pane, next);
+  if (next.length) writePref(`sent.${pane}`, next);
+  else removePref(`sent.${pane}`);
   for (const listener of listeners) listener();
 }
 
