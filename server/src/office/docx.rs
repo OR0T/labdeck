@@ -830,22 +830,23 @@ fn is_page_break(run: &Value) -> bool {
 }
 
 pub fn read(package: &mut Package) -> Result<Value, Refused> {
-    let document = package.need("word/document.xml")?;
+    let main = package.main("word/document.xml")?;
+    let document = package.need(&main)?;
     let body = document.child("body").ok_or(Refused::Broken)?;
-    let main_rels = package.rels("word/document.xml")?;
+    let main_rels = package.rels(&main)?;
+    let part = |kind: &str, usual: &str| main_rels.values().find(|r| r.kind == kind && !r.external).map_or_else(|| usual.to_string(), |r| r.target.clone());
     let mut reader = Reader::new(main_rels.clone(), package.budget());
-    let theme = reader.rels.values().find(|r| r.kind == "theme" && !r.external).map(|r| r.target.clone());
-    if let Some(theme) = package.xml(theme.as_deref().unwrap_or("word/theme/theme1.xml"))? {
+    if let Some(theme) = package.xml(&part("theme", "word/theme/theme1.xml"))? {
         reader.theme = Theme::read(&theme);
     }
-    if let Some(styles) = package.xml("word/styles.xml")? {
+    if let Some(styles) = package.xml(&part("styles", "word/styles.xml"))? {
         reader.read_styles(&styles);
     }
-    if let Some(numbering) = package.xml("word/numbering.xml")? {
+    if let Some(numbering) = package.xml(&part("numbering", "word/numbering.xml"))? {
         reader.read_numbering(&numbering);
     }
     for (kind, name) in [("footnote", "word/footnotes.xml"), ("endnote", "word/endnotes.xml")] {
-        if let Some(root) = package.xml(name)? {
+        if let Some(root) = package.xml(&part(&format!("{kind}s"), name))? {
             let mut places = HashMap::new();
             for (at, id) in root.kids.iter().enumerate().filter(|(_, n)| n.name == kind).filter_map(|(at, n)| Some((at, n.attr("id")?))) {
                 places.entry(id.to_string()).or_insert(at);

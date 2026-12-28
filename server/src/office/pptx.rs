@@ -1143,8 +1143,9 @@ fn autonumber(n: u64, kind: &str) -> String {
 }
 
 pub fn read(package: &mut Package) -> Result<Value, Refused> {
-    let presentation = package.need("ppt/presentation.xml")?;
-    let rels = package.rels("ppt/presentation.xml")?;
+    let main = package.main("ppt/presentation.xml")?;
+    let presentation = package.need(&main)?;
+    let rels = package.rels(&main)?;
     let table_styles = package.xml("ppt/tableStyles.xml")?;
     let size = presentation.child("sldSz");
     let dimension = |key: &str, other: f64| px(size.and_then(|s| s.num(key)).filter(|v| (914_400.0..51_206_400.0).contains(v)).unwrap_or(other));

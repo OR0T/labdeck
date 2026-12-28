@@ -537,6 +537,30 @@ fn a_field_inside_the_instruction_of_another_is_not_shown() {
 }
 
 #[test]
+fn a_document_whose_main_part_has_another_name_opens() {
+    let root = |target: &str| format!(r#"<Relationships><Relationship Id="r" Type="x/officeDocument" Target="{target}"/></Relationships>"#);
+    let styles = br#"<w:styles xmlns:w="w"><w:style w:type="paragraph" w:styleId="H"><w:name w:val="heading 1"/></w:style></w:styles>"#;
+    let value = doc(
+        Kind::Docx,
+        &[
+            ("_rels/.rels", root("/word/document2.xml").as_bytes()),
+            ("word/document2.xml", &docx_body(r#"<w:p><w:pPr><w:pStyle w:val="H"/></w:pPr><w:r><w:t>hi</w:t></w:r></w:p>"#)),
+            ("word/_rels/document2.xml.rels", br#"<Relationships><Relationship Id="s" Type="x/styles" Target="styles2.xml"/></Relationships>"#),
+            ("word/styles2.xml", styles),
+        ],
+    );
+    let block = &value["sections"][0]["blocks"][0];
+    assert_eq!((&block["runs"][0]["text"], &block["level"]), (&"hi".into(), &1.into()));
+    let book = book(&[
+        ("_rels/.rels", root("xl/workbook2.xml").as_bytes()),
+        ("xl/workbook2.xml", br#"<workbook xmlns:r="r"><sheets><sheet name="s" r:id="a"/></sheets></workbook>"#),
+        ("xl/_rels/workbook2.xml.rels", br#"<Relationships><Relationship Id="a" Type="x/worksheet" Target="s.xml"/></Relationships>"#),
+        ("xl/s.xml", br#"<worksheet><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>"#),
+    ]);
+    assert_eq!(book.meta()["sheets"][0]["rows"], 1);
+}
+
+#[test]
 fn hwpx_shows_captions_with_their_numbers_and_every_shape_of_a_group() {
     let caption = |side: &str, kind: &str, what: &str, n: u32, t: &str| {
         format!(r#"<hp:caption side="{side}"><hp:subList><hp:p><hp:run><hp:t>{what} </hp:t><hp:ctrl><hp:autoNum num="{n}" numType="{kind}"><hp:autoNumFormat type="DIGIT"/></hp:autoNum></hp:ctrl><hp:t> {t}</hp:t></hp:run></hp:p></hp:subList></hp:caption>"#)
