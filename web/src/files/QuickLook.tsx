@@ -64,6 +64,8 @@ export function QuickLook({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  // A text picked by dragging may end outside: the browser calls that a click there.
+  const pressedOutside = useRef(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -106,7 +108,16 @@ export function QuickLook({
   if (!entry) return null;
 
   return (
-    <div ref={root} className="ql-backdrop" onClick={tryClose}>
+    <div
+      ref={root}
+      className="ql-backdrop"
+      onMouseDown={(e) => {
+        pressedOutside.current = e.target === e.currentTarget;
+      }}
+      onClick={() => {
+        if (pressedOutside.current) tryClose();
+      }}
+    >
       <div
         className="ql-modal"
         role="dialog"

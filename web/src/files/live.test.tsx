@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { strings } from "../strings";
 import { watchFolder } from "./api";
 import { FilePreviewBody } from "./FilePreviewBody";
+import { QuickLook } from "./QuickLook";
 import { fakeServer, fakeUploads, file, folder, names, openFiles, pickUploads, press, row } from "./testServer";
 
 const t = strings.files;
@@ -275,4 +276,20 @@ it("closes a menu opened on a file of the folder being left", async () => {
   // What it would do now, it would do to the file of that name in the other folder.
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.getAllByTestId("file-row").filter((one) => one.dataset.selected)).toEqual([]);
+});
+
+it("stays open when a drag over its text ends outside it", () => {
+  fakeServer({});
+  const closed = vi.fn();
+  const { container } = render(<QuickLook dirPath="/w" items={[file("dragged.txt")]} index={0} onIndexChange={() => undefined} onOpenFull={() => undefined} onClose={closed} onSaved={() => undefined} />);
+  const veil = container.querySelector(".ql-backdrop")!;
+  // The browser gives the click to what holds both ends of the drag.
+  fireEvent.mouseDown(screen.getByRole("dialog"));
+  fireEvent.mouseUp(veil);
+  fireEvent.click(veil);
+  expect(closed).not.toHaveBeenCalled();
+  fireEvent.mouseDown(veil);
+  fireEvent.mouseUp(veil);
+  fireEvent.click(veil);
+  expect(closed).toHaveBeenCalledTimes(1);
 });
