@@ -210,8 +210,11 @@ async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
                                 if !watching.iter().any(|w| w.pane == pane) {
                                     // Find its session now, so following starts from this moment.
                                     crate::claude::inspect(&state, &pane).await;
-                                    let mut watched = Follow { pane, at: None };
-                                    follow(&state, &mut watched).await;
+                                    // The app reads the talk itself meanwhile: what it already has read is where to go on.
+                                    let mut watched = Follow { at: state.claude.just_read(device, &pane), pane };
+                                    if watched.at.is_none() {
+                                        follow(&state, &mut watched).await;
+                                    }
                                     watching.push(watched);
                                 }
                             }
