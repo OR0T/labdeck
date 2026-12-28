@@ -35,6 +35,7 @@ import { chosenWallpaper, onWallpaper, wallpaperVersion } from "./wallpaper";
 import { appOf, type App, type Area, type Desk, type Spot, type Win } from "./windows";
 import "../session/session.css";
 import "./desktop.css";
+import "./glass.css";
 import "./shell.css";
 import "./spaces.css";
 
@@ -86,6 +87,13 @@ function Told({ onPath }: { onPath: (path: string) => void }) {
   return null;
 }
 
+type Wall = { choice: string; version: number };
+const wallPicture = (wall: Wall) => (wall.choice === "image" ? { backgroundImage: `url("${keyed(`/api/wallpaper?v=${wall.version}`)}")` } : undefined);
+/** The copy of the wallpaper behind a window is drawn this many times smaller, and goes this far past
+ *  the desktop's edges, which the blur would else let fade. */
+const GLASS_SCALE = 8;
+const GLASS_PAST = 80;
+
 interface FrameProps {
   win: Win;
   order: number;
@@ -111,12 +119,14 @@ interface FrameProps {
   onMoveTo: (space: number | "new") => void;
   /** Wholly under other windows. */
   under: boolean;
+  /** The desktop's wallpaper, which shows through a window of glass. */
+  wall: Wall;
   /** Told the window that is on its way out, and no longer hides those under it. */
   onLeaving: (id: number | undefined) => void;
   children: ReactNode;
 }
 
-function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, here, mounted, card, onMoveTo, under, onLeaving, children }: FrameProps) {
+function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along, settle, here, mounted, card, onMoveTo, under, wall, onLeaving, children }: FrameProps) {
   const frame = useRef<HTMLElement>(null);
   const barEl = useRef<HTMLElement>(null);
   const app = appOf(win.path);
@@ -369,6 +379,19 @@ function Frame({ win, order, isFront, area, change, spot, onPick, onZone, along,
       onPointerDownCapture={() => !spot && !inCard && !isFront && change((now) => desk.front(now, win.id))}
       onPointerDown={carry}
     >
+      {!unseen && (
+        <div className="win-glass" aria-hidden="true">
+          <div
+            style={{
+              width: (area.w + 2 * GLASS_PAST) / GLASS_SCALE,
+              height: (area.h + 2 * GLASS_PAST) / GLASS_SCALE,
+              transform: `translate(${-GLASS_PAST - (win.full ? 0 : win.x)}px, ${-GLASS_PAST - (win.full ? 0 : win.y)}px) scale(${GLASS_SCALE})`,
+            }}
+          >
+            <i data-wallpaper={wall.choice} style={wallPicture(wall)} />
+          </div>
+        </div>
+      )}
       {win.full && !kept && !spot && (
         <div
           className="win-bar-edge"
@@ -949,7 +972,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     <div className="desk" data-dock={dockSide} data-dock-out={dockOut}>
       {bar}
       {/* The wallpaper, behind the windows and the Dock's strip. */}
-      <div className="desk-wall" aria-hidden="true" data-wallpaper={wallpaper.choice} style={wallpaper.choice === "image" ? { backgroundImage: `url("${keyed(`/api/wallpaper?v=${wallpaper.version}`)}")` } : undefined} />
+      <div className="desk-wall" aria-hidden="true" data-wallpaper={wallpaper.choice} style={wallPicture(wallpaper)} />
       <div
         className="desk-area"
         ref={space}
@@ -979,7 +1002,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
                 }
               : undefined;
             return (
-              <Frame key={win.id} win={win} order={order} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} here={winSpace === current} mounted={mounted} card={card} under={under(win.id)} onLeaving={setLeaving} onMoveTo={(to) => change((now) => {
+              <Frame key={win.id} win={win} order={order} isFront={win === top} area={area} change={change} spot={spots?.get(win.id)} onZone={setZone} along={desk.alongLines(win, lines)} settle={(zone) => desk.zoneFor(state, win.id, zone)} here={winSpace === current} mounted={mounted} card={card} under={under(win.id)} wall={wallpaper} onLeaving={setLeaving} onMoveTo={(to) => change((now) => {
                 const there = to === "new" ? desk.addSpace(now, false) : now;
                 return desk.moveToSpace(there, win.id, to === "new" ? desk.spacesOf(there).length - 1 : to);
               })} onPick={() => {

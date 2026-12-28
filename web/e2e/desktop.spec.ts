@@ -1597,3 +1597,54 @@ test("the title bar of full windows is kept by its pin, in room of its own, unti
   await expect.poll(async () => Number(await term.getAttribute("data-rows"))).toBe(rows);
   await expect(termWin.locator(".win-bar-handle")).toBeVisible();
 });
+
+test("in the Mac's own look the wallpaper shows through windows and bars", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page, "/files");
+  const files = windows(page).first();
+  const glass = files.locator(".win-glass");
+  const behind = (what: Locator) => what.evaluate((element) => getComputedStyle(element).backdropFilter);
+  // labdeck's own look has none of it.
+  await expect(glass).toBeHidden();
+  expect(await behind(bar(page))).toBe("none");
+
+  await page.evaluate(() => localStorage.setItem("labdeck.design", '"raw"'));
+  await page.reload();
+  await expect(glass).toBeVisible();
+  expect(await behind(bar(page))).toContain("blur");
+  expect(await files.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  await expect(glass.locator("[data-wallpaper]")).toHaveAttribute("data-wallpaper", "dusk");
+
+  // The copy of the wallpaper stays where the wallpaper is while the window moves over it.
+  const copy = async () => {
+    await expect.poll(() => files.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
+    return (await glass.locator("[data-wallpaper]").boundingBox())!;
+  };
+  await dragBy(page, files.locator(".win-size.bottom-right"), -400, -300);
+  const [was, from] = [await copy(), await box(files)];
+  await dragBy(page, files.locator(".win-title"), 150, 90);
+  const [now, to] = [await copy(), await box(files)];
+  expect(Math.round(to.x - from.x)).toBeGreaterThan(50);
+  expect([Math.round(now.x - was.x), Math.round(now.y - was.y)]).toEqual([0, 0]);
+
+  // A menu of the bar opens over the windows.
+  await bar(page).getByRole("button", { name: "창", exact: true }).click();
+  const menu = bar(page).getByRole("menu").first();
+  await expect(menu).toBeVisible();
+  expect(await menu.evaluate((element) => {
+    const at = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(at.x + at.width / 2, at.y + at.height - 8));
+  })).toBe(true);
+  await page.keyboard.press("Escape");
+
+  // A window that lies wholly under another has no copy to draw.
+  await dockOut(page);
+  await dock(page).getByRole("button", { name: "서버" }).click();
+  await fill(page);
+  await expect(files).toHaveAttribute("data-covered", "true");
+  await expect(glass).toHaveCount(0);
+
+  // A device that asks for less transparency gets none.
+  const less = await page.context().newCDPSession(page);
+  await less.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
+  await expect.poll(() => behind(bar(page))).toBe("none");
+});

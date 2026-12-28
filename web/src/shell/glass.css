@@ -1,0 +1,130 @@
+/* The desktop in the Mac's own look: windows, bars, menus and the Dock are glass, and the wallpaper
+   shows through them, blurred. A window shows the wallpaper alone, from a small copy of its own:
+   nothing is blurred again as windows move or what lies under them changes, and no words of a
+   window behind show through. What is read, a talk or a list of files, lies on a denser pane than
+   what stands around it. Terminals, and pages in a frame, keep their own ground. theme.ts puts
+   data-glass on the page, not where a device asks for less transparency: Safari knows no such
+   question in a style sheet, and would leave out what depends on its answer. */
+.win-glass {
+  display: none;
+}
+/* What is behind the glass is first drawn towards the theme's own lightness, so that words are
+   read as well over a dark wallpaper as over a light one. */
+:root[data-glass] .desk {
+  --pane: color-mix(in srgb, var(--bg) 70%, transparent);
+  --pane-read: color-mix(in srgb, var(--surface) 62%, transparent);
+  --pane-line: color-mix(in srgb, var(--ink) 12%, transparent);
+  --pane-edge: rgba(255, 255, 255, 0.6);
+  --pane-tone: saturate(220%) contrast(45%) brightness(145%);
+  --pane-blur: blur(36px) var(--pane-tone);
+}
+:root[data-glass]:is([data-theme="dark"], [data-theme="night"]) .desk {
+  --pane: color-mix(in srgb, var(--bg) 58%, transparent);
+  --pane-edge: rgba(255, 255, 255, 0.16);
+  --pane-tone: saturate(190%) contrast(70%) brightness(45%);
+  --pane-blur: blur(36px) var(--pane-tone);
+}
+:root[data-glass]:is([data-theme="light"], [data-theme="warm"]) .desk {
+  --muted: color-mix(in srgb, var(--ink) 74%, var(--bg));
+}
+
+:root[data-glass] .desk > .desk-wall {
+  grid-row: 1 / -1;
+  margin-top: calc(-1 * var(--status-bar));
+}
+:root[data-glass] .desk > .menubar,
+:root[data-glass] .desk .dock,
+:root[data-glass] .desk .menu-list,
+:root[data-glass] .desk .dock-list,
+:root[data-glass] .desk .files-ctxmenu,
+:root[data-glass] .desk .search {
+  background: var(--pane);
+  -webkit-backdrop-filter: var(--pane-blur);
+  backdrop-filter: var(--pane-blur);
+  border-color: var(--pane-line);
+}
+:root[data-glass] .desk > .menubar {
+  /* Glass keeps its menus in its own layer, which therefore stands where they stood. */
+  z-index: 200;
+}
+:root[data-glass] .desk .dock {
+  border-radius: 24px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18), inset 0 1px 0 var(--pane-edge);
+}
+
+:root[data-glass] .desk .win {
+  background: none;
+  border-color: var(--pane-line);
+  border-radius: 14px;
+}
+:root[data-glass] .desk .win-glass {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: 13px;
+  background: var(--bg);
+}
+:root[data-glass] .desk .win-glass > div {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  transform-origin: 0 0;
+  /* Drawn at its small size, then made large. It slides as its window does. */
+  will-change: transform;
+  transition: transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+/* The filter is on what lies in the sliding layer, so that it is drawn once and not at each move. */
+:root[data-glass] .desk .win-glass i {
+  position: absolute;
+  inset: 0;
+  background-color: color-mix(in srgb, var(--ink) 7%, var(--bg));
+  background-position: center;
+  background-size: cover;
+  filter: blur(4.5px) var(--pane-tone);
+}
+:root[data-glass] .desk :is(.win[data-dragging], .desk-area[data-dividing], .desk-area[data-fitting]) .win-glass > div {
+  transition: none;
+}
+:root[data-glass] .desk .win-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 13px;
+  background: var(--pane);
+  box-shadow: inset 0 1px 0 var(--pane-edge);
+}
+:root[data-glass] .desk .win[data-full="true"],
+:root[data-glass] .desk .win[data-full="true"] > .win-glass,
+:root[data-glass] .desk .win[data-full="true"] > .win-glass::after {
+  border-radius: 0;
+}
+:root[data-glass] .desk .win:not([data-full="true"]) > .win-bar {
+  border-radius: 13px 13px 0 0;
+}
+:root[data-glass] .desk .win:not([data-full="true"]) > .win-body {
+  border-radius: 0 0 13px 13px;
+}
+:root[data-glass] .desk .win:not([data-full="true"]) > .win-bar,
+:root[data-glass] .desk .win[data-full="true"][data-bar-kept] > .win-bar {
+  background: none;
+  border-bottom-color: var(--pane-line);
+}
+
+:root[data-glass] .desk .win :is(.files-shell, .files-toolbar, .files-sidebar, .files-pane, .files-status, .session, .tool, .prog-viewer) {
+  background: none;
+}
+:root[data-glass] .desk .win :is(.files-canvas, .chat, .tool-main, .group) {
+  background: var(--pane-read);
+}
+:root[data-glass] .desk .win :is(.sb-item, .sb-item-row).active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+/* What is scrolled goes on under the names of the columns. */
+:root[data-glass] .desk .win .files-cols {
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
