@@ -96,7 +96,8 @@ pub struct Flags {
     pub lagged: AtomicBool,
     /// The pane or the whole session is gone.
     pub closed: AtomicBool,
-    /// The tmux client stopped, but the pane may still be there: the viewer finds the next one.
+    /// The tmux client stopped, or the pane left its session, but it may still be there: the viewer
+    /// finds the next one.
     pub ended: AtomicBool,
 }
 
@@ -634,7 +635,8 @@ impl Session {
                 for pane in gone {
                     if let Some(list) = shared.viewers.remove(&pane) {
                         for v in list {
-                            v.flags.closed.store(true, Ordering::SeqCst);
+                            // Closed, or moved to another session, whose reader the viewer finds.
+                            v.flags.ended.store(true, Ordering::SeqCst);
                         }
                     }
                 }
