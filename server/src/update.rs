@@ -51,9 +51,11 @@ pub fn keep(program: &Path, state_dir: &Path) {
 
 /// Puts the program back that `offered` replaced, and remembers not to take `offered` again.
 pub fn put_back(program: &Path, state_dir: &Path, offered: &str) -> Result<(), String> {
-    // Noted first: a release that is put back but not noted would be taken again and again.
-    std::fs::write(refused_note(state_dir), offered).map_err(|e| format!("cannot note the refused release: {e}"))?;
-    std::fs::rename(previous(program), program).map_err(|e| format!("cannot put the previous program back: {e}"))
+    // Whatever else fails, such as a full disk, the program that works comes back first.
+    std::fs::rename(previous(program), program).map_err(|e| format!("cannot put the previous program back: {e}"))?;
+    // Without the note the page says nothing; the supervisor remembers for as long as it runs.
+    let _ = std::fs::write(refused_note(state_dir), offered);
+    Ok(())
 }
 
 /// `1.2.3` or `v1.2.3` as three numbers.

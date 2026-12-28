@@ -61,6 +61,16 @@ fn a_release_that_was_put_back_is_not_taken_again_but_the_next_one_is() {
 }
 
 #[test]
+fn the_previous_program_comes_back_even_when_nothing_can_be_noted() {
+    let (site, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let from = release(site.path(), "v9.9.9", "9.9.9", None);
+    let program = installed(bin.path());
+    take(&program, "1.0.2", None, &from).unwrap();
+    labdeck::update::put_back(&program, &site.path().join("not there"), "9.9.9").unwrap();
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
+}
+
+#[test]
 fn the_same_version_is_left_alone() {
     let (site, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let from = release(site.path(), "v1.0.2", "1.0.2", None);

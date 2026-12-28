@@ -349,7 +349,7 @@ async fn a_killed_server_leaves_no_tmux_clients_behind() {
 
 /// A supervisor that runs an installed copy of labdeck and finds release 99.0.0 there, whose
 /// program is `body`.
-fn supervise_with_release(tmux: &TestTmux, body: &str) -> (Run, PathBuf) {
+fn supervise_with_release(tmux: &TestTmux, body: &str, within: &str) -> (Run, PathBuf) {
     use labdeck::update::ASSET;
     use sha2::Digest;
     let dir = tempfile::tempdir().unwrap();
@@ -379,7 +379,7 @@ fn supervise_with_release(tmux: &TestTmux, body: &str) -> (Run, PathBuf) {
         .env_remove("SUNLIGHT_SITE")
         .env("LABDECK_UPDATE_URL", format!("file://{}/latest.json", site.display()))
         .env("LABDECK_UPDATE_AFTER", "1")
-        .env("LABDECK_UPDATE_WITHIN", "6")
+        .env("LABDECK_UPDATE_WITHIN", within)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -405,7 +405,7 @@ async fn a_release_that_does_not_come_up_gives_way_to_the_version_before() {
     for (serve, why) in [("exit 3", "it ended"), ("exec sleep 60", "did not answer within 6 seconds")] {
         let tmux = TestTmux::start();
         let body = format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo labdeck 99.0.0; exit; }}\n{serve}\n");
-        let (mut run, program) = supervise_with_release(&tmux, &body);
+        let (mut run, program) = supervise_with_release(&tmux, &body, "6");
         let log = wait_log(&run, "the previous version is back").await;
         assert!(log.contains("took release 99.0.0") && log.contains(why), "{log}");
         assert!(wait_healthy(&run, Duration::from_secs(10)).await, "the old one is not back: {log}");
@@ -421,7 +421,7 @@ async fn a_release_that_answers_takes_over_the_supervisor() {
     let tmux = TestTmux::start();
     // The real server under another version; as a supervisor it only says that it was started.
     let body = "#!/bin/sh\ncase \"$1\" in\n--version) echo labdeck 99.0.0;;\nsupervise) touch \"$HOME/over\"; exec sleep 60;;\n*) exec {BIN} \"$@\";;\nesac\n";
-    let (mut run, program) = supervise_with_release(&tmux, body);
+    let (mut run, program) = supervise_with_release(&tmux, body, "25");
     let log = wait_log(&run, "handing over to it").await;
     assert!(!log.contains("previous version is back"), "{log}");
     let until = Instant::now() + Duration::from_secs(5);

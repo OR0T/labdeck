@@ -302,15 +302,18 @@ fn watch_releases(update: bool, program: &Path, state_dir: &Path, log: &SharedLo
     let (program, state_dir, log) = (program.to_path_buf(), state_dir.to_path_buf(), log.clone());
     tokio::spawn(async move {
         tokio::time::sleep(crate::update::first()).await;
+        // One that was told and left this program running did not come up, noted on disk or not.
+        let mut told: Option<String> = None;
         loop {
-            let (at, refused) = (program.clone(), crate::update::refused(&state_dir));
+            let (at, refused) = (program.clone(), told.clone().or_else(|| crate::update::refused(&state_dir)));
             let looked = tokio::task::spawn_blocking(move || crate::update::take(&at, env!("CARGO_PKG_VERSION"), refused.as_deref(), &crate::update::source())).await;
             match looked {
                 Ok(Ok(Some(version))) => {
                     // A release that is put back leaves this program running, which looks on.
-                    if tell.send(version).await.is_err() {
+                    if tell.send(version.clone()).await.is_err() {
                         return;
                     }
+                    told = Some(version);
                 }
                 Ok(Ok(None)) => {}
                 Ok(Err(why)) => note(&log, &format!("could not take a new release: {why}")),
