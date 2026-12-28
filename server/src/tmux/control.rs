@@ -579,7 +579,14 @@ impl Session {
                 let known: HashSet<u32> = images.iter().map(|image| image.id).collect();
                 let missing: BTreeSet<u32> =
                     placeholder_ids(&data, info.rows as usize).into_iter().filter(|id| !known.contains(id)).collect();
-                let _ = v.sender.try_send(Event::Screen { cols: info.cols, rows: info.rows, data: screen(&data, info), images });
+                if v.sender.try_send(Event::Screen { cols: info.cols, rows: info.rows, data: screen(&data, info), images }).is_err() {
+                    // No room left: what follows belongs to a screen the viewer never got.
+                    v.flags.lagged.store(true, Ordering::SeqCst);
+                    if let Some(list) = shared.viewers.get_mut(&pane) {
+                        list.retain(|v| v.id != viewer);
+                    }
+                    return;
+                }
                 if !missing.is_empty() {
                     match Self::ask(&mut shared, &pane, missing.clone()) {
                         Ok(asked_at) => {
