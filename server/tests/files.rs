@@ -460,3 +460,21 @@ async fn an_edited_file_stays_in_its_group() {
     let meta = std::fs::metadata(&path).unwrap();
     assert_eq!((std::fs::read_to_string(&path).unwrap().as_str(), meta.gid(), meta.mode() & 0o7777), ("two", lab, 0o660));
 }
+
+#[tokio::test]
+async fn an_edit_leaves_the_line_ends_of_a_mixed_file() {
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    for (name, was, sent, eol, now) in [
+        ("mostly-lf", "a\nb\nc\r\nd\n", "a\nB\nc\nd\n", "", "a\nB\nc\r\nd\n"),
+        ("mostly-crlf", "\u{feff}a\r\nb\r\nc\nd\r\n", "a\nx\nb\nc\nd\n", "&eol=crlf&bom=1", "\u{feff}a\r\nx\r\nb\r\nc\nd\r\n"),
+        ("one-kind", "a\nb\n", "a\r\nb\n", "", "a\r\nb\n"),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, was).unwrap();
+        let url = format!("{}&overwrite=1&edit=1{eol}", content_url(&app, &path));
+        assert_eq!(client.put(&url).body(sent).send().await.unwrap().status(), 201);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), now, "{name}");
+    }
+}
