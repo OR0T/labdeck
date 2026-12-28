@@ -293,3 +293,11 @@ it("stays open when a drag over its text ends outside it", () => {
   fireEvent.click(veil);
   expect(closed).toHaveBeenCalledTimes(1);
 });
+
+it("says so when the connection breaks in the middle of a file", async () => {
+  const server = fakeServer({});
+  server.instead = (url) =>
+    url.startsWith("/api/files/content") ? new Response(new ReadableStream({ pull: (c) => c.error(new TypeError("network")) }), { headers: { "content-type": "text/plain" } }) : undefined;
+  render(<FilePreviewBody path="/w/broken.md" zoom={1} onZoom={() => undefined} />);
+  expect((await screen.findByRole("alert")).textContent).toBe(t.unreachable);
+});
