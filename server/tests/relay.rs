@@ -757,3 +757,24 @@ async fn a_tool_that_just_started_opens_while_another_is_in_use() {
     let host = open(&app, &signed, second).await;
     assert_eq!(bare().get(app.url("/seen")).header("host", &host).send().await.unwrap().status(), 200);
 }
+
+#[tokio::test]
+async fn a_page_too_large_for_the_script_passes_as_it_is_even_when_sent_in_pieces() {
+    const PIECE: usize = 1024 * 1024;
+    let page = || async {
+        let parts = std::iter::once("<html><head></head>".to_string()).chain((0..5).map(|_| "x".repeat(PIECE)));
+        ([("content-type", "text/html")], axum::body::Body::from_stream(futures_util::stream::iter(parts.map(Ok::<_, std::io::Error>))))
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tool = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, Router::new().route("/", get(page))).await.unwrap() });
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", tool);
+    let host = open(&app, &signed, tool).await;
+    let got = bare().get(app.url("/")).header("host", &host).header("accept", "text/html,*/*").send().await.unwrap();
+    assert_eq!(got.status(), 200);
+    let text = got.text().await.unwrap();
+    assert_eq!(text.len(), "<html><head></head>".len() + 5 * PIECE);
+    assert!(text.starts_with("<html><head></head>x"));
+}

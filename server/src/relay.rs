@@ -25,6 +25,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -838,10 +839,17 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
         return response.map(Body::new);
     }
     let (mut head, body) = response.into_parts();
-    let Ok(body) = axum::body::to_bytes(Body::new(body), PAGE_LIMIT).await else {
-        return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.");
-    };
-    let body = added(&body);
+    let (mut read, mut rest) = (Vec::new(), Body::new(body).into_data_stream());
+    while let Some(part) = rest.next().await {
+        let Ok(part) = part else { return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.") };
+        read.extend_from_slice(&part);
+        // Its length was not told, and it is larger than the script is added to: it goes on as it is.
+        if read.len() > PAGE_LIMIT {
+            let read = futures_util::stream::iter([Ok(read.into())]);
+            return Response::from_parts(head, Body::from_stream(read.chain(rest)));
+        }
+    }
+    let body = added(&read);
     // The page is whole now, whatever way it came.
     head.headers.remove(TRANSFER_ENCODING);
     head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));
