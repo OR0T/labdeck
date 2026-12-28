@@ -1122,6 +1122,10 @@ export default function Files() {
     const raw = e.dataTransfer.getData(DRAG_MIME);
     const origin = dragOriginRef.current;
     handleRowDragEnd();
+    // This place takes it, not the folder on the screen as well.
+    e.stopPropagation();
+    dragCounter.current = 0;
+    setExternalDragOver(false);
     if (raw) {
       if (origin && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) < DRAG_MOVE_THRESHOLD_PX) {
         return;

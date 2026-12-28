@@ -115,3 +115,30 @@ it("keeps the list on the screen when looking again finds no server", async () =
   await server.changed();
   expect(names()).toEqual(["a.txt"]);
 });
+
+const dropped = (name: string) => ({ types: ["Files"], files: [new File(["x"], name)], items: [], getData: () => "", dropEffect: "none" });
+
+it("uploads a file dropped on a place in the path there only", async () => {
+  fakeServer({ "/w": [folder("a")], "/w/a": [file("in-a.txt")] });
+  const sent = fakeUploads();
+  openFiles("/w/a");
+  await row("in-a.txt");
+  const place = screen.getByRole("link", { name: "w" });
+  fireEvent.dragEnter(place, { dataTransfer: dropped("x.txt") });
+  fireEvent.drop(place, { dataTransfer: dropped("x.txt") });
+  await tick();
+  expect(sent.map((one) => one.path)).toEqual(["/w/x.txt"]);
+});
+
+it("takes the drop sign away after a file was dropped on a folder of the list", async () => {
+  fakeServer({ "/w": [folder("a")] });
+  const sent = fakeUploads();
+  openFiles("/w");
+  const target = await row("a");
+  fireEvent.dragEnter(target, { dataTransfer: dropped("x.txt") });
+  expect(screen.queryByText(t.dropHint)).not.toBeNull();
+  fireEvent.drop(target, { dataTransfer: dropped("x.txt") });
+  await tick();
+  expect(sent.map((one) => one.path)).toEqual(["/w/a/x.txt"]);
+  expect(screen.queryByText(t.dropHint)).toBeNull();
+});
