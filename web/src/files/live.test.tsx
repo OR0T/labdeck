@@ -161,3 +161,28 @@ it("asks about the files of two uploads one after the other", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getAllByText(t.transferSkipped)).toHaveLength(2);
 });
+
+it("sends the rest of an upload when the screen was left and one file is there already", async () => {
+  fakeServer({ "/w": [file("one")] });
+  const sent = fakeUploads();
+  const { unmount } = openFiles("/w");
+  await row("one");
+  pickUploads("one", "two", "three");
+  unmount();
+  await sent[0].end(409);
+  expect(sent.map((one) => one.path)).toEqual(["/w/one", "/w/two"]);
+  expect(sent.some((one) => one.overwrite)).toBe(false);
+});
+
+it("sends the rest of an upload when the screen is left with the question open", async () => {
+  fakeServer({ "/w": [file("one")] });
+  const sent = fakeUploads();
+  const { unmount } = openFiles("/w");
+  await row("one");
+  pickUploads("one", "two");
+  await sent[0].end(409);
+  screen.getByRole("dialog");
+  unmount();
+  await tick();
+  expect(sent.map((one) => one.path)).toEqual(["/w/one", "/w/two"]);
+});
