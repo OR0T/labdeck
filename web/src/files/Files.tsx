@@ -1133,8 +1133,8 @@ export default function Files() {
   function retryTransfer(id: string) {
     const found = transfers.find((x) => x.id === id);
     if (!found) return;
-    cancelledIds.current.delete(id);
-    const reset: TransferItem = { ...found, status: "queued", loaded: 0, speedBps: 0, error: undefined };
+    // Under a new id: the batch it was in may still be running, and must not send it as well.
+    const reset: TransferItem = { ...found, id: `${id}-r`, status: "queued", loaded: 0, speedBps: 0, error: undefined };
     updateTransfer(id, reset);
     void runTransferBatch([reset]);
   }

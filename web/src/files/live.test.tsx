@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { strings } from "../strings";
 import { watchFolder } from "./api";
@@ -313,4 +313,21 @@ it("sorts a folder of very many files without making the page wait", () => {
   };
   const least = time(() => [...many].sort((a, b) => plain.compare(a.name, b.name)));
   expect(time(() => sortEntries(many, "name", "asc"))).toBeLessThan(least * 5);
+});
+
+it("sends a file once that was cancelled and tried again before its turn came", async () => {
+  fakeServer({ "/w": [file("a")] });
+  const sent = fakeUploads();
+  openFiles("/w");
+  await row("a");
+  pickUploads("one", "two");
+  fireEvent.click(within(screen.getByText("two").closest(".transfer-row")!).getByRole("button", { name: t.transferCancel }));
+  fireEvent.click(screen.getByRole("button", { name: t.transferRetry }));
+  await tick();
+  expect(sent.map((one) => one.path)).toEqual(["/w/one", "/w/two"]);
+  await sent[1].end(201);
+  await sent[0].end(201);
+  await tick();
+  expect(sent.map((one) => one.path)).toEqual(["/w/one", "/w/two"]);
+  expect(screen.getAllByText(t.transferDone)).toHaveLength(2);
 });
