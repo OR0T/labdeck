@@ -18,7 +18,8 @@ It uses the same server and web client as the [Mac app](README.md).
    builds have no Authenticode signature and may trigger SmartScreen.
 4. If PowerShell uses `ssh my-lab`, select or enter just `my-lab` in
    **SSH 호스트**. The server port is labdeck's port (default **8770**).
-   Set any custom SSH port in the alias's `Port` entry. **서버 확인** checks
+   Set any custom SSH port in the alias's `Port` entry. Enter in either field
+   checks first, then connects once the port is confirmed. **서버 확인** checks
    the account, executable, selected and configured ports and prerequisites
    over SSH without installing or starting anything. Enter a custom runtime
    port yourself if it differs from both ports checked.

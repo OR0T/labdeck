@@ -14,8 +14,7 @@
     <button id="print" type="button">인쇄</button>
   </header>
   <main>
-    <p class="intro">연구 서버에서 하던 일을 한 창에서 이어 가세요.
-      앱이 SSH로 연결하면 <strong>Linux 서버에서 실행 중인 labdeck</strong>이 터미널, 파일, GPU 상태를 보여 줍니다.
+    <p class="intro">Windows 앱은 SSH로 <strong>Linux 서버의 labdeck</strong>에 연결합니다. 서버에서 터미널과 파일을 열고 GPU 상태를 확인할 수 있습니다.
       앱을 닫아도 서버의 tmux 세션은 계속 실행됩니다.</p>
     <div class="tools" role="search">
       <input id="search" type="search" aria-label="사용법 검색" placeholder="사용법 검색 · 포트, 로그인, Codex…" maxlength="100" autocomplete="off">
@@ -32,7 +31,7 @@
     <section id="start">
       <h2>처음 연결</h2>
       <details open data-keywords="시작 첫 실행 처음 사용 호스트 별칭 접속">
-        <summary>앱을 열었어요. 무엇부터 하면 되나요?</summary>
+        <summary>처음 연결할 때 무엇을 준비하나요?</summary>
         <ol>
           <li>Windows 시작 메뉴에서 <b>PowerShell</b>을 여세요. <code>ssh my-lab</code>에서 <code>my-lab</code>을 내 별칭이나 <code>사용자@서버</code>로 바꿔 접속하세요. 처음 보는 서버 키 지문은 관리자에게 확인하세요. 암호를 물으면 이 도움말에서 <b>인증 실패</b>를 검색하세요.</li>
           <li><b>Windows 앱</b>에서 같은 SSH 호스트를 고르거나 입력하세요. 서버 포트는 기본 <b>8770</b>입니다. labdeck을 다른 번호로 실행했다면 그 번호를 입력하세요.</li>
@@ -40,7 +39,7 @@
           <li>실행 중인 포트가 입력한 번호와 다르면 <b>확인한 포트 적용</b>을 누르세요. 번호가 맞으면 <b>연결</b>을 누르세요.</li>
           <li>로그인 화면에서 <b>설정 코드</b>를 요청하면 아래 안내대로 코드를 받으세요. 비밀번호만 묻는다면 기존 labdeck 비밀번호를 입력하세요.</li>
         </ol>
-        <p>공용 서버에서는 로그인 전에 꼭 <b>서버 확인</b>으로 내 계정의 포트인지 확인하세요. 바로 <b>연결</b>하면 어느 계정에서 실행 중인지 확인하지 않습니다.</p>
+        <p>호스트나 포트를 입력하고 Enter를 누르면 먼저 <b>서버 확인</b>을 합니다. 바로 <b>연결</b>하면 어느 계정에서 실행 중인지 확인하지 않습니다.</p>
       </details>
       <details data-keywords="SSH 별명 alias user@host HostName config -p 주소 이름 복사 명령어">
         <summary>SSH 별칭이 뭔가요? 호스트 칸에 무엇을 입력하나요?</summary>

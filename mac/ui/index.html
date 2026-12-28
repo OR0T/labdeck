@@ -29,33 +29,33 @@
           <li id="step-login"><span>3</span> 로그인</li>
         </ol>
         <div id="guide-host" hidden>
-          <h2 tabindex="-1" aria-describedby="step-host">PowerShell에서 SSH로 접속해 보세요</h2>
-          <p>처음 보는 서버 키 지문은 관리자에게 확인하세요. 앱을 쓰려면 암호 입력 없이 접속할 수 있어야 합니다.</p>
+          <h2 tabindex="-1" aria-describedby="step-host">SSH 호스트 선택하기</h2>
+          <p>평소 접속하는 서버를 고르거나 <code>사용자@서버</code>를 입력하세요. 앞의 <code>ssh</code>는 뺍니다.</p>
           <div class="guide-example">
             <div>PowerShell 예시<code>ssh my-lab</code></div>
             <span aria-hidden="true">→</span>
             <div>앱의 SSH 호스트<code>my-lab</code></div>
           </div>
-          <p><code>my-lab</code>은 서버의 별칭입니다. 앱에서는 내 별칭을 고르거나 <code>ssh</code>를 빼고 <code>사용자@서버</code>만 입력하세요.</p>
+          <p>암호 입력 없이 SSH로 접속할 수 있어야 합니다. 처음 접속할 때는 PowerShell에서 서버 키 지문을 관리자와 확인하세요.</p>
         </div>
         <div id="guide-server" hidden>
-          <h2 tabindex="-1" aria-describedby="step-server">내 계정의 서버 상태를 확인하세요</h2>
-          <p>서버 포트의 기본값은 <strong>8770</strong>입니다. 따로 정한 번호가 있으면 입력한 뒤 <strong>서버 확인</strong>을 누르세요. 이때는 설치하거나 실행하지 않습니다.</p>
+          <h2 tabindex="-1" aria-describedby="step-server">서버에서 labdeck 확인하기</h2>
+          <p>포트는 따로 정한 값이 없으면 <strong>8770</strong>으로 두세요. <strong>서버 확인</strong>은 내 계정의 상태만 조회합니다.</p>
           <ul>
-            <li>실행이 필요하면 계정과 포트를 확인한 뒤 <strong>설치하고 실행</strong> 또는 <strong>서버 실행</strong>을 누르세요.</li>
-            <li>실행 중인 포트가 입력값과 다르면 <strong>확인한 포트 적용</strong>을 누르세요. 번호가 맞으면 <strong>연결</strong>을 누르세요.</li>
+            <li>실행 중이면 <strong>연결</strong>을 누르세요. 포트가 다를 때만 먼저 <strong>확인한 포트 적용</strong>을 누르세요.</li>
+            <li>꺼져 있으면 <strong>서버 실행</strong>을, 설치 전이면 계정과 포트를 확인한 뒤 <strong>설치하고 실행</strong>을 누르세요.</li>
           </ul>
         </div>
         <div id="guide-login" hidden>
-          <h2 tabindex="-1" aria-describedby="step-login">설정 코드는 서버에서 받으세요</h2>
-          <p>로그인 화면에서 코드를 요청하면 PowerShell에서 같은 서버에 같은 계정으로 접속하세요. 열린 <strong>Linux 터미널</strong>에 아래 명령을 입력하세요.</p>
+          <h2 tabindex="-1" aria-describedby="step-login">labdeck에 로그인하기</h2>
+          <p>설정 코드를 묻는 경우에만 같은 계정으로 SSH에 접속해 <strong>Linux 터미널</strong>에서 실행하세요.</p>
           <code class="guide-command">~/.local/bin/labdeck setup-code</code>
-          <p>10분 안에 앱에 코드를 입력하고 10자 이상의 새 비밀번호를 정하세요. 이미 설정했다면 기존 labdeck 비밀번호로 로그인하세요.</p>
+          <p>10분 안에 앱에 코드를 입력하고 비밀번호를 10자 이상으로 정하세요. 이미 설정했다면 기존 labdeck 비밀번호를 쓰세요.</p>
         </div>
         <div class="guide-actions">
           <button type="button" class="btn btn-ghost" id="guide-skip">건너뛰기</button>
           <button type="button" class="btn btn-secondary" id="guide-back" hidden>이전</button>
-          <button type="button" class="btn btn-primary" id="guide-next">다음</button>
+          <button type="button" class="btn btn-secondary" id="guide-next">다음</button>
         </div>
       </section>
 
@@ -110,9 +110,9 @@
             </label>
             <button type="button" class="btn btn-secondary win-only" id="btn-default">기본값 8770</button>
           </details>
-          <p class="win-only note" id="port-note">SSH 포트는 SSH 설정을 따릅니다. 이 PC의 포트는 앱이 자동으로 고릅니다.</p>
+          <p class="win-only note" id="port-note">SSH 포트는 SSH 설정을 따르며, 이 PC의 포트는 자동으로 정합니다.</p>
           <div class="win-only check-block" id="check-block" role="group" aria-label="서버 확인" tabindex="-1">
-            <p id="check-hint" class="note">먼저 <strong>서버 확인</strong>으로 내 계정의 실행 상태를 확인하세요. <strong>연결</strong>은 입력한 포트로 바로 접속합니다.</p>
+            <p id="check-hint" class="note">공용 서버에서는 <strong>서버 확인</strong>으로 내 계정의 포트인지 먼저 확인하세요. <strong>연결</strong>은 바로 접속합니다.</p>
             <div id="check-result" role="status" aria-live="polite" aria-atomic="true"></div>
             <button type="button" class="btn btn-primary" id="btn-setup" hidden>설치하고 실행</button>
             <button type="button" class="btn btn-primary" id="btn-apply" hidden>확인한 포트 적용</button>

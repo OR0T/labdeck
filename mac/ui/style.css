@@ -388,11 +388,7 @@ body:not(.windows) .win-only, .windows .advanced summary, .windows [hidden] {
 .windows #btn-guide { color: var(--ok-text); }
 .windows #help-error { grid-column: 1 / -1; flex-basis: 100%; color: var(--err-text); }
 .windows #help-error:empty { display: none; }
-.windows #connection-guide {
-  padding: clamp(16px, 2.4vw, 28px);
-  background: linear-gradient(155deg, var(--accent-soft), transparent 60%), var(--card);
-  box-shadow: 0 8px 28px #082c260a;
-}
+.windows #connection-guide { padding: clamp(16px, 2vw, 24px); }
 .windows .guide-steps {
   display: flex;
   flex-wrap: wrap;
@@ -419,7 +415,7 @@ body:not(.windows) .win-only, .windows .advanced summary, .windows [hidden] {
 .windows .guide-steps [aria-current="step"] span { background: #07665d; color: white; border-color: transparent; }
 .windows #connection-guide h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
   line-height: 1.4;
   letter-spacing: -.4px;
   text-wrap: balance;
@@ -431,9 +427,8 @@ body:not(.windows) .win-only, .windows .advanced summary, .windows [hidden] {
 .windows #connection-guide li::marker { color: var(--ok-text); }
 .windows .guide-example, .windows .guide-command {
   margin: 14px 0;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  background: var(--bg);
+  border-radius: 10px;
   padding: 11px 14px;
 }
 .windows .guide-example {
@@ -455,6 +450,7 @@ body:not(.windows) .win-only, .windows .advanced summary, .windows [hidden] {
 }
 .windows .guide-example div:last-child code { color: var(--ok-text); }
 .windows .guide-actions { margin-top: 20px; }
+.windows #guide-next { color: var(--ok-text); min-width: 72px; }
 .windows #guide-skip { margin-right: auto; }
 .windows .host-list { max-height: 190px; gap: 2px; }
 .windows .host-item { border-color: transparent; padding: 9px 12px; border-radius: 11px; }
@@ -474,6 +470,7 @@ body:not(.windows) .win-only, .windows .advanced summary, .windows [hidden] {
 .windows .form-actions, .windows .status-actions { flex-wrap: wrap; }
 .windows .form-actions { gap: 10px; }
 .windows .check-block { padding: 13px 15px; border-radius: 12px; background: var(--bg); scroll-margin-block: 12px; }
+.windows .check-block[data-state=""] { background: transparent; border-top: 1px solid var(--border); padding: 12px 0 0; border-radius: 0; }
 .windows .check-block[data-state="error"] { background: var(--err-bg); color: var(--err-text); }
 .windows .check-block[data-state="ready"] { background: var(--ok-bg); color: var(--ok-text); }
 .windows .check-block[data-state="offer"] { background: var(--accent-soft); }
@@ -525,7 +522,6 @@ body:not(.windows) .win-only, .windows .advanced summary, .windows [hidden] {
 @media (max-width: 400px), (max-height: 560px) {
   .windows .shell { padding-block: 12px; gap: 10px; }
   .windows .guide-steps { gap: 6px 10px; margin-bottom: 10px; font-size: 12px; }
-  .windows #connection-guide h2 { font-size: 18px; }
   .windows .guide-example, .windows .guide-command { padding: 8px; margin: 10px 0; }
   .windows .guide-actions { margin-top: 12px; }
   .windows .host-list { max-height: 120px; }
