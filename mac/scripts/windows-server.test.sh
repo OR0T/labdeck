@@ -112,6 +112,23 @@ for seen in 9010 8770; do
 done
 printf 'labdeck\000serve\000--port\0009008\000' > "$proc/cmdline"
 expect ACTIVE check 9010 0
+
+# The child and its supervisor both advertise 9008. Borrow the new shell's pid
+# for the supervisor so kill -0 sees two live processes without a background job.
+: > "$dir/checked"
+result=$(sh -ec '
+    echo "$$" > "$HOME/.local/share/labdeck/supervise.pid"
+    mkdir "$FIXTURE/proc/$$"
+    ln -s "$HOME/.local/bin/labdeck" "$FIXTURE/proc/$$/exe"
+    printf "labdeck\000supervise\000--port=9008\000" > "$FIXTURE/proc/$$/cmdline"
+    exec sh -s -- check 9010 0
+' < "$dir/request")
+test "$result" = "
+LABDECK ACTIVE" || { echo "$result"; exit 1; }
+test "$(cat "$dir/checked")" = "$(printf '9010\n8770\n9008')" || { cat "$dir/checked"; exit 1; }
+rm "$state/supervise.pid"
+echo "OK queried the child and supervisor's port only once"
+
 touch "$dir/running-9008"
 expect 'running 9008' check 9010 0
 expect 'running 9008' start 9010 1010
