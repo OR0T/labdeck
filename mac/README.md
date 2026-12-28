@@ -2,6 +2,10 @@
 
 A lightweight macOS wrapper (Tauri 2 + system WebKit) for labdeck.
 
+The [Windows x64 app](WINDOWS.md) builds from this directory too. The server
+contract below applies to both apps. The menu, SSH and update instructions
+on this page describe macOS.
+
 ## What it does
 
 - **SSH tunnel management:** Reads host aliases from `~/.ssh/config` (including `Include` files)
