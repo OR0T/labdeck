@@ -1086,6 +1086,7 @@ export const strings = {
     where: "폴더 위치",
     noMatch: "찾는 논문이 없습니다.",
     emptyFolder: "이 폴더에는 PDF가 없습니다.",
+    more: (shown: number) => `PDF가 너무 많아 ${shown.toLocaleString()}개까지만 보입니다. 나머지는 파일 화면에서 열 수 있습니다.`,
     count: (n: number) => `${n}편`,
     openReader: "Sunlight 열기",
     starting: "Sunlight를 시작하는 중",

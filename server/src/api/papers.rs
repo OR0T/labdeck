@@ -130,7 +130,7 @@ async fn list(State(state): State<AppState>, Authed(_): Authed) -> Result<Json<V
         Some(sunlight::Phase::Failed(why)) => (None, Some(why)),
         None => (None, None),
     };
-    Ok(Json(json!({"folder": folder, "papers": found, "reader": reader.map(|(_, port)| port), "can_start": can_start, "preparing": preparing, "setup_error": setup_error})))
+    Ok(Json(json!({"folder": folder, "more": found.len() >= papers::MOST, "papers": found, "reader": reader.map(|(_, port)| port), "can_start": can_start, "preparing": preparing, "setup_error": setup_error})))
 }
 
 async fn notes(State(state): State<AppState>, Authed(_): Authed, Query(target): Query<Target>) -> Result<Json<Value>, ApiError> {

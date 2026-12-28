@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 /// How far below the folder PDFs are looked for.
 const DEPTH: usize = 4;
-const MOST: usize = 2000;
+pub const MOST: usize = 10_000;
 
 #[derive(Debug, Serialize)]
 pub struct Paper {
@@ -109,7 +109,10 @@ pub fn read_notes(file: &Path) -> Value {
 
 /// Moves a notes file that cannot be read out of the way, so saving does not destroy it.
 pub fn set_aside(file: &Path) -> std::io::Result<()> {
-    std::fs::rename(file, file.with_extension("json.bad"))
+    // One put aside before stays: a rename would write over it.
+    let aside = (1..).map(|n| file.with_extension(if n == 1 { "json.bad".into() } else { format!("json.bad{n}") }));
+    let free = aside.into_iter().find(|path| path.symlink_metadata().is_err()).expect("there is always a next number");
+    std::fs::rename(file, free)
 }
 
 /// Stores the pages as the next revision, through a temporary file so a reader never

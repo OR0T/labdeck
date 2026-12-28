@@ -26,6 +26,8 @@ export interface Paper {
 export interface Library {
   folder: string;
   papers: Paper[];
+  /** There are more PDFs than are listed. */
+  more?: boolean;
   /** The port of a running reader that takes PDFs, if any. */
   reader: number | null;
   /** None runs, and labdeck can start one. */
@@ -166,6 +168,7 @@ export default function Papers() {
         </div>
       )}
       {library && papers.length === 0 && <p className="empty-note">{t.none(library.folder)}</p>}
+      {library?.more && <p className="empty-note">{t.more(papers.length)}</p>}
       {library && papers.length > 0 && folders.length + files.length === 0 && <p className="empty-note">{searching ? t.noMatch : t.emptyFolder}</p>}
       {folders.length + files.length > 0 && (
         <div className="group dense">
