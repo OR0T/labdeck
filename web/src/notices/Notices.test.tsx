@@ -9,7 +9,7 @@ vi.mock("../events-context", () => ({ useEvents: () => ({ snapshot, connected: t
 
 const pane = (id: string, state: AgentState) => ({
   id, index: 0, command: "claude", path: "/w", width: 80, height: 24, left: 0, top: 0, active: true, dead: false,
-  agent: { kind: "claude" as const, state, summary: "s", since: 1 },
+  agent: { kind: "claude" as const, state, summary: "s", since: 1, background: 0 },
 });
 const listing = (state: AgentState): Snapshot => ({
   sessions: ["one", "two"].map((name, n) => ({
