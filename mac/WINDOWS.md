@@ -13,12 +13,13 @@ It uses the same server and web client as the [Mac app](README.md).
    a prompt, replacing `my-lab` with your SSH host. For a protected
    key, load it in ssh-agent. The connection config stores the host and remote
    port. The walkthrough remembers only that it was shown.
-3. Open [labdeck Releases](https://github.com/OR0T/labdeck/releases) and
-   download `labdeck_<version>_x64-setup.exe` from the newest release that
-   includes it. SmartScreen may warn about installers without an Authenticode
-   signature. Compare the SHA-256 hash from PowerShell's `Get-FileHash` with
+3. Open the [latest stable release](https://github.com/OR0T/labdeck/releases/latest)
+   and download `labdeck_<version>_x64-setup.exe` under **Assets**. If the
+   installer is still building, use the previous stable release and update
+   from the app later. SmartScreen may warn about installers without an
+   Authenticode signature. Compare PowerShell's `Get-FileHash` output with
    the `.exe.sha256` file on that release before running the installer.
-   It installs for your Windows account.
+   It installs for your Windows account. You don't need Rust or Visual Studio.
 4. If PowerShell uses `ssh my-lab`, select or enter just `my-lab` in
    **SSH 호스트**. The server port is labdeck's port (default **8770**).
    Set any custom SSH port in the alias's `Port` entry. Enter in either field

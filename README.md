@@ -63,7 +63,8 @@ Installed servers check GitHub releases every 6 hours and update automatically. 
 
 ## Windows app
 
-Download `labdeck_<version>_x64-setup.exe` from [Releases](https://github.com/OR0T/labdeck/releases).
+Download `labdeck_<version>_x64-setup.exe` from the
+[latest stable release](https://github.com/OR0T/labdeck/releases/latest).
 Choose your SSH host, then **서버 확인** to check your account. If labdeck is missing,
 choose **설치하고 실행**. The app manages the SSH tunnel. See the
 [Windows guide](mac/WINDOWS.md) for SSH setup, first sign-in and updates.
