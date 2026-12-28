@@ -63,7 +63,7 @@ export function Notices() {
     const shown = new Set(onScreen.map((column) => column.dataset.pane));
     for (const place of fresh.filter((candidate) => !shown.has(candidate.pane.id))) {
       raise({
-        title: `${place.session.name} · ${strings.state[place.agent.state]}`,
+        title: `${place.session.name} · ${strings.agentName[place.agent.kind]} · ${strings.state[place.agent.state]}`,
         text: place.agent.summary,
         to: sessionPath(place.session.name, place.window.id, place.pane.id),
       });

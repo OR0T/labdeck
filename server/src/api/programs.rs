@@ -1,6 +1,6 @@
 //! API for the workspaces of the Programs screen: a terminal, a display and an agent each.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, patch, post};
@@ -99,15 +99,23 @@ async fn new_terminal(State(state): State<AppState>, Authed(_): Authed, Path(id)
 struct NewAgent {
     kind: agent::Kind,
     folder: Option<String>,
+    expected: Option<String>,
+    #[serde(default)]
+    replace: bool,
 }
 
 async fn start_agent(State(state): State<AppState>, Authed(_): Authed, Path(id): Path<String>, Body(body): Body<NewAgent>) -> Result<Json<Value>, ApiError> {
-    workspaces::start_agent(&state, &state.workspaces.get(&id)?, body.kind, body.folder).await?;
+    workspaces::start_agent(&state, &state.workspaces.get(&id)?, body.kind, body.folder, body.expected, body.replace).await?;
     told(&state, &id).await
 }
 
-async fn end_agent(State(state): State<AppState>, Authed(_): Authed, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
-    workspaces::end_agent(&state, &*state.workspaces.get(&id)?).await?;
+#[derive(Deserialize)]
+struct EndAgent {
+    expected: Option<String>,
+}
+
+async fn end_agent(State(state): State<AppState>, Authed(_): Authed, Path(id): Path<String>, Query(query): Query<EndAgent>) -> Result<StatusCode, ApiError> {
+    workspaces::end_agent(&state, &*state.workspaces.get(&id)?, query.expected.as_deref()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

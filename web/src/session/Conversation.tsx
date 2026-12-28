@@ -1,13 +1,14 @@
 import { useVirtualizer, measureElement } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, idPath, type AgentState, type Conversation as Page, type Item, type ItemPatch } from "../api";
+import { api, idPath, type AgentKind, type AgentState, type Conversation as Page, type Item, type ItemPatch } from "../api";
 import { useEvents, useEventsClient } from "../events-context";
 import { useSeen } from "../shell/seen";
 import { strings } from "../strings";
 import { Composer } from "./Composer";
+import { mailbox, rememberFirst, type Target } from "./destination";
 import { AssistantItem } from "./items/AssistantItem";
 import { FoldContext } from "./items/Fold";
-import { PaneContext, PictureItem } from "./items/Picture";
+import { PaneContext, PictureItem, SessionContext } from "./items/Picture";
 import { QuestionItem } from "./items/QuestionItem";
 import { ThinkingItem } from "./items/ThinkingItem";
 import { ToolGroupItem } from "./items/ToolGroupItem";
@@ -26,15 +27,18 @@ const t = strings.chat;
 const NEAR_BOTTOM_PX = 48;
 /** Closer to the start than this fetches the page before. */
 const NEAR_TOP_PX = 400;
-/** How long the working sign waits, after a send, for the state to say that Claude started. */
+/** How long the working sign waits, after a send, for the state to say that work started. */
 const START_MS = 15_000;
-/** How long, with Claude not working, a sent message may still be missing from the transcript. */
+/** How long, with the agent idle, a sent message may still be missing from the transcript. */
 const SHOW_MS = 30_000;
 /** How many pages back a sent message is looked for after the talk was read anew. */
 const LOOK_BACK = 10;
 
 interface Props {
   pane: string;
+  kind?: AgentKind;
+  sessionId?: string;
+  processId?: string;
   state: AgentState | null;
   /** How many commands Claude left running when its turn ended. */
   background: number;
@@ -43,8 +47,16 @@ interface Props {
 
 type Status = "loading" | "ready" | "unavailable" | "failed";
 
-/** The Claude Code conversation of one pane, read from its transcript. */
-export default function Conversation({ pane, state, background, onOpenTerminal }: Props) {
+/** Reset the thread, menu and command cache when an agent is replaced in the same pane. */
+export default function Conversation(props: Props) {
+  const { pane, kind = "claude", sessionId, processId } = props;
+  const target = useMemo(() => ({ kind, session_id: sessionId }), [kind, sessionId]);
+  const box = useMemo(() => mailbox(pane, target, processId), [pane, target, processId]);
+  useLayoutEffect(() => rememberFirst(pane, target, processId), [pane, target, processId]);
+  return <Talk key={box} {...props} box={box} target={target} />;
+}
+
+function Talk({ pane, state, background, onOpenTerminal, target, box }: Props & { target: Target; box: string }) {
   const client = useEventsClient();
   const { connected } = useEvents();
   const [thread, setThread] = useState<Thread>(emptyThread);
@@ -65,7 +77,7 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
   /** Set just before older items go in front: the row to keep where it is. */
   const anchor = useRef<{ id: string; gap: number } | null>(null);
   const folds = useMemo(() => new Map<string, boolean>(), []);
-  const sent = useSent(pane);
+  const sent = useSent(box);
   const { left, claimed } = useMemo(() => match(sent, thread.items), [sent, thread.items]);
   /** The row of a message that was sent keeps the key it had while on its way, so it is the
    *  same row, as tall as it was, when the transcript's own takes its place. */
@@ -75,11 +87,11 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     () => [...groupTools(thread.items), ...left.map((entry): Shown => ({ id: entry.id, kind: "sending", text: entry.text }))],
     [thread.items, left],
   );
-  useLayoutEffect(() => outbox.taken(pane, claimed), [pane, claimed]);
+  useLayoutEffect(() => outbox.taken(box, claimed), [box, claimed]);
 
   /** Counts the sends whose turn may not have started yet. */
   const [starting, setStarting] = useState(0);
-  const refused = useSendError(pane);
+  const refused = useSendError(box);
   useEffect(() => setStarting(0), [state, refused]);
   useEffect(() => {
     if (!starting) return;
@@ -89,12 +101,12 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
   const waiting = state === "question" || state === "permission";
   const working = state === "working" || (starting > 0 && !waiting);
 
-  // What still has not shown once Claude is idle never will: a command that writes nothing.
+  // What still has not shown once the agent is idle never will: a command that writes nothing.
   useEffect(() => {
     if (!sent.length || !connected || status === "loading" || (state !== "done" && state !== null)) return;
-    const timer = setTimeout(() => outbox.expire(pane), SHOW_MS);
+    const timer = setTimeout(() => outbox.expire(box), SHOW_MS);
     return () => clearTimeout(timer);
-  }, [pane, sent, connected, status, state]);
+  }, [box, sent, connected, status, state]);
 
   const seen = useSeen();
   /** Where the reader was while the list was last laid out. */
@@ -117,10 +129,12 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
 
   const fetchPage = useCallback(
     async (cursor: number | null): Promise<Page> => {
-      const query = cursor === null ? "" : `?before=${cursor}`;
-      return api.get<Page>(`/api/panes/${idPath(pane)}/conversation${query}`);
+      const query = new URLSearchParams();
+      if (cursor !== null) query.set("before", String(cursor));
+      if (target.session_id) query.set("session_id", target.session_id);
+      return api.get<Page>(`/api/panes/${idPath(pane)}/conversation${query.size ? "?" + query : ""}`);
     },
-    [pane],
+    [pane, target],
   );
 
   /** Fetches the page before what is shown. Pages can be empty (bookkeeping lines only), so it keeps going. */
@@ -153,6 +167,7 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     let stale = false;
     const anew = () => {
       begun.current += 1;
+      anchor.current = null;
       fetching.current = false;
       folds.clear();
       keys.current.clear();
@@ -170,9 +185,10 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     setStatus("loading");
     /** What comes before the page does: it goes behind it. */
     let early: (Item | ItemPatch)[] | null = [];
-    const unlisten = client.onConversation(pane, (incoming, again) => {
+    const unlisten = client.onConversation(pane, (incoming, again, sessionId) => {
+      if (sessionId && target.session_id && sessionId !== target.session_id) return;
       if (!again) return early ? void early.push(...incoming) : setThread((now) => addNewer(now, incoming));
-      outbox.dropCommands(pane);
+      outbox.dropCommands(box);
       setSession((n) => n + 1);
     });
     const unwatch = client.watch(pane);
@@ -203,10 +219,11 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     );
     return () => {
       stale = true;
+      begun.current++;
       unlisten();
       unwatch();
     };
-  }, [client, pane, connected, fetchPage, session]);
+  }, [client, pane, connected, fetchPage, session, box, target]);
 
   const total = virtualizer.getTotalSize();
 
@@ -250,8 +267,8 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     else if (looked.current < LOOK_BACK) {
       looked.current += 1;
       void loadOlder();
-    } else outbox.forget(pane, lost);
-  }, [pane, status, left, thread.items, loadOlder]);
+    } else outbox.forget(box, lost);
+  }, [box, status, left, thread.items, loadOlder]);
 
   // A short conversation may not fill the screen; fetch more without waiting for a scroll.
   useEffect(() => {
@@ -276,7 +293,7 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
   }, []);
 
   function send(text: string) {
-    outbox.send(pane, text, thread.items.at(-1)?.id ?? null);
+    outbox.send(box, text, thread.items.at(-1)?.id ?? null, { pane, target });
     // A command may be done with no turn at all, so it gets no sign of its own.
     if (!text.startsWith("/")) setStarting((n) => n + 1);
     // Whoever sends goes to the end, wherever they were reading.
@@ -307,13 +324,19 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     toEnd(list.current!);
   }
 
+  const startingCodex = target.kind === "codex" && target.session_id?.startsWith("pending-");
   return (
-    <div className="chat" data-testid="conversation" data-pane={pane}>
+    <div className="chat" data-testid="conversation" data-pane={pane} data-agent={target.kind}>
       <div className="chat-list" ref={list} onScroll={onScroll} data-testid="conversation-list">
-        {status === "ready" && items.length === 0 && <p className="chat-note">{t.empty}</p>}
-        {status === "unavailable" && <p className="chat-note">{t.unavailable}</p>}
-        {status === "failed" && <p className="chat-note">{t.loadFailed}</p>}
+        {status === "ready" && items.length === 0 && !startingCodex && <p className="chat-note">{t.empty}</p>}
+        {(status === "failed" || status === "unavailable" || (startingCodex && !items.length)) && (
+          <p className="chat-note">
+            {status === "failed" ? t.loadFailed : startingCodex ? t.codexStart : t.unavailable}{" "}
+            <button className="tb-btn" onClick={onOpenTerminal}>{strings.session.terminal}</button>
+          </p>
+        )}
         <PaneContext.Provider value={pane}>
+        <SessionContext.Provider value={target.session_id}>
         <FoldContext.Provider value={folds}>
           <div className="chat-rows" style={{ height: total }}>
             {virtualizer.getVirtualItems().map((row) => (
@@ -330,13 +353,14 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
             ))}
           </div>
         </FoldContext.Provider>
+        </SessionContext.Provider>
         </PaneContext.Provider>
         {working && (
           <div className="chat-working" role="status" data-still={!seen}>
             <i />
             <i />
             <i />
-            <span className="visually-hidden">{t.working}</span>
+            <span className="visually-hidden">{t.working(strings.agentName[target.kind])}</span>
           </div>
         )}
         {waiting && (
@@ -357,7 +381,7 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
         </button>
       )}
       <div className="chat-foot" ref={foot}>
-        <Composer pane={pane} state={state} onSend={send} onOpenTerminal={onOpenTerminal} />
+        <Composer pane={pane} mailbox={box} target={target} state={state} onSend={send} onOpenTerminal={onOpenTerminal} />
       </div>
     </div>
   );

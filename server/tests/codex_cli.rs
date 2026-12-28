@@ -1,0 +1,125 @@
+//! Optional integration test with a real Codex TUI and a loopback-only Responses fixture.
+//! LABDECK_TEST_CODEX=/absolute/path/to/codex cargo test -p labdeck --test codex_cli -- --ignored
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::{extract::State, http::header, routing::post, Router};
+use common::{spawn_app_with, tmux::TestTmux};
+use serde_json::{json, Value};
+
+const TURNS: [(&str, &str); 2] = [
+    ("Check the first sample", "Mocked answer one"),
+    ("두 번째 표본도 확인해 줘", "Mocked answer two"),
+];
+
+// The CLI may also request a title. Count only messages that reach the conversation.
+async fn responses(State(turn): State<Arc<AtomicUsize>>) -> ([(header::HeaderName, &'static str); 1], String) {
+    let n = turn.load(Ordering::SeqCst);
+    let id = format!("resp_local_{n}");
+    let msg = json!({"id":format!("msg_local_{n}"), "type":"message", "role":"assistant",
+        "content":[{"type":"output_text", "text":TURNS[n].1}]});
+    let events = [
+        json!({"type":"response.created","response":{"id":id}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":msg}),
+        json!({"type":"response.completed","response":{"id":id,"output":[msg]}}),
+    ];
+    let mut body = String::new();
+    for event in events {
+        body.push_str(&format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()));
+    }
+    ([(header::CONTENT_TYPE, "text/event-stream")], body)
+}
+
+async fn get(client: &reqwest::Client, url: &str) -> Value {
+    client.get(url).send().await.unwrap().error_for_status().unwrap().json().await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires LABDECK_TEST_CODEX pointing to an installed Linux Codex CLI"]
+async fn real_cli_handles_two_turns_through_labdeck() {
+    let cli = PathBuf::from(std::env::var_os("LABDECK_TEST_CODEX").expect("explicit LABDECK_TEST_CODEX is required"));
+    assert!(cli.is_absolute() && cli.is_file());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let turn = Arc::new(AtomicUsize::new(0));
+    let fixture = Router::new().route("/responses", post(responses)).with_state(turn.clone());
+    tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+
+    let socket = TestTmux::unstarted();
+    let app = spawn_app_with(|config| {
+        config.tmux_socket = Some(socket.socket.clone());
+        config.proc_dir = "/proc".into();
+    }).await;
+    // Drop the private tmux server before its temporary home.
+    let tmux = socket;
+    let home = app.state_dir.path();
+    let codex_home = home.join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    let config = format!(r#"
+model_provider = "test"
+model = "gpt-5"
+check_for_update_on_startup = false
+[projects.{}]
+trust_level = "trusted"
+[model_providers.test]
+name = "test"
+base_url = "http://{addr}"
+wire_api = "responses"
+[analytics]
+enabled = false
+"#, json!(home));
+    std::fs::write(codex_home.join("config.toml"), config).unwrap();
+
+    // A direct exec, without the runner's login, credentials or inherited model settings.
+    let pane = tmux.run(&[
+        "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "fixture", "-x", "108", "-y", "28", "-c", home.to_str().unwrap(),
+        "/usr/bin/env", "-i", "TERM=xterm-256color", "LANG=C.UTF-8", "NO_PROXY=127.0.0.1", "HTTPS_PROXY=http://127.0.0.1:1",
+        "HTTP_PROXY=http://127.0.0.1:1", &format!("HOME={}", home.display()), &format!("CODEX_HOME={}", codex_home.display()),
+        &format!("PATH={}", std::env::var("PATH").unwrap()), cli.to_str().unwrap(),
+    ]);
+    let client = app.login().await;
+    let api = |part: &str| app.url(&format!("/api/panes/{}/{part}", pane.replace('%', "%25")));
+    for (n, &(prompt, answer)) in TURNS.iter().enumerate() {
+        let began = Instant::now();
+        let agent = loop {
+            let snapshot = get(&client, &app.url("/api/tmux")).await;
+            let current = &snapshot["sessions"][0]["windows"][0]["panes"][0];
+            let agent = &current["agent"];
+            if current["id"] == pane && agent["kind"] == "codex" && agent["state"] == "done" && tmux.screen(&pane).contains('›') {
+                break agent.clone();
+            }
+            assert!(began.elapsed() < Duration::from_secs(30), "not ready: {agent}\n{}", tmux.screen(&pane));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        let id = agent["session_id"].as_str().unwrap();
+        assert!(!id.is_empty() && (n == 0 || !id.starts_with("pending-")));
+        turn.store(n, Ordering::SeqCst);
+        let message = json!({"kind":"codex","session_id":id,"text":prompt});
+        let response = client.post(api("message")).json(&message).send().await.unwrap();
+        let status = response.status();
+        assert_eq!(status, 204, "{}\n{}", response.text().await.unwrap(), tmux.screen(&pane));
+
+        let began = Instant::now();
+        loop {
+            let conversation = get(&client, &api("conversation")).await;
+            let items = conversation["items"].as_array().unwrap();
+            let count = |role: &str, text: &str| items.iter().filter(|item| item["kind"] == role && item["text"] == text).count();
+            if count("assistant", answer) > 0 {
+                for &(question, reply) in &TURNS[..=n] {
+                    assert_eq!(count("user", question), 1, "{conversation}");
+                    assert_eq!(count("assistant", reply), 1, "{conversation}");
+                }
+                break;
+            }
+            assert!(began.elapsed() < Duration::from_secs(30), "turn {n}: {conversation}\n{}", tmux.screen(&pane));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let agents = get(&client, &app.url("/api/agents")).await;
+        assert!(agents["sessions"].as_array().unwrap().iter().any(|s| s["kind"] == "codex" && s["pane"] == pane), "{agents}");
+    }
+}

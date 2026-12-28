@@ -1,4 +1,5 @@
 // What the agents screen makes of the sessions the server lists.
+import type { AgentKind } from "../api";
 
 export interface Step {
   title: string;
@@ -12,6 +13,7 @@ export interface Subagent {
   now: Now | null;
 }
 export interface AgentSession {
+  kind?: AgentKind;
   id: string;
   name: string;
   folder: string;

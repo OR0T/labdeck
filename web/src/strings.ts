@@ -1,6 +1,7 @@
 // Every sentence the app shows lives here.
 export const strings = {
   appName: "labdeck",
+  agentName: { claude: "Claude", codex: "Codex" },
   loading: "불러오는 중…",
   reconnecting: "다시 연결하는 중…",
   ipv6Held: (port: number) =>
@@ -218,6 +219,9 @@ export const strings = {
     copyFailed: "복사하지 못했습니다",
     message: "메시지",
     messageHint: "명령은 / 입력하세요",
+    codexHint: "Codex에 메시지 보내기",
+    codexCommands: "Codex 명령 보기",
+    codexStart: "Codex에 첫 메시지를 보내세요. 로그인이 필요하면 터미널에서 진행하세요.",
     send: "보내기",
     stop: "중단",
     mode: "모드 바꾸기",
@@ -233,8 +237,8 @@ export const strings = {
     attachTooLarge: (name: string) => `${name}은(는) 100MB를 넘어 첨부할 수 없습니다. 파일 화면에서 올려 주세요.`,
     attachFailed: (name: string) => `${name}을(를) 올리지 못했습니다.`,
     answerInTerminal: "터미널에서 답하기",
-    waitingNote: "Claude가 선택을 기다리고 있습니다.",
-    menuLabel: "Claude의 선택지",
+    waitingNote: (name: string) => `${name}가 선택을 기다리고 있습니다.`,
+    menuLabel: (name: string) => `${name}의 선택지`,
     menuNext: "다음",
     menuSubmit: "제출",
     menuSkip: "건너뛰기",
@@ -247,7 +251,7 @@ export const strings = {
     menuAnswer: "직접 쓰는 답",
     menuFailed: "보내지 못했습니다. 다시 시도해 주세요.",
     sending: "보내는 중",
-    working: "Claude가 작업 중",
+    working: (name: string) => `${name}가 작업 중`,
     waiting: "사용자 응답 대기 중",
     background: (n: number) => `백그라운드 작업 ${n}개 실행 중`,
     unconfirmed: "보냈는지 확인하지 못한 글을 입력창에 되돌렸습니다.",
@@ -1086,7 +1090,7 @@ export const strings = {
     title: "에이전트",
     all: "전체",
     groups: { waiting: "답 필요", working: "진행 중", resting: "쉬는 중" },
-    none: "지금 돌고 있는 Claude Code 세션이 없습니다.",
+    none: "실행 중인 Claude Code 또는 Codex 세션이 없습니다.",
     noneHere: "여기에 드는 세션이 없습니다.",
     unreachable: "에이전트 상태를 받지 못했습니다.",
     outside: "tmux 밖",
@@ -1120,22 +1124,32 @@ export const strings = {
           return `${file} 고치는 중`;
         case "Write":
           return `${file} 쓰는 중`;
+        case "exec_command":
+        case "shell":
+        case "shell_command":
         case "Bash":
           return "명령 실행 중";
+        case "apply_patch":
+          return "코드 수정 중";
+        case "request_user_input":
+          return "답을 기다리는 중";
         case "Grep":
         case "Glob":
           return "파일에서 찾는 중";
         case "WebSearch":
         case "WebFetch":
           return "웹에서 찾는 중";
+        case "spawn_agent":
         case "Agent":
         case "Task":
           return "하위 에이전트에 맡기는 중";
+        case "update_plan":
         case "TaskCreate":
         case "TaskUpdate":
         case "TaskList":
         case "TodoWrite":
           return "할 일 목록 정리 중";
+        case "send_input":
         case "SendMessage":
           return "다른 에이전트에 알리는 중";
         case "SubagentHandback":

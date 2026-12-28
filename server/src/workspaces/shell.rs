@@ -93,7 +93,8 @@ pub async fn new_session(tmux: &Tmux, workspace: &str, name: &str, folder: &str,
 /// Opens a window with a shell in the workspace's session, for its terminal or its agent.
 pub async fn new_window(tmux: &Tmux, session: &SessionId, part: &str, folder: &str, display: &str) -> Result<PaneId> {
     let (target, folder) = (format!("{session}:"), plain(folder));
-    let made = tmux.run(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-n", part, "-e", ops::PICTURES, "-c", &folder, "-t", &target]).await?;
+    let name = if part == "starting" { "agent" } else { part };
+    let made = tmux.run(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, "-e", ops::PICTURES, "-c", &folder, "-t", &target]).await?;
     let pane: PaneId = made.trim().parse().map_err(failed)?;
     mark(tmux, &pane, part, display).await?;
     Ok(pane)

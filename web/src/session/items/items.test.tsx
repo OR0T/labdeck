@@ -5,7 +5,7 @@ import { AssistantItem } from "./AssistantItem";
 import { DiffView, diffLines } from "./DiffView";
 import { QuestionItem } from "./QuestionItem";
 import { ThinkingItem } from "./ThinkingItem";
-import { PaneContext, PictureItem } from "./Picture";
+import { PaneContext, PictureItem, SessionContext } from "./Picture";
 import { ToolItem } from "./ToolItem";
 import { UserItem } from "./UserItem";
 
@@ -143,6 +143,10 @@ describe("QuestionItem", () => {
     render(<QuestionItem prompts={prompts} answered />);
     expect(screen.getByText("답함")).toBeTruthy();
   });
+  it("uses the Codex question id even if two questions have the same text", () => {
+    render(<QuestionItem prompts={["a", "b"].map((id) => ({ ...prompts[0], id }))} answered answers={{ a: "A안", b: "B안" }} />);
+    expect(screen.getAllByText(/^답함/).map((node) => node.textContent)).toEqual(["답함 · A안", "답함 · B안"]);
+  });
 });
 
 describe("pictures and artifacts", () => {
@@ -166,6 +170,17 @@ describe("pictures and artifacts", () => {
       </PaneContext.Provider>,
     );
     expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/panes/%253/conversation/image?at=99&block=2&key=");
+  });
+
+  it("never reuses a picture URL across agent sessions in the same pane", () => {
+    const picture = (id: string) => (
+      <SessionContext.Provider value={id}><PictureItem image={{ at: 0, block: 1 }} /></SessionContext.Provider>
+    );
+    const { container, rerender } = render(picture("first"));
+    const url = () => container.querySelector("img")?.getAttribute("src");
+    expect(url()).toContain("&session_id=first&");
+    rerender(picture("second"));
+    expect(url()).toContain("&session_id=second&");
   });
 
   it("a published artifact is a link that opens outside the app", () => {

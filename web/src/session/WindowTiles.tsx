@@ -125,7 +125,7 @@ export default function WindowTiles({ window, onTmux }: { window: TmuxWindow; on
             >
               <PaneScreen
                 pane={pane.id}
-                agent={Boolean(pane.agent)}
+                agent={pane.agent?.kind === "claude"}
                 mode="tile"
                 current={pane.id === active.id}
                 handle={(handle) => {

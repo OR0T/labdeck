@@ -80,8 +80,9 @@ labdeck picks the viewer from what the file holds and then from its name. Only t
 - Deleting moves to the FreeDesktop Trash (`~/.local/share/Trash`, or the mount's `.Trash`). Where a mount has no usable trash, labdeck asks before deleting for good.
 - A file is replaced in one step, and never without asking.
 
-## Attachments and Claude messages
+## Attachments and messages
 
-- Files attached to a Claude Code message are stored under `~/.local/share/labdeck/attachments` and their path is inserted into the message. Each attachment can be up to 100 MiB and is deleted after 30 days.
+- Files attached to Claude Code or Codex are stored under `~/.local/share/labdeck/attachments` and their path is inserted into the message. Each attachment can be up to 100 MiB and is deleted after 30 days.
 - Typing `/` in a Claude Code message suggests commands and skills from the pane's project, `~/.claude`, and installed plugins.
+- In Codex, type `/` at the start of a message or use the slash button for common commands. Use the terminal to finish any interactive choices.
 - When a session starts waiting for an answer, labdeck shows a notice and puts the count of waiting sessions in the page title. No notifications are sent while the app is closed.
