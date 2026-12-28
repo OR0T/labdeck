@@ -112,7 +112,8 @@ body {
   color: var(--warn-text);
 }
 
-.pill-connected {
+.pill-connected,
+.windows .pill-ready {
   background: var(--ok-bg);
   color: var(--ok-text);
 }
