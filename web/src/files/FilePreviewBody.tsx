@@ -4,6 +4,7 @@ import { keyed, withKey } from "../api";
 import { strings } from "../strings";
 import { baseName, contentUrl, extensionOf, fileSize, viewAs, type ViewKind } from "./format";
 import { CsvTable } from "./CsvTable";
+import { draftOf, forgetDraft, keepDraft } from "./drafts";
 import { isHighlightable, parseCsv, tokenizeCode } from "./preview";
 import { putAway } from "../shell/seen";
 import { MD_PLUGINS, SAFE_MD_COMPONENTS, sandboxHtml } from "./safeRender";
@@ -26,7 +27,7 @@ const RICH_LIMIT = 2 * 1024 * 1024;
 export const EDIT_LIMIT = 2 * 1024 * 1024;
 const HIGHLIGHT_LIMIT = 250 * 1024;
 
-interface TextData {
+export interface TextData {
   start: number;
   total: number;
   text: string;
@@ -38,11 +39,6 @@ interface TextData {
 }
 
 type Loaded = { kind: "text"; data: TextData } | { kind: "binary" } | { kind: "error"; message: string };
-
-/** What was typed and not saved, by path. A window closed or a page left keeps it until the file
- *  is opened again; the file's etag goes with it, so saving still notices a file that changed. */
-const drafts = new Map<string, { draft: string; data: TextData }>();
-export const forgetDraft = (path: string) => void drafts.delete(path);
 
 async function fetchPiece(path: string, range?: string, decode = false): Promise<Loaded> {
   const url = `${contentUrl(path)}${decode ? "&decode=1" : ""}`;
@@ -171,14 +167,14 @@ function TextAndCodePane({
   startEditing?: boolean;
   onLeaveEdit?: () => void;
 }) {
-  const kept = useRef(drafts.get(path)).current;
+  const [kept] = useState(() => draftOf(path));
   const [loaded, setLoaded] = useState<Loaded | null>(kept ? { kind: "text", data: kept.data } : null);
   const [wrap, setWrap] = useState(true);
   const [sourceMode, setSourceMode] = useState(false);
   const [editing, setEditing] = useState(Boolean(kept));
   const [draft, setDraft] = useState(kept?.draft ?? "");
   const [saving, setSaving] = useState(false);
-  const [saveNote, setSaveNote] = useState("");
+  const [saveNote, setSaveNote] = useState(kept ? t.draftBack : "");
   const [saveError, setSaveError] = useState("");
   const [conflict, setConflict] = useState(false);
   const box = useRef<HTMLPreElement>(null);
@@ -193,8 +189,8 @@ function TextAndCodePane({
   }, [dirty, onDirtyChange]);
 
   useEffect(() => {
-    if (dirty) drafts.set(path, { draft, data: loaded.data });
-    else drafts.delete(path);
+    if (dirty) keepDraft(path, { draft, data: loaded.data });
+    else forgetDraft(path);
   }, [dirty, draft, loaded, path]);
 
   /** Counts the refreshes and the edits begun: an older answer must not go under a text being edited. */
@@ -301,7 +297,7 @@ function TextAndCodePane({
       setSaving(false);
       if (res.ok) {
         // Also where the window was closed while the file was being saved.
-        if (drafts.get(path)?.draft === draft) drafts.delete(path);
+        if (draftOf(path)?.draft === draft) forgetDraft(path);
         setLoaded({
           kind: "text",
           data: {
@@ -591,7 +587,7 @@ function AnyText({ path, name, onDirtyChange, onSaved }: ViewerProps) {
     <TextFile
       path={path}
       editLimit={EDIT_LIMIT}
-      startEditing={drafts.has(path)}
+      startEditing={Boolean(draftOf(path))}
       pane={(editing, leave) => (
         <TextAndCodePane
           path={path}

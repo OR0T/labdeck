@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { strings } from "../strings";
-import { FilePreviewBody, forgetDraft, ZoomButtons } from "./FilePreviewBody";
+import { forgetDraft } from "./drafts";
+import { FilePreviewBody, ZoomButtons } from "./FilePreviewBody";
 import { viewAs } from "./format";
 import { FileTypeIcon, Icon } from "./icons";
 import { download, openInTab } from "./open";

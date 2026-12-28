@@ -497,3 +497,25 @@ test("a long table is drawn as it is scrolled to, to its last row", async ({ lab
   }).toPass();
   await expect(page.getByRole("cell", { name: "d1000", exact: true })).toBeVisible();
 });
+
+test("a text being edited is there again after the browser ended the page, and is saved over nothing newer", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  const file = join(root, "run.sh");
+  writeFileSync(file, "echo old\n");
+  const view = `${lab.url}/files/view?path=${encodeURIComponent(file)}`;
+  await page.goto(view);
+  await page.getByRole("button", { name: "편집", exact: true }).click();
+  await page.locator("textarea").fill("echo new\n");
+  await page.waitForTimeout(800);
+  // Ended as a system short of memory does it: another page of the same browser, nothing asked.
+  const next = await page.context().newPage();
+  await page.close({ runBeforeUnload: false });
+  await next.goto(view);
+  await expect(next.locator("textarea")).toHaveValue("echo new\n");
+  await expect(next.getByText("저장하지 않은 수정을 이어서 엽니다.")).toBeVisible();
+  await next.keyboard.press("Control+s");
+  await expect.poll(() => readFileSync(file, "utf8")).toBe("echo new\n");
+  await next.reload();
+  await expect(next.getByText("echo new")).toBeVisible();
+  await expect(next.locator("textarea")).toHaveCount(0);
+});
