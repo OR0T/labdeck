@@ -331,7 +331,7 @@ function Opened({ workspace, data, failed, change }: { workspace: Workspace; dat
         <ActionSheet label={t.menu} onClose={() => setAsking(null)}>
           <div className="sheet-title">{workspace.name}</div>
           <button onClick={() => setAsking("rename")}>{t.rename}</button>
-          <TerminalAppButton workspace={workspace} />
+          <TerminalAppButton workspace={workspace} onGo={() => setAsking(null)} />
           <button className="danger" onClick={() => setAsking("close")}>
             {t.closeTitle}
           </button>
@@ -490,10 +490,20 @@ function Favourites({ address, favourites, change, removable, onPut }: { address
   );
 }
 
-function TerminalAppButton({ workspace }: { workspace: Workspace }) {
+function TerminalAppButton({ workspace, onGo }: { workspace: Workspace; onGo: () => void }) {
   const navigate = useNavigate();
   const session = useEvents().snapshot?.sessions.find((one) => one.id === workspace.terminal?.session);
-  return session ? <button onClick={() => navigate(sessionPath(session.name))}>{t.inTerminalApp}</button> : null;
+  if (!session) return null;
+  return (
+    <button
+      onClick={() => {
+        onGo();
+        navigate(sessionPath(session.name));
+      }}
+    >
+      {t.inTerminalApp}
+    </button>
+  );
 }
 
 function RenameDialog({ workspace, change, onClose }: { workspace: Workspace; change: Change; onClose: () => void }) {
