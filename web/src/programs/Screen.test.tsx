@@ -1,0 +1,28 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { api } from "../api";
+import { Screen } from "./Screen";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it("copies what a program copied also on a page without the browser's clipboard, and says so only when it did", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.spyOn(api, "post").mockResolvedValue({ name: "xpra-1" });
+  const copy = vi.fn(() => false);
+  Object.assign(document, { execCommand: copy });
+  render(<Screen workspace="w" on shown off={null} />);
+  const frame = await screen.findByTitle<HTMLIFrameElement>("프로그램 화면");
+  const origin = new URL(frame.src).origin;
+  act(() => void window.dispatchEvent(new MessageEvent("message", { origin, source: frame.contentWindow, data: { type: "labdeck-xpra-clipboard", text: "net_42" } })));
+  fireEvent.click(screen.getByRole("button", { name: "클립보드" }));
+  fireEvent.click(screen.getByRole("button", { name: "복사" }));
+  await act(async () => undefined);
+  expect(screen.queryByText("복사했습니다")).toBeNull();
+  copy.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "복사" }));
+  await waitFor(() => expect(screen.getByText("복사했습니다")).toBeVisible());
+  expect(copy).toHaveBeenLastCalledWith("copy");
+});

@@ -615,7 +615,12 @@ async fn a_pane_is_asked_once_however_often_it_is_opened() {
     let pane = start_fake(&tmux, &fake, "claude", "never");
     let app = app_on(&tmux).await;
     eventually("the session has a reader", Duration::from_secs(3), || control_clients(&tmux) == 1).await;
-    for _ in 0..4 {
+    // Not for so long that the second try comes, which a page that still looks gets.
+    let began = Instant::now();
+    for n in 0..4 {
+        if n > 1 && began.elapsed() > labdeck::tmux::control::RETRY_PAUSE / 2 {
+            break;
+        }
         let mut ws = open(&app, &pane, "native").await;
         next_text(&mut ws, "reset", Duration::from_secs(2)).await;
         tokio::time::sleep(Duration::from_millis(400)).await;
@@ -662,19 +667,22 @@ async fn ctrl_l_waits_for_a_terminal_that_types_too() {
     let mut terminal = Terminal::attach(&tmux, "base");
     let app = app_on(&tmux).await;
     eventually("the session has a reader", Duration::from_secs(3), || control_clients(&tmux) == 1).await;
-    // The owner types in a terminal while a page opens the pane.
+    // The owner types in a terminal while a page opens the pane, however long that takes.
     use std::io::Write;
-    let input = terminal.child.stdin.as_mut().unwrap();
-    for n in 0..8 {
-        input.write_all(b"y").unwrap();
-        input.flush().unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        if n == 1 {
-            let mut ws = open(&app, &pane, "native").await;
-            next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    let mut input = terminal.child.stdin.take().unwrap();
+    let typing = std::thread::spawn(move || {
+        for _ in 0..12 {
+            input.write_all(b"y").unwrap();
+            input.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(300));
         }
-    }
+        input
+    });
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
     eventually("asked", Duration::from_secs(8), || !fake.received().0.is_empty()).await;
+    let _input = typing.join().unwrap();
     let (redraws, keys) = fake.received();
     let last_key = keys.iter().cloned().fold(0.0, f64::max);
     assert!(!keys.is_empty(), "the terminal's keys reached the program");
@@ -1065,4 +1073,17 @@ async fn a_user_redraw_request_asks_claude_at_once_and_never_sends_ctrl_l_to_bas
     bws.send(Message::Text(json!({"type": "redraw"}).to_string().into())).await.unwrap();
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert!(std::fs::read_to_string(&log).unwrap_or_default().is_empty(), "plain bash must not get Ctrl-L on click");
+}
+
+#[tokio::test]
+async fn a_tmux_server_that_goes_on_without_sessions_has_its_next_one_read() {
+    let tmux = TestTmux::start();
+    tmux.run(&["set-option", "-s", "exit-empty", "off"]);
+    let app = app_on(&tmux).await;
+    eventually("the session has a reader", Duration::from_secs(3), || control_clients(&tmux) == 1).await;
+    tmux.run(&["kill-session", "-t", "base"]);
+    eventually("its reader is gone", Duration::from_secs(3), || app.state.terminals.readers() == 0).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    tmux.run(&["new-session", "-d", "-s", "next", "-n", "main", "/bin/sh"]);
+    eventually("the new session has a reader", Duration::from_secs(7), || control_clients(&tmux) == 1).await;
 }

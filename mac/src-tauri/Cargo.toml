@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "labdeck-mac"
-version = "1.6.12"
+version = "1.6.13"
 description = "labdeck for macOS"
 edition = "2021"
 license = "AGPL-3.0-only"
@@ -28,6 +28,9 @@ tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["net", "process", "time", "io-util", "sync", "rt-multi-thread", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 
 # The versions wry uses, for the boxes a page asks with (src/dialogs.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

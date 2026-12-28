@@ -124,6 +124,8 @@ async fn handle_conn(
             })
             .await;
             let Ok(Some(header_end)) = head_read else {
+                // Nothing is asked any more, so no answer is waited for either.
+                let _ = upstream_write.shutdown().await;
                 return;
             };
 
@@ -151,7 +153,8 @@ async fn handle_conn(
         let ok = {
             let mut resp_buf = Vec::with_capacity(4096);
             let mut chunk = [0u8; 4096];
-            let head_read = tokio::time::timeout(HEAD_TIMEOUT, async {
+            // No limit: an upload is read to its end before it is answered.
+            let head_read = async {
                 loop {
                     match upstream_read.read(&mut chunk).await {
                         Ok(0) => {
@@ -173,9 +176,9 @@ async fn handle_conn(
                         Err(_) => return None,
                     }
                 }
-            })
+            }
             .await;
-            let Ok(Some(resp_end)) = head_read else {
+            let Some(resp_end) = head_read else {
                 return;
             };
 
@@ -445,5 +448,51 @@ mod tests {
         let res = tokio::time::timeout(Duration::from_secs(2), client.read(&mut buf)).await;
         assert!(matches!(res, Ok(Ok(0)) | Ok(Err(_))));
         accept_task.abort();
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_takes_long_to_begin_arrives() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let local_port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let proxy = PortProxy::start(local_port, upstream_port, 8770).await.unwrap();
+
+        let mut client = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        client.write_all(format!("POST /upload HTTP/1.1\r\nHost: localhost:{local_port}\r\n\r\n").as_bytes()).await.unwrap();
+        let (mut server, _) = upstream.accept().await.unwrap();
+        let mut asked = [0u8; 1024];
+        assert!(server.read(&mut asked).await.unwrap() > 0);
+
+        // A large upload, or a file that is converted first.
+        tokio::time::pause();
+        tokio::time::advance(HEAD_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        server.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+        drop(server);
+
+        let mut answer = Vec::new();
+        let read = tokio::time::timeout(Duration::from_secs(2), client.read_to_end(&mut answer)).await;
+        assert!(read.is_ok() && answer.ends_with(b"\r\n\r\nok"), "{read:?} {:?}", String::from_utf8_lossy(&answer));
+        proxy.stop();
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_asks_nothing_is_let_go() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let local_port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let proxy = PortProxy::start(local_port, upstream_port, 8770).await.unwrap();
+
+        // Browsers open connections ahead.
+        let _client = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        let (mut server, _) = upstream.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::pause();
+        tokio::time::advance(HEAD_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        let ended = tokio::time::timeout(Duration::from_secs(2), server.read(&mut [0u8; 16])).await;
+        assert!(matches!(ended, Ok(Ok(0))), "{ended:?}");
+        proxy.stop();
     }
 }

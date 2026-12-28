@@ -95,3 +95,16 @@ test("the door outside opens once an app is added, shows its address, and closes
   await expect(door).toContainText("닫혀 있습니다");
   await expect(door.getByRole("link")).toHaveCount(0);
 });
+
+test("signed out outside, the page asks for the app's code without being loaded again", async ({ lab, signedIn: page }) => {
+  // The server tells of the code only a browser that is not signed in.
+  await page.route("**/api/auth/state", async (route) => {
+    const response = await route.fetch();
+    const said = await response.json();
+    await route.fulfill({ response, json: said.authed ? said : { ...said, code: "asked" } });
+  });
+  await page.goto(`${lab.url}/settings`);
+  await page.getByRole("button", { name: "로그아웃", exact: true }).click();
+  await expect(page.getByLabel("비밀번호", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("인증 코드")).toBeVisible();
+});

@@ -197,7 +197,13 @@ pub fn allow_frames(home: &Path, wanted: &[String]) -> std::io::Result<bool> {
     };
     let Some(new) = with_frames(&old, wanted) else { return Ok(false) };
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
-    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&file)?.write_all(new.as_bytes())?;
+    // Written beside it and renamed, so a full disk leaves the settings as they were. A link stays one.
+    let file = std::fs::canonicalize(&file).unwrap_or(file);
+    let partial = file.with_extension("ini.part");
+    let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut to| to.write_all(new.as_bytes()));
+    written.and_then(|()| std::fs::rename(&partial, &file)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&partial);
+    })?;
     Ok(true)
 }
 
@@ -236,5 +242,20 @@ mod tests {
         assert_eq!(with_frames("[x]\ny=1\n", &wanted).unwrap().lines().next().unwrap(), "frame_ancestors=http://localhost:8770 http://labdeck.localhost:8770 http://127.0.0.1:8770");
         let full = with_frames(text, &wanted).unwrap();
         assert_eq!(with_frames(&full, &wanted), None);
+    }
+
+    #[test]
+    fn a_full_disk_does_not_cost_sunlight_its_settings() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".local/share/sunlight");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.ini"), "theme=dark\n").unwrap();
+        // What was there is not written over: it is whole until the new file, whole too, takes its name.
+        std::fs::hard_link(dir.join("config.ini"), dir.join("before")).unwrap();
+        assert!(allow_frames(home.path(), &origins(8770)).unwrap());
+        assert_eq!(std::fs::read_to_string(dir.join("before")).unwrap(), "theme=dark\n");
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert!(text.contains("theme=dark\n") && text.contains("frame_ancestors="), "{text}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 }

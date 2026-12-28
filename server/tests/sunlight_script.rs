@@ -65,3 +65,12 @@ fn a_source_folder_is_no_longer_taken() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("takes no arguments"), "{out:?}");
 }
+
+#[test]
+fn a_list_that_names_no_package_is_told() {
+    let (home, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(place.path().join("linux.json"), "{\"version\": \"9.9.9\"}\n").unwrap();
+    let out = run(home.path(), place.path());
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not name a package"), "{out:?}");
+}

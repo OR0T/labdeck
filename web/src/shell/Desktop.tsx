@@ -568,13 +568,6 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       cancelAnimationFrame(settled);
     };
   }, []);
-  const areaWas = useRef<Area | undefined>(undefined);
-  useEffect(() => {
-    if (!area) return;
-    const was = areaWas.current;
-    areaWas.current = area;
-    change((now) => desk.fit(now, area, was));
-  }, [area, change]);
 
   // The windows are the account's: what the server has replaces what this browser remembers,
   // and every change goes back to it. Without the server the browser's own copy carries on.
@@ -593,6 +586,10 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       over = true;
     };
   }, []);
+  // What comes from the server may have been left on a screen of another size.
+  useEffect(() => {
+    if (area) change((now) => desk.fit(now, area));
+  }, [area, loaded, change]);
   const unsaved = useRef<Desk | null>(null);
   useEffect(() => {
     writePref("desk", state);
@@ -683,7 +680,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   currentRef.current = current;
   const metrics = overview && area ? stripMetrics(area, spaces.length) : null;
   /** All windows shown at once: those of the desktop shown, under the strip of desktops. */
-  const spots = overview && area && metrics ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - metrics.stripH })].map(([id, spot]) => [id, { ...spot, y: spot.y + metrics.stripH }])) : null;
+  const spots = overview && area && metrics ? new Map([...desk.spread(state.windows.filter((win) => desk.spaceOf(win) === current), { w: area.w, h: area.h - metrics.stripH }, area)].map(([id, spot]) => [id, { ...spot, y: spot.y + metrics.stripH }])) : null;
   /** The desktop whose name is being changed. */
   const [naming, setNaming] = useState<{ space: number; name: string } | null>(null);
   /** The application whose windows are listed over its icon by a press of a finger, which has no

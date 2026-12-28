@@ -76,7 +76,12 @@ async function fetchPiece(path: string, range?: string, decode = false): Promise
   const eol: "lf" | "crlf" = response.headers.get("x-labdeck-eol")?.toLowerCase() === "crlf" ? "crlf" : "lf";
   const symlink = response.headers.get("x-labdeck-symlink") === "1";
 
-  let bytes = new Uint8Array(await response.arrayBuffer());
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch {
+    return { kind: "error", message: t.unreachable };
+  }
   const match = /bytes (\d+)-\d+\/(\d+)/.exec(response.headers.get("content-range") ?? "");
   let start = match ? Number(match[1]) : 0;
   const total = match ? Number(match[2]) : bytes.length;
@@ -191,13 +196,17 @@ function TextAndCodePane({
     else drafts.delete(path);
   }, [dirty, draft, loaded, path]);
 
+  /** Counts the refreshes and the edits begun: an older answer must not go under a text being edited. */
+  const question = useRef(0);
   const load = useCallback(() => {
+    const mine = ++question.current;
     keep.current = isRich ? null : "end";
     setConflict(false);
     setSaveNote("");
     setSaveError("");
     const range = `bytes=-${isRich ? RICH_LIMIT : PIECE}`;
     fetchPiece(path, range).then((res) => {
+      if (mine !== question.current) return;
       setLoaded(res);
       if (editing) {
         if (res.kind === "text" && !res.data.symlink && res.data.total <= EDIT_LIMIT) {
@@ -261,6 +270,7 @@ function TextAndCodePane({
     } else {
       setDraft(loaded.data.text);
     }
+    question.current++;
     setConflict(false);
     setSaveNote("");
     setSaveError("");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api";
 import { readPref, writePref } from "../prefs";
@@ -115,7 +115,7 @@ export default function Files() {
 
   // Selection, clipboard, undo, inline rename
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [anchorIndex, setAnchorIndex] = useState<number | null>(null);
+  const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [trashSelected, setTrashSelected] = useState<Set<string>>(() => new Set());
@@ -129,7 +129,7 @@ export default function Files() {
 
   // Context menu & dialogs
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: FileEntry | null } | null>(null);
-  const [quickLookIndex, setQuickLookIndex] = useState<number | null>(null);
+  const [quickLookKey, setQuickLookKey] = useState<string | null>(null);
   const [infoPath, setInfoPath] = useState<string | null>(null);
   const [createDialog, setCreateDialog] = useState<{ kind: "folder" | "file"; name: string } | null>(null);
   const [emptyTrashConfirm, setEmptyTrashConfirm] = useState(false);
@@ -159,6 +159,18 @@ export default function Files() {
   const activeHandles = useRef<Map<string, UploadHandle>>(new Map());
   const cancelledIds = useRef<Set<string>>(new Set());
   const dragCounter = useRef(0);
+  /** The question on the screen about a file that is there already: two uploads ask one after the other. */
+  const conflictTurn = useRef<Promise<unknown>>(Promise.resolve());
+  /** Once the screen is left nobody can answer: the file is skipped and the rest goes on. */
+  const left = useRef(false);
+  const skipConflict = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      skipConflict.current?.();
+    };
+  }, []);
 
   const shellRef = useRef<HTMLDivElement>(null);
   const typeAhead = useRef<{ buf: string; timer: ReturnType<typeof setTimeout> | null }>({ buf: "", timer: null });
@@ -183,7 +195,7 @@ export default function Files() {
   }, []);
 
   const question = useRef(0);
-  const load = useCallback(
+  const loadShown = useCallback(
     (keepError = false) => {
       if (remembered) return;
       const mine = ++question.current;
@@ -224,7 +236,8 @@ export default function Files() {
         },
         (e) => {
           if (mine !== question.current) return;
-          setListing(null);
+          // Out of reach for a moment: what is on the screen stays.
+          if (!(keepError && e instanceof ApiError && e.status === 0)) setListing(null);
           setError(e instanceof ApiError ? e.message : String(e));
         },
       );
@@ -232,30 +245,46 @@ export default function Files() {
     [asked, remembered, isTrashRoute],
   );
 
-  useEffect(() => load(), [load]);
+  // What ends after another folder was opened (a move, an upload) reads the one now shown.
+  const latest = useRef(loadShown);
+  latest.current = loadShown;
+  const load = useCallback((keepError = false) => latest.current(keepError), []);
+
+  useEffect(() => loadShown(), [loadShown]);
   useEffect(() => refreshTrashCount(), [refreshTrashCount]);
 
   // Clear selection when directory path actually changes
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSelected(new Set());
-    setAnchorIndex(null);
+    setAnchorKey(null);
     setFocusedKey(null);
     setRenamingKey(null);
     setSelectMode(false);
-  }, [asked, isTrashRoute]);
+    setCtxMenu(null);
+    setQuickLookKey(null);
+    // Also when the new folder comes: until then the old one shows, and can be picked from.
+  }, [asked, listing?.path, isTrashRoute]);
 
   // Cheap auto-refresh when folder changes on disk
   useEffect(() => {
     if (isTrashRoute || !listing?.path) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const stop = watchFolder(listing.path, () => {
-      if (document.visibilityState === "hidden") return;
+    let missed = false;
+    const look = () => {
+      missed = document.visibilityState === "hidden";
+      if (missed) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => load(true), 150);
-    });
+    };
+    const onShown = () => {
+      if (missed) look();
+    };
+    const stop = watchFolder(listing.path, look);
+    document.addEventListener("visibilitychange", onShown);
     return () => {
       if (timer) clearTimeout(timer);
       stop();
+      document.removeEventListener("visibilitychange", onShown);
     };
   }, [listing?.path, isTrashRoute, load]);
 
@@ -298,6 +327,7 @@ export default function Files() {
   }, [listing?.entries, showHidden, sortField, sortDir]);
 
   const entryKeys = useMemo(() => keysOf(shownEntries), [shownEntries]);
+  const anchorIndex = useMemo(() => (anchorKey === null ? null : entryKeys.indexOf(anchorKey)), [entryKeys, anchorKey]);
 
   const previewableEntries = useMemo(
     () => shownEntries.filter((e) => e.kind === "file"),
@@ -306,10 +336,14 @@ export default function Files() {
 
   const openQuickLook = useCallback(
     (entry: FileEntry) => {
-      const idx = previewableEntries.findIndex((e) => entryKey(e) === entryKey(entry));
-      if (idx >= 0) setQuickLookIndex(idx);
+      if (entry.kind === "file") setQuickLookKey(entryKey(entry));
     },
-    [previewableEntries],
+    [],
+  );
+  // By its name: files that come and go move the others up and down the list.
+  const quickLookIndex = useMemo(
+    () => (quickLookKey === null ? -1 : previewableEntries.findIndex((e) => entryKey(e) === quickLookKey)),
+    [previewableEntries, quickLookKey],
   );
 
   const selectedEntries = useMemo(
@@ -635,7 +669,7 @@ export default function Files() {
       ) {
         return;
       }
-      if (createDialog || infoPath || quickLookIndex !== null || emptyTrashConfirm || permanentConfirm || overwriteConfirm || dragMoveConfirm || mergeFolderConfirm || uploadConflict || ctxMenu) {
+      if (createDialog || infoPath || quickLookIndex >= 0 || emptyTrashConfirm || permanentConfirm || overwriteConfirm || dragMoveConfirm || mergeFolderConfirm || uploadConflict || ctxMenu) {
         return;
       }
       if (shellRef.current && target && !shellRef.current.contains(target) && target !== document.body) {
@@ -655,6 +689,8 @@ export default function Files() {
         setSearchFocusTrigger((n) => n + 1);
         return;
       }
+      // Search results stand over the list: what is picked in it is not on the screen.
+      if (searchQuery.trim() && !(mod && ["v", "z", "arrowup"].includes(e.key.toLowerCase()))) return;
       if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
         setSelected(new Set(entryKeys));
@@ -747,7 +783,7 @@ export default function Files() {
         const next = moveSelectionFocus(entryKeys, curIdx, delta, e.shiftKey, selected, anchorIndex);
         if (next) {
           setSelected(next.selected);
-          setAnchorIndex(next.anchor);
+          setAnchorKey(entryKeys[next.anchor]);
           setFocusedKey(next.focused);
         }
         return;
@@ -755,7 +791,7 @@ export default function Files() {
       if (e.key === "Home" && entryKeys.length > 0) {
         e.preventDefault();
         setSelected(new Set([entryKeys[0]]));
-        setAnchorIndex(0);
+        setAnchorKey(entryKeys[0]);
         setFocusedKey(entryKeys[0]);
         return;
       }
@@ -763,7 +799,7 @@ export default function Files() {
         e.preventDefault();
         const last = entryKeys.length - 1;
         setSelected(new Set([entryKeys[last]]));
-        setAnchorIndex(last);
+        setAnchorKey(entryKeys[last]);
         setFocusedKey(entryKeys[last]);
         return;
       }
@@ -784,7 +820,7 @@ export default function Files() {
         if (idx >= 0) {
           const k = entryKeys[idx];
           setSelected(new Set([k]));
-          setAnchorIndex(idx);
+          setAnchorKey(k);
           setFocusedKey(k);
         }
       }
@@ -796,6 +832,7 @@ export default function Files() {
     createDialog,
     infoPath,
     quickLookIndex,
+    searchQuery,
     emptyTrashConfirm,
     permanentConfirm,
     overwriteConfirm,
@@ -871,7 +908,7 @@ export default function Files() {
       ctrl: e.ctrlKey,
     });
     setSelected(res.selected);
-    setAnchorIndex(res.anchor);
+    setAnchorKey(entryKeys[res.anchor]);
     setFocusedKey(res.focused);
   }
 
@@ -974,16 +1011,24 @@ export default function Files() {
           const alsoNames = knownRestConflicts.slice(0, 5).map((x) => x.displayName);
           const alsoMore = Math.max(0, knownRestConflicts.length - alsoNames.length);
 
-          setConflictApplyAll(false);
-          const picked = await new Promise<{ choice: ConflictChoice | "cancel"; applyAll: boolean }>((resolve) =>
-            setUploadConflict({
-              name: item.displayName,
-              alsoNames,
-              alsoMore,
-              answer: (c, applyAll) => resolve({ choice: c, applyAll }),
-            }),
-          );
-          setUploadConflict(null);
+          const ask = conflictTurn.current.then(() => {
+            setConflictApplyAll(false);
+            return new Promise<{ choice: ConflictChoice | "cancel"; applyAll: boolean }>((resolve) => {
+              skipConflict.current = () => resolve({ choice: "skip", applyAll: false });
+              if (left.current) skipConflict.current();
+              setUploadConflict({
+                name: item.displayName,
+                alsoNames,
+                alsoMore,
+                answer: (c, applyAll) => {
+                  setUploadConflict(null);
+                  resolve({ choice: c, applyAll });
+                },
+              });
+            });
+          });
+          conflictTurn.current = ask;
+          const picked = await ask;
           choice = picked.choice;
           if (picked.applyAll && choice !== "cancel") {
             batchChoice = choice;
@@ -1088,8 +1133,8 @@ export default function Files() {
   function retryTransfer(id: string) {
     const found = transfers.find((x) => x.id === id);
     if (!found) return;
-    cancelledIds.current.delete(id);
-    const reset: TransferItem = { ...found, status: "queued", loaded: 0, speedBps: 0, error: undefined };
+    // Under a new id: the batch it was in may still be running, and must not send it as well.
+    const reset: TransferItem = { ...found, id: `${id}-r`, status: "queued", loaded: 0, speedBps: 0, error: undefined };
     updateTransfer(id, reset);
     void runTransferBatch([reset]);
   }
@@ -1104,6 +1149,10 @@ export default function Files() {
     const raw = e.dataTransfer.getData(DRAG_MIME);
     const origin = dragOriginRef.current;
     handleRowDragEnd();
+    // This place takes it, not the folder on the screen as well.
+    e.stopPropagation();
+    dragCounter.current = 0;
+    setExternalDragOver(false);
     if (raw) {
       if (origin && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) < DRAG_MOVE_THRESHOLD_PX) {
         return;
@@ -1682,25 +1731,25 @@ export default function Files() {
         />
       )}
 
-      {quickLookIndex !== null && listing && previewableEntries[quickLookIndex] && (
+      {quickLookIndex >= 0 && listing && (
         <QuickLook
           dirPath={listing.path}
           items={previewableEntries}
           index={quickLookIndex}
           onIndexChange={(nextIdx) => {
-            setQuickLookIndex(nextIdx);
             const nextEntry = previewableEntries[nextIdx];
             if (nextEntry) {
               const k = entryKey(nextEntry);
+              setQuickLookKey(k);
               setSelected(new Set([k]));
               setFocusedKey(k);
             }
           }}
           onOpenFull={(p) => {
-            setQuickLookIndex(null);
+            setQuickLookKey(null);
             navigate(viewUrl(p));
           }}
-          onClose={() => setQuickLookIndex(null)}
+          onClose={() => setQuickLookKey(null)}
           onSaved={() => load(true)}
         />
       )}
