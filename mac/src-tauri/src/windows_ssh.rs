@@ -4,10 +4,7 @@ use std::mem::{offset_of, size_of};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::ptr::null;
-use std::time::Duration;
-use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use windows_sys::Win32::{
     Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS},
@@ -62,7 +59,7 @@ pub fn validate_target(host: &str, port: u16) -> Result<(), String> {
     Ok(())
 }
 
-fn ssh() -> Command {
+pub(super) fn ssh() -> Command {
     // A file next to the app or in the working directory must not shadow OpenSSH.
     let root = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
@@ -132,97 +129,6 @@ pub fn explain_error(detail: String) -> String {
     } else {
         detail
     }
-}
-
-// An explicit, optional check. Never run a remote command during normal
-// connection or auto-reconnect. No host text is interpolated into shell code.
-fn status_command(port: u16) -> String {
-    // A server started with --port need not use the setting in config.toml.
-    // The only substituted value is a Rust u16, never user-provided shell text.
-    format!(
-        r#"sh -c 'if command -v labdeck >/dev/null 2>&1; then bin=labdeck; elif [ -x "$HOME/.local/bin/labdeck" ]; then bin="$HOME/.local/bin/labdeck"; else exit 127; fi; "$bin" status --port {port} || "$bin" status'"#
-    )
-}
-
-fn status_port(output: &str, code: Option<i32>) -> Result<u16, String> {
-    // status can include a private outside URL on the second line. Never
-    // forward raw stdout, banners, or stderr to a webview.
-    for line in output.lines() {
-        if let Some(raw) = line.strip_prefix("running on port ") {
-            if let Some(port) = raw
-                .split_whitespace()
-                .next()
-                .and_then(|p| p.parse::<u16>().ok())
-            {
-                if code == Some(0) && port > 0 {
-                    return Ok(port);
-                }
-            }
-        }
-        if line.starts_with("not running on port ") && code == Some(1) {
-            return Err("SSH 접속 성공. 서버 설정에 지정된 포트에서 내 계정의 labdeck을 찾지 못했습니다. 서버에서 labdeck status와 실행 포트를 확인하세요.".into());
-        }
-    }
-    Err(match code {
-        Some(127) => "SSH 접속 성공. 이 계정에서 labdeck 명령을 찾지 못했습니다. 도움말에서 서버 설치 방법을 확인하세요.",
-        Some(255) => "SSH 접속 실패. PowerShell에서 같은 별칭으로 접속해 키와 네트워크를 확인하세요.",
-        _ => "실행 상태를 확인하지 못했습니다. 서버 터미널에서 labdeck status를 실행해 보세요.",
-    }.into())
-}
-
-#[tauri::command]
-pub async fn check_windows_server(
-    window: tauri::WebviewWindow,
-    host: String,
-    remote_port: u16,
-) -> Result<u16, String> {
-    let url = window.url().map_err(|_| "연결 화면을 다시 열어 주세요.")?;
-    if !matches!(window.label(), "main" | "settings")
-        || url.origin().ascii_serialization() != "http://tauri.localhost"
-    {
-        return Err("연결 화면에서만 서버를 확인할 수 있습니다.".into());
-    }
-    validate_target(&host, remote_port)?;
-    let mut cmd = ssh();
-    cmd.args([
-        "-T",
-        "-o",
-        "ClearAllForwardings=yes",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=8",
-        "--",
-        &host,
-        &status_command(remote_port),
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null());
-    let (mut child, _job) = spawn(&mut cmd).map_err(|e| e.to_string())?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or("SSH 응답을 읽을 수 없습니다.")?
-        .take(16385);
-    tokio::time::timeout(Duration::from_secs(13), async {
-        let mut bytes = Vec::new();
-        let n = stdout
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| "SSH 응답을 읽을 수 없습니다.")?;
-        if n > 16384 {
-            return Err("서버의 응답이 너무 깁니다.".into());
-        }
-        let code = child
-            .wait()
-            .await
-            .map_err(|_| "SSH가 중단되었습니다.")?
-            .code();
-        status_port(&String::from_utf8_lossy(&bytes), code)
-    })
-    .await
-    .map_err(|_| "서버 확인 시간이 지났습니다. 네트워크 상태를 확인하세요.")?
 }
 
 /// The supervisor can outlive the event loop. The last job handle closing, even on
@@ -395,35 +301,6 @@ mod tests {
             assert!(args.contains(&"RemoteCommand=none"));
             assert!(!args.contains(&"ClearAllForwardings=yes"));
             assert!(args.contains(&"ExitOnForwardFailure=yes"));
-        }
-    }
-
-    #[test]
-    fn status_only_returns_a_confirmed_port() {
-        assert!(status_command(9001).contains("status --port 9001"));
-        assert!(status_command(9001).starts_with("sh -c '"));
-        assert_eq!(status_command(9001).matches('\'').count(), 2);
-        assert_eq!(
-            status_port("not running on port 9001\nrunning on port 8770\n", Some(0)),
-            Ok(8770)
-        );
-        assert_eq!(
-            status_port(
-                "Welcome\r\nrunning on port 9001 (pid 27)\noutside  private",
-                Some(0)
-            ),
-            Ok(9001)
-        );
-        for (output, code) in [
-            ("not running on port 9001", 1),
-            ("running on port 9001", 255),
-            ("running on port 65536", 0),
-            ("running on port 0", 0),
-            ("", 0),
-            ("", 127),
-        ] {
-            let err = status_port(&format!("{output}\noutside  private"), Some(code)).unwrap_err();
-            assert!(!err.contains("private"));
         }
     }
 

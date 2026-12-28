@@ -12,6 +12,8 @@ mod url_policy;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+mod windows_server;
+#[cfg(windows)]
 mod windows_ssh;
 
 #[cfg(not(windows))]
@@ -548,7 +550,7 @@ pub fn run() {
             #[cfg(windows)]
             windows::show_windows_help,
             #[cfg(windows)]
-            windows_ssh::check_windows_server
+            windows_server::check_windows_server
         ])
         .build(tauri::generate_context!())
         .expect("error while building labdeck");

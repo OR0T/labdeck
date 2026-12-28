@@ -28,6 +28,10 @@
     hostInput: document.getElementById("host-input"),
     portInput: document.getElementById("port-input"),
     check: document.getElementById("btn-check"),
+    setup: document.getElementById("btn-setup"),
+    hint: document.getElementById("check-hint"),
+    panel: document.getElementById("check-block"),
+    reset: document.getElementById("btn-default"),
     apply: document.getElementById("btn-apply"),
     result: document.getElementById("check-result"),
     connect: document.getElementById("btn-connect"),
@@ -42,19 +46,33 @@
   let editing = false;
   let revision = 0;
   let confirmedPort = null;
+  let offer = null;
+  let settingUp = false;
+  let renderedHosts = null;
+  let selectedAlias = null;
+  const rows = new Map();
+
+  function feedback(kind, text) {
+    el.panel.dataset.state = kind;
+    el.hint.hidden = !!text;
+    el.result.textContent = text;
+  }
 
   function edited() {
     editing = true;
     revision++;
     confirmedPort = null;
-    el.result.textContent = "";
+    offer = null;
+    el.setup.hidden = true;
+    el.connect.hidden = false;
+    feedback("", "");
     el.apply.hidden = true;
   }
 
   function portNumber() {
     const raw = el.portInput.value;
     if (!/^\d{1,5}$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) {
-      el.result.textContent = "서버 포트는 1부터 65535까지의 정수로 입력하세요.";
+      feedback("error", "서버 포트는 1부터 65535까지의 정수로 입력하세요.");
       el.portInput.focus();
       return null;
     }
@@ -63,8 +81,8 @@
 
   if (windows) {
     if (!isSettings) el.subtitle.textContent = "Linux 연구 서버의 터미널, 파일, GPU를 한 창에서 사용하세요.";
-    document.getElementById("host-heading").textContent = "1. SSH 설정에서 호스트 선택";
-    document.getElementById("destination-heading").textContent = "2. 선택한 호스트 확인 또는 직접 입력";
+    document.getElementById("host-heading").textContent = "저장된 SSH 호스트";
+    document.getElementById("destination-heading").textContent = "서버 연결";
     document.getElementById("port-label").textContent = "서버 포트";
     document.getElementById("port-settings").open = true;
     el.manualForm.noValidate = true;
@@ -73,48 +91,86 @@
       renderHosts();
     });
     el.portInput.addEventListener("input", edited);
-    document.getElementById("btn-default").addEventListener("click", () => {
+    el.reset.addEventListener("click", () => {
       edited();
       el.portInput.value = "8770";
       el.portInput.focus();
     });
     document.getElementById("btn-help").addEventListener("click", async () => {
       try { await invoke("show_windows_help"); }
-      catch { el.result.textContent = "도움말 창을 열지 못했습니다. 도움말 메뉴에서 다시 시도하세요."; }
+      catch { feedback("error", "도움말 창을 열지 못했습니다. 도움말 메뉴에서 다시 시도하세요."); }
     });
-    el.check.addEventListener("click", async () => {
-      const host = el.hostInput.value.trim();
-      if (!host) return askForHost();
-      const remotePort = portNumber();
-      if (remotePort === null || el.check.disabled) return;
-      edited();
-      const request = revision;
-      el.check.disabled = true;
-      el.result.textContent = "SSH로 내 계정의 labdeck 실행 상태를 확인하고 있습니다…";
-      try {
-        const port = await invoke("check_windows_server", { host, remotePort });
-        if (request !== revision) return;
-        confirmedPort = port;
-        el.result.textContent = host + "에서 labdeck이 " + port + "번 포트로 실행 중입니다. " +
-          (port === remotePort ? "연결을 누르세요." : "입력한 포트와 다릅니다.");
-        el.apply.hidden = port === remotePort;
-      } catch (err) {
-        if (request === revision) el.result.textContent = String(err);
-      } finally {
-        el.check.disabled = false;
-      }
-    });
+    el.check.addEventListener("click", () => checkServer("check"));
+    el.setup.addEventListener("click", () => offer && checkServer(offer.action));
     el.apply.addEventListener("click", () => {
       if (confirmedPort === null) return;
       el.portInput.value = String(confirmedPort);
       el.apply.hidden = true;
-      el.result.textContent = "확인한 포트 " + confirmedPort + "을 입력했습니다. 연결을 누르세요.";
+      el.connect.hidden = false;
+      feedback("ready", "서버 포트를 " + confirmedPort + "번으로 변경했습니다. 연결을 누르세요.");
       el.connect.focus();
     });
   }
 
+  function lockSetup(locked) {
+    settingUp = locked;
+    for (const input of [el.hostInput, el.portInput, el.reset, el.btnRefresh, el.setup]) {
+      input.disabled = locked;
+    }
+    el.btnReconnect.disabled = locked || !currentState?.config?.host;
+    for (const row of rows.values()) row.btn.disabled = locked;
+  }
+
+  async function checkServer(operation) {
+    if (el.check.disabled || el.connect.disabled) return;
+    const host = el.hostInput.value.trim();
+    if (!host) return askForHost();
+    const remotePort = portNumber();
+    if (remotePort === null) return;
+    const changing = operation !== "check";
+    if (changing && (offer?.host !== host || offer.remotePort !== remotePort || offer.action !== operation)) {
+      edited();
+      return feedback("error", "접속 정보가 바뀌었습니다. 서버를 다시 확인하세요.");
+    }
+    edited();
+    const request = revision;
+    el.check.disabled = el.connect.disabled = true;
+    if (changing) lockSetup(true);
+    feedback("busy", operation === "install" ? "공식 파일을 받아 검증한 뒤 서버를 시작합니다. 최대 2분 정도 걸립니다." :
+      changing ? "기존 서버를 시작하고 있습니다…" : "SSH로 내 계정의 서버를 확인하고 있습니다…");
+    try {
+      const reply = await invoke("check_windows_server", {host, remotePort, operation});
+      if (request !== revision) return;
+      if (reply.state === "available" && !changing && ["install","start"].includes(reply.action)) {
+        const install = reply.action === "install";
+        offer = {host, remotePort, action:reply.action};
+        feedback("offer", host + " · " + reply.account + " 계정 · " + remotePort + "번 포트\n" +
+          (install ? "Labdeck이 없습니다. 공식 Linux 실행 파일을 내 계정의 ~/.local/bin에 설치하고 실행합니다." :
+            "Labdeck이 설치되어 있습니다. 기존 프로그램을 실행합니다.") +
+          " 앱을 닫아도 서버는 계속 실행됩니다.");
+        el.setup.textContent = install ? "설치하고 실행" : "서버 실행";
+        el.setup.hidden = false;
+        el.connect.hidden = true;
+        return;
+      }
+      const port = reply.port;
+      if (reply.state !== "running" || !Number.isInteger(port) || port < 1 || port > 65535)
+        throw new Error("서버 상태를 확인할 수 없습니다. 다시 확인하세요.");
+      confirmedPort = port;
+      feedback("ready", host + "에서 Labdeck이 " + port + "번 포트로 실행 중입니다. " +
+        (port === remotePort ? "연결을 누르세요." : "입력한 포트와 다릅니다."));
+      el.apply.hidden = port === remotePort;
+      el.connect.hidden = port !== remotePort;
+    } catch (err) {
+      if (request === revision) feedback("error", String(err));
+    } finally {
+      if (changing) lockSetup(false);
+      el.check.disabled = el.connect.disabled = false;
+    }
+  }
+
   function askForHost() {
-    el.result.textContent = "목록에서 호스트를 고르거나 SSH 별칭을 입력하세요.";
+    feedback("error", "목록에서 호스트를 고르거나 SSH 별칭을 입력하세요.");
     el.hostInput.focus();
   }
 
@@ -159,7 +215,7 @@
     }
 
     const hasHost = Boolean(state.config.host);
-    el.btnReconnect.disabled = !hasHost;
+    el.btnReconnect.disabled = settingUp || !hasHost;
     el.btnDisconnect.disabled = t.status === "idle";
 
     if (!editing && state.config.host && (windows || !el.hostInput.value)) {
@@ -183,9 +239,26 @@
   }
 
   function renderHosts() {
+    const activeHost = windows ? el.hostInput.value.trim() : currentState?.config?.host;
+    if (windows && renderedHosts === sshHosts) {
+      if (activeHost !== selectedAlias) {
+        for (const alias of [selectedAlias, activeHost]) {
+          const row = rows.get(alias);
+          if (!row) continue;
+          const selected = alias === activeHost;
+          row.btn.classList.toggle("active", selected);
+          row.btn.setAttribute("aria-pressed", String(selected));
+          row.badge.textContent = selected ? "선택됨" : "선택";
+        }
+        selectedAlias = activeHost;
+      }
+      return;
+    }
+    renderedHosts = sshHosts;
+    selectedAlias = activeHost;
+    rows.clear();
     el.hostList.textContent = "";
     el.hostEmpty.classList.toggle("hidden", sshHosts.length > 0);
-    const activeHost = windows ? el.hostInput.value : currentState?.config?.host;
 
     for (const h of sshHosts) {
       const btn = document.createElement("button");
@@ -214,8 +287,14 @@
 
       btn.appendChild(main);
       btn.appendChild(badge);
+      if (windows) {
+        rows.set(h.alias, {btn, badge});
+        btn.setAttribute("aria-pressed", String(activeHost === h.alias));
+        btn.disabled = settingUp;
+      }
       btn.addEventListener("click", () => {
         if (!windows) return connectTo(h.alias);
+        if (settingUp) return;
         edited();
         el.hostInput.value = h.alias;
         renderHosts();
@@ -227,7 +306,7 @@
 
   async function connectTo(host) {
     const remotePort = windows ? portNumber() : Number.parseInt(el.portInput.value, 10) || 8770;
-    if (remotePort === null || el.connect.disabled) return;
+    if (remotePort === null || el.connect.disabled || el.connect.hidden) return;
     if (windows) {
       edited();
       el.connect.disabled = true;
@@ -241,7 +320,7 @@
       renderState(next);
     } catch (err) {
       if (windows) {
-        if (request === revision) el.result.textContent = String(err);
+        if (request === revision) feedback("error", String(err));
         return;
       }
       el.statusCard.classList.remove("hidden");
