@@ -191,13 +191,17 @@ function TextAndCodePane({
     else drafts.delete(path);
   }, [dirty, draft, loaded, path]);
 
+  /** Counts the refreshes and the edits begun: an older answer must not go under a text being edited. */
+  const question = useRef(0);
   const load = useCallback(() => {
+    const mine = ++question.current;
     keep.current = isRich ? null : "end";
     setConflict(false);
     setSaveNote("");
     setSaveError("");
     const range = `bytes=-${isRich ? RICH_LIMIT : PIECE}`;
     fetchPiece(path, range).then((res) => {
+      if (mine !== question.current) return;
       setLoaded(res);
       if (editing) {
         if (res.kind === "text" && !res.data.symlink && res.data.total <= EDIT_LIMIT) {
@@ -261,6 +265,7 @@ function TextAndCodePane({
     } else {
       setDraft(loaded.data.text);
     }
+    question.current++;
     setConflict(false);
     setSaveNote("");
     setSaveError("");
