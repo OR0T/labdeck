@@ -465,3 +465,14 @@ test("older talk still on its way from the session before does not come into the
   await page.waitForTimeout(800);
   await expect(page.getByTestId("item")).toHaveCount(2);
 });
+
+test("older items load in a browser whose address queries do not tell their size (Safari 16)", async ({ lab, signedIn: page }) => {
+  await page.addInitScript(() => void Reflect.deleteProperty(URLSearchParams.prototype, "size"));
+  append(lab.claude("main:0.0"), ...talk(60));
+  await open(lab, page);
+  await expect(page.getByText("답변 59 입니다.")).toBeVisible();
+  await expect(async () => {
+    await list(page).evaluate((el) => (el.scrollTop = 0));
+    await expect(page.getByText("질문 0", { exact: true })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+});

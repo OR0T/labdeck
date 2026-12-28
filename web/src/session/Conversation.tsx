@@ -129,10 +129,12 @@ function Talk({ pane, state, background, onOpenTerminal, target, box }: Props & 
 
   const fetchPage = useCallback(
     async (cursor: number | null): Promise<Page> => {
-      const query = new URLSearchParams();
-      if (cursor !== null) query.set("before", String(cursor));
-      if (target.session_id) query.set("session_id", target.session_id);
-      return api.get<Page>(`/api/panes/${idPath(pane)}/conversation${query.size ? "?" + query : ""}`);
+      const params = new URLSearchParams();
+      if (cursor !== null) params.set("before", String(cursor));
+      if (target.session_id) params.set("session_id", target.session_id);
+      // Safari before 17 has no `size` on it.
+      const query = params.toString();
+      return api.get<Page>(`/api/panes/${idPath(pane)}/conversation${query && `?${query}`}`);
     },
     [pane, target],
   );
