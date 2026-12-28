@@ -90,7 +90,10 @@ test("another session's tab, and a press beside the terminal, leave the keyboard
   await expect(field(page, 1)).toBeFocused();
   await openTabs(page);
   await win(page, 1).getByRole("tab", { name: "build" }).click();
-  await expect(win(page, 1).locator('[data-testid="terminal"]')).toBeVisible();
+  // The terminal of the tab left behind is seen until the other is there.
+  const pane = lab.tmux("display-message", "-p", "-t", "build:0.0", "#{pane_id}").trim();
+  await expect(win(page, 1).locator(`[data-testid="terminal"][data-pane="${pane}"]`)).toBeVisible();
+  await expect(field(page, 1)).toBeFocused();
   expect(await typed(lab, page, "tab")).toEqual(["build"]);
   await win(page, 1).locator(".win-title").click();
   expect(await typed(lab, page, "title")).toEqual(["build"]);
