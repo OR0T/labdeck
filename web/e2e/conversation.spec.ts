@@ -411,3 +411,26 @@ test("the pill keeps room for the text with stop and the longest mode beside it"
   expect((await box(page).boundingBox())!.width).toBeGreaterThanOrEqual(140);
   expect((await page.getByTestId("composer-field").boundingBox())!.height).toBeLessThanOrEqual(58);
 });
+
+test("older talk still on its way from the session before does not come into the new one", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0", { session: "sess-old" }), ...talk(120));
+  await open(lab, page);
+  await expect.poll(() => atBottom(page)).toBe(true);
+  let go = () => {};
+  const held = new Promise<void>((done) => (go = done));
+  let asked = 0;
+  await page.route("**/conversation?before=*", async (route) => {
+    asked += 1;
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await list(page).evaluate((el) => (el.scrollTop = 0));
+  await expect.poll(() => asked).toBe(1);
+  append(lab.claude("main:0.0", { session: "sess-new" }), say.user("새 질문"), say.assistant("새 답변"));
+  await expect(page.getByText("새 답변")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("item")).toHaveCount(2);
+  go();
+  await page.waitForTimeout(800);
+  await expect(page.getByTestId("item")).toHaveCount(2);
+});
