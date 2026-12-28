@@ -181,7 +181,7 @@ async fn message(
 
 /// One message at a time, in the order they came, so that two never share an Enter.
 async fn submit(state: &AppState, pane: &PaneId, body: &Message) -> Result<(), ApiError> {
-    let _one = state.answering.lock().await;
+    let _one = state.answering.take(pane.as_str()).await;
     // Checked again right here: what the app last saw may be seconds old, and text pasted
     // into a menu or a bare shell would be taken as an answer or a command.
     let original = typeable(state, pane, &body.target).await?;
@@ -221,7 +221,7 @@ async fn keys(
         _ => return Err(ApiError::bad_request("bad_key", "보낼 수 없는 키입니다.")),
     };
     // Escape only cancels. Shift-Tab inside a permission menu picks "allow for the session".
-    let _one = state.answering.lock().await;
+    let _one = state.answering.take(pane.as_str()).await;
     if key == "Escape" {
         body.target.check(&agent(&state, &pane).await?)?;
     } else {
@@ -381,7 +381,7 @@ async fn answer(
 }
 
 async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Value>, ApiError> {
-    let _one = state.answering.lock().await;
+    let _one = state.answering.take(pane.as_str()).await;
     let info = agent(state, pane).await?;
     body.target.check(&info)?;
     let shown = screen_menu(state, pane).await?.filter(|menu| menu.title == body.title && menu.context == body.context).ok_or_else(moved)?;
