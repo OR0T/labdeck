@@ -348,6 +348,20 @@ async fn run_supervisor(
 
     loop {
         let Some((host, remote_port)) = target.clone() else {
+            // Disconnected while it waited to try again: nothing is tried any more, and it says so.
+            let now = shared.lock().unwrap().clone();
+            if now.status != TunnelStatus::Idle {
+                update_snapshot(
+                    &shared,
+                    &on_change,
+                    TunnelSnapshot {
+                        host: now.host,
+                        remote_port: now.remote_port,
+                        message: Some("연결이 해제되었습니다.".into()),
+                        ..TunnelSnapshot::default()
+                    },
+                );
+            }
             match rx.recv().await {
                 Some(ControlMsg::Connect { host, remote_port }) => {
                     target = Some((host, remote_port));
@@ -887,5 +901,37 @@ mod tests {
         assert!(cmdline_conflicts_with_target("ssh Leo", "SeDA", &hosts));
         assert!(cmdline_conflicts_with_target("ssh orot@leo.unist.ac.kr", "SeDA", &hosts));
         assert!(!cmdline_conflicts_with_target("ssh: /tmp/cm [mux]", "Leo", &hosts));
+    }
+
+    fn free_port() -> u16 {
+        pick_ephemeral_port().unwrap()
+    }
+
+    fn wait_for(tunnel: &TunnelManager, wanted: impl Fn(&TunnelSnapshot) -> bool) -> TunnelSnapshot {
+        for _ in 0..200 {
+            let now = tunnel.snapshot();
+            if wanted(&now) {
+                return now;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("still {:?}", tunnel.snapshot());
+    }
+
+    /// A tunnel to a host there is none of, whose ssh has ended: it waits to try again.
+    fn failing() -> TunnelManager {
+        let tunnel = TunnelManager::new(Arc::new(|_| {}));
+        tunnel.connect("labdeck-test.invalid".into(), free_port());
+        wait_for(&tunnel, |now| now.last_error.is_some());
+        tunnel
+    }
+
+    #[test]
+    fn disconnecting_while_it_waits_to_try_again_is_shown() {
+        let tunnel = failing();
+        tunnel.disconnect();
+        let now = wait_for(&tunnel, |now| now.status == TunnelStatus::Idle);
+        assert_eq!((now.host.as_deref(), now.last_error), (Some("labdeck-test.invalid"), None));
+        tunnel.shutdown();
     }
 }
