@@ -593,3 +593,31 @@ async fn the_cursor_belongs_to_the_screen_it_comes_with() {
     assert!(looked > 500, "{looked} screens were whole");
     assert!(wrong.is_empty(), "of {looked} screens {} had the cursor elsewhere (row, cursor): {:?}", wrong.len(), &wrong[..wrong.len().min(9)]);
 }
+
+/// The queue to a slow page may be full to the brim when the window changes size.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_viewer_with_no_room_for_a_new_screen_is_told_to_ask_again() {
+    let tmux = TestTmux::start();
+    // The terminal itself echoes here, and nothing is drawn again for another size.
+    tmux.run(&["new-window", "-t", "base:", "-n", "echo", "cat"]);
+    let pane: PaneId = pane_of(&tmux, "base:").parse().unwrap();
+    let server = Tmux { bin: common::tmux_bin(), socket: Some(tmux.socket.clone()) };
+    let reader = Session::start(&server, tmux.run(&["display-message", "-p", "-t", "base:", "#{session_id}"]).parse().unwrap(), Default::default(), Default::default()).unwrap();
+    let mut viewer = reader.subscribe(&pane);
+    let room = viewer.events.max_capacity();
+    while viewer.events.len() < room {
+        let before = viewer.events.len();
+        reader.input(&pane, b"x");
+        eventually("the letter is echoed", Duration::from_secs(3), || viewer.events.len() > before).await;
+    }
+    assert!(!viewer.flags.lagged.load(Ordering::SeqCst));
+    tmux.run(&["resize-window", "-t", "base:", "-x", "60", "-y", "20"]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut sizes = Vec::new();
+    while let Ok(event) = viewer.events.try_recv() {
+        if let Event::Screen { cols, rows, .. } = event {
+            sizes.push((cols, rows));
+        }
+    }
+    assert!(viewer.flags.lagged.load(Ordering::SeqCst) || sizes.last() == Some(&(60, 20)), "it goes on with a screen of the old size: {sizes:?}");
+}
