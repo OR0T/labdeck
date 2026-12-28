@@ -29,8 +29,8 @@ check_port() {
 
 install_binary() {
     # Pin the official static bootstrap binary. Its supervisor handles future updates.
-    url=https://github.com/OR0T/labdeck/releases/download/v1.6.12/labdeck-x86_64-linux
-    sha=eeab4020cfe5f9f543bb37878a5453fcc1cc4eb562d39fae1ddd0e470e0b51dd
+    url=https://github.com/OR0T/labdeck/releases/download/v1.6.13/labdeck-x86_64-linux
+    sha=3b1ea96937f213b639ad0808e6b0220e9e184f6469ad65ebe65c83a936df8d24
     mkdir -p "$HOME/.local/bin" || finish WRITE
     tmp=$(mktemp "$bin.XXXXXXXX") || finish WRITE
     trap 'rm -f -- "$tmp"' EXIT

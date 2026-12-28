@@ -140,8 +140,9 @@ export function MenuSheet({ pane, onOpenTerminal }: Props) {
   }
   function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.shiftKey || !enterSends(wide, currentHeights())) return;
-    // While a Hangul syllable is being composed, Enter only finishes it.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    // While a Hangul syllable is being composed, Enter only finishes it. The key code does not tell:
+    // Safari gives the input method's (229) to an Enter that comes after the syllable is done.
+    if (event.nativeEvent.isComposing) return;
     event.preventDefault();
     // Among check boxes Enter only puts the text in: others may still be ticked.
     if (menu && written && !held) void put(menu);

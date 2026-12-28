@@ -35,6 +35,7 @@ The app may be older or newer than the server. It relies on these, and `server/t
 - `HEAD /` answers below 500 once labdeck is up, and `GET /` is the page.
 - The server takes requests whose `Host` is `localhost`, `127.0.0.1` or `labdeck.localhost` with its own port. Where the app has labdeck on another port, its proxy puts the server's port in `Host`, `Origin` and `Referer`, and the app's own back in `Location`.
 - Tools opened from the page are at `p<port>-<pass>.labdeck.localhost`, with labdeck's port.
+- For the Windows app's server setup, `labdeck status --port N` says `running on port N` or `not running on port N` first, `labdeck supervise --port N` starts the server, and `serve.pid` and `supervise.pid` lie in `~/.local/share/labdeck` (`server/tests/supervise.rs`).
 
 ## Build locally (macOS, Apple Silicon)
 

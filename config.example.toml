@@ -42,8 +42,8 @@
 
 # Shared cloud pods, where a monitor leaves `pod*.json` scans (see docs/server.md). Off unless set.
 # [pods]
-# dir = "/var/cache/xu"
-# name = "ncloud"
+# dir = "/var/cache/pods"
+# name = "cloud"
 #
 # A pod that is going away: the last day it is shown. From the day after (in this machine's time
 # zone) it is no longer shown. The name is the one the server screen shows. A day that cannot be
