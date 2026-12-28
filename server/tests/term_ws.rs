@@ -564,6 +564,20 @@ async fn placements_send_the_size_and_never_the_picture_again() {
     assert!(text < 100_000, "{text} bytes of frames");
 }
 
+
+/// A terminal attached to the session may have left the pane scrolled back, which the page does not show.
+#[tokio::test]
+async fn what_is_typed_reaches_the_program_though_the_pane_is_scrolled_back_in_a_terminal() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    tmux.run(&["copy-mode", "-t", &pane]);
+    ws.send(Message::Binary(b"echo typed-$((40+2))\r".to_vec().into())).await.unwrap();
+    read_until(&mut ws, "typed-42", Duration::from_secs(3)).await;
+}
+
 /// tmux may read more of the pane between two commands, so the cursor and the screen have to be
 /// asked for in one go.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

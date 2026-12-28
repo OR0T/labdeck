@@ -359,9 +359,11 @@ impl Session {
         }
     }
 
-    /// Types bytes into a pane.
+    /// Types bytes into a pane. In one that a terminal left scrolled back tmux would take them for
+    /// its copy mode, so that ends first; in any other the command is refused, which does nothing.
     pub fn input(&self, pane: &PaneId, bytes: &[u8]) {
         self.shared().typed.insert(pane.clone(), Instant::now());
+        self.send(format!("send-keys -t {pane} -X cancel"), Pending::Ignore);
         for chunk in bytes.chunks(512) {
             let mut line = String::with_capacity(24 + chunk.len() * 3);
             line.push_str("send-keys -t ");
