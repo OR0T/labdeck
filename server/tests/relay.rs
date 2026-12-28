@@ -778,3 +778,32 @@ async fn a_page_too_large_for_the_script_passes_as_it_is_even_when_sent_in_piece
     assert_eq!(text.len(), "<html><head></head>".len() + 5 * PIECE);
     assert!(text.starts_with("<html><head></head>x"));
 }
+
+#[tokio::test]
+async fn a_stream_of_a_tool_ends_when_the_device_is_signed_out() {
+    let events = || async {
+        let parts = futures_util::stream::unfold((), |()| async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            Some((Ok::<_, std::io::Error>("data: news\n\n"), ()))
+        });
+        ([("content-type", "text/event-stream")], axum::body::Body::from_stream(parts))
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tool = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, Router::new().route("/events", get(events))).await.unwrap() });
+    let app = spawn_app().await;
+    let (signed, other) = (app.login().await, app.login_again().await);
+    running(&app, "sunlight", tool);
+    let host = open(&app, &signed, tool).await;
+    let mut stream = bare().get(app.url("/events")).header("host", &host).send().await.unwrap();
+    assert_eq!(stream.chunk().await.unwrap().unwrap().as_ref(), b"data: news\n\n");
+
+    // Another device's sign-out leaves it alone.
+    assert_eq!(other.post(app.url("/api/auth/logout")).send().await.unwrap().status(), 204);
+    for _ in 0..3 {
+        assert!(stream.chunk().await.unwrap().is_some());
+    }
+    assert_eq!(signed.post(app.url("/api/auth/logout")).send().await.unwrap().status(), 204);
+    let rest = async { while let Ok(Some(_)) = stream.chunk().await {} };
+    tokio::time::timeout(std::time::Duration::from_secs(3), rest).await.expect("the stream ends");
+}
