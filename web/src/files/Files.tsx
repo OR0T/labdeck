@@ -685,6 +685,8 @@ export default function Files() {
         setSearchFocusTrigger((n) => n + 1);
         return;
       }
+      // Search results stand over the list: what is picked in it is not on the screen.
+      if (searchQuery.trim() && !(mod && ["v", "z", "arrowup"].includes(e.key.toLowerCase()))) return;
       if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
         setSelected(new Set(entryKeys));
@@ -826,6 +828,7 @@ export default function Files() {
     createDialog,
     infoPath,
     quickLookIndex,
+    searchQuery,
     emptyTrashConfirm,
     permanentConfirm,
     overwriteConfirm,
