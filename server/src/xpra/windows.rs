@@ -2,17 +2,25 @@
 //!
 //! One connection for each session waits until the list of windows or a title changes. Asking
 //! `xpra info` instead takes half a second of a processor each time, for every session.
+//!
+//! A window that its program takes back in the instant it shows it stays with xpra: it is already
+//! gone when xpra gets to it, and xpra maps it again. Innovus has one ("Overlay") that would lie
+//! black over its main window. What the programs asked for last is followed on a second connection,
+//! and such a window is taken away.
 
+use std::collections::HashSet;
 use std::io::{Error, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
 use x11rb::connection::Connection;
+use x11rb::protocol::record::{self, ConnectionExt as _};
 use x11rb::protocol::res::{self, ConnectionExt as _};
-use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, EventMask, Window as Id};
+use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, EventMask, Window as Id, MAP_WINDOW_REQUEST, UNMAP_WINDOW_REQUEST};
 use x11rb::protocol::Event;
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 
@@ -139,12 +147,65 @@ impl Screen {
     }
 }
 
+/// The windows whose own program asked last to take them away.
+type Hidden = Arc<Mutex<HashSet<Id>>>;
+
+/// Keeps `hidden` from what the programs ask the X server, until the connection ends. Blocks.
+fn follow(session: &Session, hidden: &Hidden) -> Answer<()> {
+    /// The category of a request in what the server records.
+    const FROM_CLIENT: u8 = 1;
+    let (control, data) = (Screen::open(session)?.connection, Screen::open(session)?.connection);
+    let asked = record::Range { core_requests: record::Range8 { first: MAP_WINDOW_REQUEST, last: UNMAP_WINDOW_REQUEST }, ..Default::default() };
+    let context = control.generate_id()?;
+    control.record_create_context(context, 0, &[record::CS::ALL_CLIENTS.into()], &[asked])?.check()?;
+    let others = !control.setup().resource_id_mask;
+    for reply in data.record_enable_context(context)? {
+        let reply = reply?;
+        if reply.category != FROM_CLIENT || reply.client_swapped {
+            continue;
+        }
+        let mut hidden = hidden.lock().unwrap_or_else(PoisonError::into_inner);
+        // These requests are all of eight bytes, the window in the last four.
+        for request in reply.data.chunks_exact(8) {
+            let window = u32::from_ne_bytes([request[4], request[5], request[6], request[7]]);
+            // xpra hides and shows the programs' windows too.
+            if window & others != reply.xid_base {
+                continue;
+            }
+            match request[0] {
+                MAP_WINDOW_REQUEST => _ = hidden.remove(&window),
+                UNMAP_WINDOW_REQUEST => _ = hidden.insert(window),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Tells the session's windows now and whenever they change, until its xpra is gone. Blocks.
 pub fn watch(session: &Session, mut tell: impl FnMut(Vec<Window>)) {
+    let hidden = Hidden::default();
+    let (followed, kept) = (session.clone(), hidden.clone());
+    std::thread::spawn(move || {
+        while followed.runs() {
+            _ = follow(&followed, &kept);
+            kept.lock().unwrap_or_else(PoisonError::into_inner).clear();
+            std::thread::sleep(LOOK);
+        }
+    });
     let mut last = None;
     while session.runs() {
         let read = Screen::open(session).and_then(|screen| loop {
-            let windows: Vec<Window> = screen.windows()?.into_iter().map(|(_, window)| window).collect();
+            let mut windows = Vec::new();
+            for (id, window) in screen.windows()? {
+                if hidden.lock().unwrap_or_else(PoisonError::into_inner).contains(&id) {
+                    // xpra lets go of it as of any window that its program closes.
+                    screen.connection.unmap_window(id)?;
+                } else {
+                    windows.push(window);
+                }
+            }
+            screen.connection.flush()?;
             if last.as_ref() != Some(&windows) {
                 tell(windows.clone());
                 last = Some(windows);

@@ -46,7 +46,7 @@ quick-xml = "0.42.0"
 # EMF and WMF pictures (Apache-2.0).
 betteroffice-metafile = { version = "=0.7.1", features = ["svg"] }
 # The windows of X11 programs, for an agent: the X protocol itself, without libxcb (MIT), and PNG.
-x11rb = { version = "0.13.2", default-features = false, features = ["composite", "damage", "res", "xtest"] }
+x11rb = { version = "0.13.2", default-features = false, features = ["composite", "damage", "record", "res", "xtest"] }
 png = "0.18.1"
 
 # The released program is linked with musl, whose own allocator is slow for large files.
