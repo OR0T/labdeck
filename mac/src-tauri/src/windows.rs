@@ -8,6 +8,42 @@ use windows_sys::Win32::{
 };
 
 pub const CONNECTION_SCREEN: &str = "http://tauri.localhost/index.html";
+pub const MENU_GUIDE: &str = "windows_guide";
+
+pub(super) fn return_to_setup(app: &AppHandle, state: &AppState) {
+    let was_connected = state.loaded_url.lock().unwrap().take().is_some();
+    if was_connected {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.navigate(Url::parse(CONNECTION_SCREEN).unwrap());
+            let _ = main.set_title("labdeck");
+        }
+    }
+}
+
+#[tauri::command(async)]
+pub fn show_windows_help(app: AppHandle) -> Result<(), String> {
+    if let Some(guide) = app.get_webview_window("windows-help") {
+        let _ = guide.unminimize();
+        let _ = guide.show();
+        return guide.set_focus().map_err(|e| e.to_string());
+    }
+    WebviewWindowBuilder::new(
+        &app,
+        "windows-help",
+        WebviewUrl::App("windows-help.html".into()),
+    )
+    .title("labdeck · Windows 사용법")
+    .inner_size(960.0, 730.0)
+    .min_inner_size(400.0, 420.0)
+    .center()
+    .on_navigation(|url| {
+        url.origin().ascii_serialization() == "http://tauri.localhost"
+            && url.path() == "/windows-help.html"
+    })
+    .build()
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
 
 pub fn acquire_instance() -> io::Result<Option<OwnedHandle>> {
     acquire(r"Local\dev.labdeck.windows.activate")
@@ -76,7 +112,11 @@ pub(super) fn build_app_menu(
     let label = state.updates.phase().label();
     let update = MenuItemBuilder::with_id(MENU_UPDATE, label).build(app)?;
     state.updates.attach(update.clone());
-    let help = SubmenuBuilder::new(app, "도움말").item(&update).build()?;
+    let help = SubmenuBuilder::new(app, "도움말")
+        .text(MENU_GUIDE, "Windows 사용법")
+        .separator()
+        .item(&update)
+        .build()?;
     MenuBuilder::new(app)
         .item(&connection)
         .item(&view)

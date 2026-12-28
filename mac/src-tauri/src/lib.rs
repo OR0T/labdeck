@@ -86,13 +86,18 @@ fn connect_host(
         return Err("접속할 SSH 호스트를 입력해 주세요.".into());
     }
     let port = remote_port.unwrap_or(DEFAULT_REMOTE_PORT);
+    #[cfg(windows)]
+    windows_ssh::validate_target(&trimmed, port)?;
     let next_cfg = AppConfig {
         host: Some(trimmed.clone()),
         remote_port: port,
     };
     save_config(&state.config_dir, &next_cfg)?;
     *state.config.lock().unwrap() = next_cfg.clone();
-    *state.loaded_url.lock().unwrap() = None;
+    #[cfg(windows)]
+    windows::return_to_setup(&app, &state);
+    #[cfg(not(windows))]
+    { *state.loaded_url.lock().unwrap() = None; }
 
     state.tunnel.connect(trimmed, port);
 
@@ -167,6 +172,10 @@ fn format_menu_status(snap: &TunnelSnapshot) -> String {
 }
 
 fn handle_tunnel_change(app: &AppHandle, state: &Arc<AppState>, snap: TunnelSnapshot) {
+    #[cfg(windows)]
+    if snap.status == TunnelStatus::Error {
+        windows::return_to_setup(app, state);
+    }
     if let Some(item) = state.status_menu_item.lock().unwrap().as_ref() {
         let _ = item.set_text(format_menu_status(&snap));
     }
@@ -447,6 +456,12 @@ pub fn run() {
                 .app_config_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
             let initial_cfg = load_config(&config_dir);
+            #[cfg(windows)]
+            let initial_cfg = match initial_cfg.host.as_deref() {
+                Some(host) if windows_ssh::validate_target(host, initial_cfg.remote_port).is_err() =>
+                    AppConfig::default(),
+                _ => initial_cfg,
+            };
 
             let state_holder: Arc<Mutex<Weak<AppState>>> = Arc::new(Mutex::new(Weak::new()));
             let holder_for_cb = Arc::clone(&state_holder);
@@ -488,6 +503,11 @@ pub fn run() {
         .on_menu_event(|app, event| {
             let state = app.state::<Arc<AppState>>();
             match event.id().as_ref() {
+                #[cfg(windows)]
+                windows::MENU_GUIDE => {
+                    let handle = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || windows::show_windows_help(handle));
+                }
                 MENU_SETTINGS | MENU_CONN_CHOOSE => {
                     // WebView2 window creation must not block a synchronous UI callback.
                     #[cfg(windows)]
@@ -524,7 +544,11 @@ pub fn run() {
             connect_host,
             reconnect,
             disconnect,
-            open_settings_window
+            open_settings_window,
+            #[cfg(windows)]
+            windows::show_windows_help,
+            #[cfg(windows)]
+            windows_ssh::check_windows_server
         ])
         .build(tauri::generate_context!())
         .expect("error while building labdeck");

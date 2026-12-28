@@ -166,6 +166,8 @@ enum ProbeResult {
     Ready,
     RemoteRefused,
     NotListeningYet,
+    #[cfg(windows)]
+    WrongService,
 }
 
 fn parse_http_status(buf: &[u8]) -> Option<u16> {
@@ -175,11 +177,11 @@ fn parse_http_status(buf: &[u8]) -> Option<u16> {
     after_ver.get(..3)?.parse::<u16>().ok()
 }
 
+#[cfg(any(not(windows), test))]
 fn is_ready_http_response(buf: &[u8]) -> bool {
     matches!(parse_http_status(buf), Some(code) if code < 500)
 }
 
-#[cfg(any(not(windows), test))]
 fn is_labdeck_auth_state_response(buf: &[u8]) -> bool {
     if parse_http_status(buf) != Some(200) {
         return false;
@@ -190,7 +192,10 @@ fn is_labdeck_auth_state_response(buf: &[u8]) -> bool {
     let Ok(val) = serde_json::from_slice::<serde_json::Value>(&buf[body_start..]) else {
         return false;
     };
-    val.get("configured").is_some() && val.get("authed").is_some()
+    #[cfg(windows)]
+    return val["configured"].is_boolean() && val["authed"].is_boolean();
+    #[cfg(not(windows))]
+    return val.get("configured").is_some() && val.get("authed").is_some();
 }
 
 /// Checks if a live labdeck instance is already reachable on `127.0.0.1:<port>`
@@ -314,6 +319,37 @@ async fn existing_tunnel_conflicts_with_host(port: u16, target_host: &str) -> bo
     false
 }
 
+// On Windows a port can belong to an unrelated service. Check the same
+// unauthenticated, unchunked response as server/tests/app.rs, through our
+// actual listener (including header rewriting on a fallback port).
+#[cfg(windows)]
+async fn probe_labdeck(_ssh_local_port: u16, local_port: u16) -> ProbeResult {
+    let Ok(Ok(mut stream)) = tokio::time::timeout(
+        Duration::from_millis(500),
+        TcpStream::connect(("127.0.0.1", local_port)),
+    ).await else {
+        return ProbeResult::NotListeningYet;
+    };
+    let request = format!(
+        "GET /api/auth/state HTTP/1.1\r\nHost: localhost:{local_port}\r\nConnection: close\r\n\r\n"
+    );
+    let mut bytes = Vec::with_capacity(1024);
+    let read = tokio::time::timeout(Duration::from_secs(2), async {
+        stream.write_all(request.as_bytes()).await?;
+        stream.take(8193).read_to_end(&mut bytes).await
+    }).await;
+    if !matches!(read, Ok(Ok(1..))) {
+        ProbeResult::RemoteRefused
+    } else if bytes.len() <= 8192 && is_labdeck_auth_state_response(&bytes) {
+        ProbeResult::Ready
+    } else if parse_http_status(&bytes) == Some(502) {
+        ProbeResult::NotListeningYet
+    } else {
+        ProbeResult::WrongService
+    }
+}
+
+#[cfg(not(windows))]
 async fn probe_labdeck(ssh_local_port: u16, local_port: u16) -> ProbeResult {
     // First make sure ssh itself has bound its forwarding port before probing through PortProxy.
     if tokio::time::timeout(
@@ -631,11 +667,22 @@ async fn run_supervisor(
                         last_error: Some(err.to_string()),
                     },
                 );
-                if !wait_or_control(&mut rx, Duration::from_secs(backoff_secs), &mut target, &mut backoff_secs).await {
-                    break;
+                #[cfg(windows)]
+                {
+                    if !wait_after_error(&mut rx, &mut target, &shared, &on_change).await {
+                        break;
+                    }
+                    backoff_secs = 1;
+                    continue;
                 }
-                backoff_secs = (backoff_secs * 2).min(15);
-                continue;
+                #[cfg(not(windows))]
+                {
+                    if !wait_or_control(&mut rx, Duration::from_secs(backoff_secs), &mut target, &mut backoff_secs).await {
+                        break;
+                    }
+                    backoff_secs = (backoff_secs * 2).min(15);
+                    continue;
+                }
             }
         };
 
@@ -688,6 +735,18 @@ async fn run_supervisor(
                     };
                     let detail = stderr_text.unwrap_or(exit_desc);
                     #[cfg(windows)]
+                    if windows_ssh::requires_action(&detail) {
+                        update_snapshot(&shared, &on_change, TunnelSnapshot {
+                            status: TunnelStatus::Error,
+                            host: Some(host.clone()),
+                            remote_port,
+                            message: Some("SSH 설정을 확인해 주세요.".into()),
+                            last_error: Some(windows_ssh::explain_error(detail)),
+                            ..TunnelSnapshot::default()
+                        });
+                        break;
+                    }
+                    #[cfg(windows)]
                     let detail = windows_ssh::explain_error(detail);
                     if started_at.elapsed() >= Duration::from_secs(15) {
                         backoff_secs = 1;
@@ -709,8 +768,32 @@ async fn run_supervisor(
                     );
                     break;
                 }
-                _ = probe_interval.tick(), if !connected => {
-                    match probe_labdeck(ssh_local_port, local_port).await {
+                result = async {
+                    probe_interval.tick().await;
+                    probe_labdeck(ssh_local_port, local_port).await
+                }, if !connected => {
+                    #[cfg(windows)]
+                    if !matches!(result, ProbeResult::Ready) &&
+                        (matches!(result, ProbeResult::WrongService) ||
+                        started_at.elapsed() >= Duration::from_secs(20)) {
+                        let reason = match result {
+                            ProbeResult::WrongService => format!("서버의 {remote_port}번 포트가 labdeck과 다른 응답을 보냈습니다."),
+                            ProbeResult::RemoteRefused => format!("서버의 {remote_port}번 포트에서 labdeck이 응답하지 않습니다."),
+                            _ => "SSH 터널을 열지 못했습니다. 네트워크와 SSH 접속을 확인하세요.".into(),
+                        };
+                        update_snapshot(&shared, &on_change, TunnelSnapshot {
+                            status: TunnelStatus::Error,
+                            host: Some(host.clone()),
+                            remote_port,
+                            message: Some(reason),
+                            last_error: Some("‘서버 확인’으로 내 계정의 실행 상태와 서버 포트를 확인하세요. PC의 포트가 사용 중이면 앱이 자동으로 다른 포트를 사용합니다.".into()),
+                            ..TunnelSnapshot::default()
+                        });
+                        break;
+                    }
+                    match result {
+                        #[cfg(windows)]
+                        ProbeResult::WrongService => unreachable!(),
                         ProbeResult::Ready => {
                             #[cfg(windows)]
                             if !windows_ssh::owns_forward(child.id(), ssh_local_port, local_port) {
@@ -720,12 +803,16 @@ async fn run_supervisor(
                                     proxy_for = target.clone();
                                 }
                                 update_snapshot(&shared, &on_change, TunnelSnapshot {
-                                    status: TunnelStatus::Reconnecting,
+                                    status: if use_proxy { TunnelStatus::Error } else { TunnelStatus::Reconnecting },
                                     host: Some(host.clone()),
                                     remote_port,
                                     local_port: Some(local_port),
                                     port_fallback,
-                                    message: Some("터널 포트를 확인할 수 없어 다시 연결합니다…".into()),
+                                    message: Some(if use_proxy {
+                                        "다른 프로그램에 연결하지 않도록 중단했습니다."
+                                    } else {
+                                        "터널 포트를 확인할 수 없어 다시 연결합니다…"
+                                    }.into()),
                                     last_error: Some(format!(
                                         "localhost:{local_port}의 소유 프로세스를 확인할 수 없습니다. 포트 충돌과 SSH의 AddressFamily 설정을 확인해 주세요."
                                     )),
@@ -863,6 +950,15 @@ async fn run_supervisor(
             continue;
         }
 
+        #[cfg(windows)]
+        if shared.lock().unwrap().status == TunnelStatus::Error {
+            if !wait_after_error(&mut rx, &mut target, &shared, &on_change).await {
+                break;
+            }
+            backoff_secs = 1;
+            continue;
+        }
+
         // Wait backoff period before automatic reconnect (interruptible by control messages).
         let delay = Duration::from_secs(backoff_secs);
         backoff_secs = (backoff_secs * 2).min(15);
@@ -870,6 +966,30 @@ async fn run_supervisor(
             break;
         }
     }
+}
+
+// A rejected key or a wrong service will not be fixed by flooding sshd.
+// Keep the current target for an explicit retry. The SSH job is already gone.
+#[cfg(windows)]
+async fn wait_after_error(
+    rx: &mut mpsc::UnboundedReceiver<ControlMsg>,
+    target: &mut Option<(String, u16)>,
+    shared: &Arc<Mutex<TunnelSnapshot>>,
+    on_change: &StateCallback,
+) -> bool {
+    match rx.recv().await {
+        Some(ControlMsg::Connect { host, remote_port }) => *target = Some((host, remote_port)),
+        Some(ControlMsg::Reconnect) => {}
+        Some(ControlMsg::Disconnect) => {
+            if let Some((host, remote_port)) = target.take() {
+                update_snapshot(shared, on_change, TunnelSnapshot {
+                    host: Some(host), remote_port, ..TunnelSnapshot::default()
+                });
+            }
+        }
+        Some(ControlMsg::Shutdown) | None => return false,
+    }
+    true
 }
 
 async fn wait_or_control(
@@ -939,6 +1059,67 @@ mod tests {
 
         let err = b"HTTP/1.1 404 Not Found\r\n\r\n{\"configured\":true,\"authed\":false}";
         assert!(!is_labdeck_auth_state_response(err));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rejects_unrelated_web_services() {
+        for body in [
+            r#"{"configured":true,"authed":"yes"}"#,
+            r#"{"configured":1,"authed":false}"#,
+            r#"{"configured":null,"authed":true}"#,
+            "<html>other application</html>",
+        ] {
+            let response = format!("HTTP/1.1 200 OK\r\n\r\n{body}");
+            assert!(!is_labdeck_auth_state_response(response.as_bytes()), "{body}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_waits_for_explicit_action_after_a_bad_target() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let shared = Arc::new(Mutex::new(TunnelSnapshot::default()));
+        let callback: StateCallback = Arc::new(|_| {});
+        let mut target = Some(("example".into(), 9000));
+        tx.send(ControlMsg::Connect { host: "other".into(), remote_port: 9010 }).unwrap();
+        assert!(wait_after_error(&mut rx, &mut target, &shared, &callback).await);
+        assert_eq!(target, Some(("other".into(), 9010)));
+        tx.send(ControlMsg::Disconnect).unwrap();
+        assert!(wait_after_error(&mut rx, &mut target, &shared, &callback).await);
+        assert!(target.is_none());
+        assert_eq!(shared.lock().unwrap().remote_port, 9010);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_checks_the_service_through_an_actual_fallback_proxy() {
+        let server = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let upstream = server.local_addr().unwrap().port();
+        let remote = 9001;
+        let local = pick_ephemeral_port().unwrap();
+        let proxy = PortProxy::start(local, upstream, remote).await.unwrap();
+        let task = tokio::spawn(async move {
+            for response in [
+                "HTTP/1.1 404 Not Found\r\n\r\n",
+                "HTTP/1.1 200 OK\r\n\r\n{\"configured\":true,\"authed\":false}",
+            ] {
+                let (stream, _) = server.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut header = String::new();
+                while !header.ends_with("\r\n\r\n") {
+                    assert_ne!(stream.read_line(&mut header).await.unwrap(), 0);
+                }
+                assert!(header.starts_with("GET /api/auth/state HTTP/1.1\r\n"));
+                assert!(header.contains("Host: localhost:9001\r\n"));
+                stream.write_all(response.as_bytes()).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+        });
+        assert!(matches!(probe_labdeck(upstream, local).await, ProbeResult::WrongService));
+        assert!(matches!(probe_labdeck(upstream, local).await, ProbeResult::Ready));
+        task.await.unwrap();
+        proxy.stop();
     }
 
     #[test]
