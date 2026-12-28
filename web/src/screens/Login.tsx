@@ -55,6 +55,11 @@ export function Login({ configured, outside, onSignedIn }: { configured: boolean
               <code>{t.codeCommand}</code>
               {t.codeHelpAfter}
             </p>
+            <details className="help">
+              <summary>{t.setupHelp}</summary>
+              <p>{t.setupHint}</p>
+              <code>{t.localCommand}</code>
+            </details>
           </>
         )}
         <label className="field">
@@ -68,6 +73,7 @@ export function Login({ configured, outside, onSignedIn }: { configured: boolean
             required
           />
         </label>
+        {useCode && <p className="help">{configured ? t.resetHelp : t.passwordHelp}</p>}
         {!useCode && outside === "asked" && (
           <label className="field">
             <span>{t.appCode}</span>

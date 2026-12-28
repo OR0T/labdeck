@@ -5,6 +5,7 @@ import { api, keyed } from "../api";
 import { useEvents } from "../events-context";
 import { fileSize } from "../files/format";
 import { HostContext } from "../host";
+import { useGuide, Welcome } from "../guide/Welcome";
 import { percent, used } from "../machine/format";
 import { useLoad, useUsage } from "../machine/usage";
 import { readPref, writePref } from "../prefs";
@@ -32,7 +33,7 @@ import { SpacesStrip } from "./SpacesStrip";
 import { type RowDrag } from "./useRowReorder";
 import * as desk from "./windows";
 import { chosenWallpaper, onWallpaper, wallpaperVersion } from "./wallpaper";
-import { appOf, type App, type Area, type Desk, type Spot, type Win } from "./windows";
+import { appOf, HOME, type App, type Area, type Desk, type Spot, type Win } from "./windows";
 import "../session/session.css";
 import "./desktop.css";
 import "./glass.css";
@@ -40,7 +41,6 @@ import "./shell.css";
 import "./spaces.css";
 
 const t = strings.desktop;
-const HOME: Record<App, string> = { terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", programs: "/programs", agents: "/agents", settings: "/settings" };
 const APPS = Object.keys(HOME) as App[];
 /** A window let go this close to an edge takes that half of the screen; at the top, all of it. */
 /** How far the pointer goes before a window in a zone, or filling the space, is taken out of it:
@@ -542,6 +542,7 @@ export function useCovered(state: Desk, area: Area | null, overview: boolean, le
 /** The whole screen as a desktop: a menu bar, windows, and a Dock of applications. */
 export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const host = useContext(HostContext);
+  const guide = useGuide();
   const { snapshot } = useEvents();
   const outer = useLocation();
   const space = useRef<HTMLDivElement>(null);
@@ -820,6 +821,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!event.ctrlKey || !event.altKey || event.metaKey) return;
+      if (event.target instanceof Element && event.target.closest("dialog")) return;
       if (event.shiftKey) {
         if (event.code === "ArrowLeft" || event.code === "ArrowRight") {
           event.preventDefault();
@@ -875,7 +877,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const found: Found[] = searching
     ? [
         ...state.windows.map((win): Found => ({ label: titleOf(win.path), kind: "window", run: () => change((now) => desk.front(now, win.id)) })),
-        ...APPS.map((app): Found => ({ label: t.apps[app], kind: "app", run: () => show(HOME[app]) })),
+        ...APPS.map((app): Found => ({ label: t.apps[app], alias: app === "terminal" ? strings.nav.sessions : undefined, kind: "app", run: () => show(HOME[app]) })),
+        { label: strings.guide.label, alias: "도움말 튜토리얼", kind: "app", run: () => guide.open("index") },
         ...(snapshot?.sessions ?? []).map((session): Found => ({ label: session.name, kind: "session", run: () => show(sessionPath(session.name)) })),
         ...docs.map((doc): Found => ({ label: `${doc.name} · ${doc.mark}`, kind: "review", run: () => show(doc.to) })),
         ...papers.map((paper): Found => ({ label: paper.name, kind: "paper", run: () => show(`/papers/view?path=${encodeURIComponent(paper.path)}`) })),
@@ -922,6 +925,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       {strings.appName}
     </button>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
+    <button className="menu-name guide-menu" onClick={() => { showAll(false); guide.open("index"); }}>{strings.guide.label}</button>
     <SpaceBar
       spaces={spaces}
       current={current}
@@ -978,6 +982,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         // With all windows shown, a press on the wallpaper puts them back.
         onClick={(event) => overview && event.target === event.currentTarget && showAll(false)}
       >
+        {ready && !overview && asked === "/" && state.windows.length === 0 && <Welcome desktop />}
         {area &&
           loaded &&
           // Always in the order they were opened: a window moved in the page while it is being

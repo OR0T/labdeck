@@ -69,11 +69,14 @@ async fn create_session(
     Body(body): Body<NewSession>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     check_name(&body.name, &['.', ':'])?;
-    let path = std::path::Path::new(&body.path);
+    // A first session has no previous working directory to suggest. Resolve only a blank
+    // field here: a mistyped path must never silently start in another directory.
+    let path = if body.path.is_empty() { state.config.home.as_path() } else { std::path::Path::new(&body.path) };
     if !path.is_absolute() || !path.is_dir() {
         return Err(ApiError::bad_request("bad_path", "그 폴더가 없습니다. 전체 경로로 적어 주세요."));
     }
-    let id = ops::new_session(&state.tmux, &body.name, &body.path).await.map_err(tmux_error)?;
+    let path = path.to_str().ok_or_else(|| ApiError::bad_request("bad_path", "시작 폴더를 직접 입력해 주세요."))?;
+    let id = ops::new_session(&state.tmux, &body.name, path).await.map_err(tmux_error)?;
     state.hub.refresh();
     // Read from now on, even when it is the first session of a new tmux server.
     state.terminals.changed();

@@ -3,6 +3,8 @@
 
 export type App = "terminal" | "files" | "machine" | "reviews" | "papers" | "programs" | "agents" | "settings";
 
+export const HOME: Record<App, string> = { terminal: "/sessions", files: "/files", machine: "/machine", reviews: "/reviews", papers: "/papers", programs: "/programs", agents: "/agents", settings: "/settings" };
+
 export interface Win {
   id: number;
   /** Where the window is in the app: a path with its query. */

@@ -102,6 +102,18 @@ async fn names_with_spaces_and_unicode_and_paths_with_tabs_survive() {
 }
 
 #[tokio::test]
+async fn empty_start_folder_uses_the_servers_configured_home() {
+    let tmux = TestTmux::start();
+    let (app, client) = app_on(&tmux).await;
+    let url = app.url("/api/tmux/sessions");
+    let first = json!({"name": "study", "path": ""});
+    assert_eq!(app.client.post(&url).json(&first).send().await.unwrap().status(), 401);
+    assert_eq!(client.post(&url).json(&first).send().await.unwrap().status(), 201);
+    let snap = snapshot(&app, &client).await;
+    assert_eq!(session(&snap, "study")["windows"][0]["panes"][0]["path"], app.state.config.home.to_str().unwrap());
+}
+
+#[tokio::test]
 async fn create_session_validates_name_and_path() {
     let tmux = TestTmux::start();
     let (app, client) = app_on(&tmux).await;

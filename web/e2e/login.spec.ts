@@ -4,17 +4,20 @@ import { expect, PASSWORD, test } from "./fixtures";
 /** Where signing in leads: on a wide screen the desktop, whose bare address is the wallpaper
  *  alone; on a phone the sessions. */
 const landed = (page: Page, viewport: ViewportSize | null) =>
-  (viewport?.width ?? 0) >= 900 ? page.getByRole("banner", { name: "메뉴 막대" }) : page.getByRole("heading", { name: "세션" });
+  (viewport?.width ?? 0) >= 600 ? page.getByRole("banner", { name: "메뉴 막대" }) : page.getByRole("heading", { name: "세션" });
 
 test("first visit asks for a setup code, then the password signs in", async ({ lab, page, viewport }) => {
   await page.goto(lab.url);
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByText("labdeck setup-code")).toBeVisible();
+  await expect(page.getByText("labdeck setup-code", { exact: true })).toBeVisible();
+  await page.getByText("명령을 찾을 수 없나요?").click();
+  await expect(page.getByText("~/.local/bin/labdeck setup-code", { exact: true })).toBeVisible();
   await page.getByLabel("설정 코드").fill(lab.setupCode());
   await page.getByLabel("새 비밀번호").fill(PASSWORD);
   await page.getByRole("button", { name: "비밀번호 정하기" }).click();
   await expect(landed(page, viewport)).toBeVisible();
-  await expect(page).toHaveURL((viewport?.width ?? 0) >= 900 ? lab.url + "/" : lab.url + "/sessions");
+  await expect(page).toHaveURL((viewport?.width ?? 0) >= 600 ? lab.url + "/" : lab.url + "/sessions");
+  await expect(page.getByRole("button", { name: "3단계 둘러보기" })).toBeVisible();
 });
 
 test("a short password is refused with the reason, and the code still works", async ({ lab, page, viewport }) => {

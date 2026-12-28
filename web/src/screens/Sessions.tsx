@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError, type Agent, type Session } from "../api";
 import { useEvents } from "../events-context";
+import { Welcome } from "../guide/Welcome";
 import { WaitingDot } from "../session/Dot";
 import { isWaiting, sessionPath } from "../session/select";
 import { strings } from "../strings";
@@ -55,8 +56,9 @@ export default function Sessions() {
   const sessions = snapshot?.sessions ?? [];
   const needle = query.trim().toLowerCase();
   const shown = sessions.filter((s) => s.name.toLowerCase().includes(needle)).sort((a, b) => b.activity - a.activity);
-  // A new session most often belongs next to the one worked in last.
-  const lastPath = [...sessions].sort((a, b) => b.activity - a.activity)[0]?.windows.find((w) => w.active)?.panes.find((p) => p.active)?.path ?? "";
+  // Reuse the sorted rows unless a filter hid the most recent session.
+  const last = !needle ? shown[0] : sessions.reduce<Session | undefined>((a, b) => !a || b.activity > a.activity ? b : a, undefined);
+  const lastPath = last?.windows.find((w) => w.active)?.panes.find((p) => p.active)?.path ?? "";
 
   return (
     <>
@@ -71,6 +73,7 @@ export default function Sessions() {
           </>
         }
       >
+      {!needle && <Welcome />}
       {snapshot && shown.length === 0 ? (
         <p className="empty-note">{sessions.length === 0 ? t.none : t.noMatch}</p>
       ) : (
@@ -121,7 +124,6 @@ export function NewSession({ path: startPath, onClose }: { path: string; onClose
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            required
           />
         </label>
         {error && (
