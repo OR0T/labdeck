@@ -228,3 +228,19 @@ test("a pane waiting in another window of the session on screen raises a notice"
   append(second, say.question("q9", "두 번째 창의 질문", ["예", "아니오"]));
   await expect(page.getByTestId("notice")).toContainText("두 번째 창의 질문");
 });
+
+test("a name marked with the mouse past the edge of its box does not close the box", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/sessions`);
+  await page.getByRole("button", { name: "새 세션" }).click();
+  const field = page.getByRole("dialog").getByLabel("이름");
+  await field.fill("long-name");
+  const at = (await field.boundingBox())!;
+  await page.mouse.move(at.x + 60, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(2, at.y + at.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(field).toHaveValue("long-name");
+  // A press beside it closes it as before.
+  await page.mouse.click(2, 200);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
