@@ -48,6 +48,8 @@ test("can dismiss, reload and replay with the keyboard without changing a sessio
   await guide.getByRole("searchbox").fill("Codex");
   await page.keyboard.press("Control+Alt+n");
   await guide.getByRole("button", { name: /프로그램을 열고/ }).click();
+  await expect(guide.getByText(/Codex만 쓰려면/)).toBeVisible();
+  await expect(guide.getByText(/그래픽 화면에는 서버의 xpra/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(guide).toHaveCount(0);
   await expect(open).toBeFocused();

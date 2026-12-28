@@ -14,20 +14,20 @@ export const topics: Record<App, Topic> = {
     steps: [
       "목록에서 세션을 고르세요. 처음이라면 ‘새 세션’을 누르세요.",
       "이름과 시작 폴더를 정하고 ‘만들기’를 누르세요. 폴더를 비우면 서버의 홈 폴더에서 시작합니다.",
-      "터미널에서 pwd를 입력하고 Enter를 누르면 현재 폴더가 표시됩니다.",
+      "현재 폴더는 `pwd`로 확인하세요. 서버에 Codex가 설치돼 있다면 `codex`를 입력하고 Enter를 누르세요.",
     ],
     note: "앱을 닫아도 서버에 tmux 세션이 남습니다. ‘세션 삭제’는 실행 중인 작업도 끝냅니다.",
-    keywords: "명령 셸 쉘 콘솔 tmux terminal 리눅스 한글 SSH",
+    keywords: "명령 셸 쉘 콘솔 tmux terminal 리눅스 한글 SSH 코덱스",
   },
   programs: {
     title: "프로그램을 열고 AI 연결하기",
     steps: [
-      "‘새 작업 공간’을 여세요. 그래픽 프로그램을 보려면 서버에 xpra가 필요합니다.",
-      "터미널에서 프로그램을 실행하세요. KLayout이 설치된 서버라면 klayout & 를 입력하고 ‘툴 창’을 확인하세요.",
-      "필요할 때 ‘에이전트’에서 서버에 설치된 Codex나 Claude를 선택하세요. 처음에는 로그인이 필요할 수 있습니다.",
+      "‘새 작업 공간’의 터미널에서 프로그램을 실행하세요. KLayout이 설치돼 있다면 `klayout &`를 입력하세요.",
+      "‘툴 창’에서 화면을 확인하세요. 그래픽 화면에는 서버의 xpra가 필요합니다.",
+      "‘에이전트’에서 서버에 설치된 Codex나 Claude를 선택하세요. 처음에는 로그인이 필요할 수 있습니다.",
     ],
     note: "AI는 이 공간의 화면과 터미널을 조작할 수 있습니다. ‘작업 공간 닫기’ 전에 작업을 저장하세요.",
-    keywords: "프로그램 창 EDA GUI MCP X11 codex 코덱스 클로드 Claude Code agy AI 선택 교체",
+    keywords: "프로그램 창 EDA GUI MCP X11 KLayout codex 코덱스 클로드 Claude Code agy AI 선택 교체",
   },
   files: {
     title: "서버 파일 열고 올리기",

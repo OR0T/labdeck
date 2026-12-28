@@ -48,6 +48,7 @@ describe("first steps", () => {
     expect(matching("", names).sort()).toEqual(Object.keys(HOME).sort());
     expect(matching("세션", names)).toContain("terminal");
     expect(matching("CoDeX", names)).toContain("programs");
+    expect(matching("Codex", names)).toContain("terminal");
     expect(matching("파일 올리기", names)).toContain("files");
     expect(matching("파일올리기", names)).toContain("files");
     expect(matching("Codex 연결", names)).toContain("programs");

@@ -118,7 +118,12 @@ export default function Guide({ start, desktop, onClose, onOpen }: Props) {
         <section>
           <div className="guide-name"><Mark app={topic} />{names[topic]}</div>
           <h2 tabIndex={-1} ref={title}>{topics[topic].title}</h2>
-          <ol>{topics[topic].steps.map((s) => <li key={s}>{s}</li>)}</ol>
+          {topic === "programs" && <p>Codex만 쓰려면 ‘{names.terminal}’에서 <code>codex</code>를 실행하세요.</p>}
+          <ol>
+            {topics[topic].steps.map((step) => (
+              <li key={step}><span>{step.split("`").map((part, i) => i % 2 ? <code key={i}>{part}</code> : part)}</span></li>
+            ))}
+          </ol>
           <p className="guide-note">{topics[topic].note}</p>
           <button className="btn primary wide" onClick={() => onOpen(topic)}>{names[topic]} 열기</button>
         </section>
