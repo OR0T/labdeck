@@ -507,6 +507,35 @@ async fn streamed_zip_downloads_multiple_files_and_folders() {
 }
 
 #[tokio::test]
+async fn a_zip_tells_what_could_not_go_into_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let (app, home, client) = app_with_home().await;
+    let work = std::fs::canonicalize(home.path()).unwrap().join("pack");
+    std::fs::create_dir_all(work.join("shut")).unwrap();
+    for name in ["a.txt", "secret.txt", "shut/in.txt"] {
+        std::fs::write(work.join(name), "x").unwrap();
+    }
+    std::os::unix::fs::symlink("/made/up", work.join("data")).unwrap();
+    let mode = |name: &str, bits| std::fs::set_permissions(work.join(name), std::fs::Permissions::from_mode(bits)).unwrap();
+    mode("secret.txt", 0o000);
+    mode("shut", 0o000);
+    let ticket: Value = client.post(app.url("/api/files/zip-ticket")).json(&json!({"paths": [work]})).send().await.unwrap().json().await.unwrap();
+    let bytes = client.get(app.url(&format!("/api/files/zip?ticket={}", ticket["ticket"].as_str().unwrap()))).send().await.unwrap().bytes().await.unwrap();
+    mode("shut", 0o700);
+    let packed = home.path().join("left.zip");
+    std::fs::write(&packed, &bytes).unwrap();
+    let script = "import sys, zipfile, json; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(json.dumps({n: z.read(n).decode() for n in z.namelist() if not n.endswith('/')}))";
+    let out = std::process::Command::new("python3").args(["-c", script, packed.to_str().unwrap()]).output().unwrap();
+    let contents: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(contents["pack/a.txt"], "x");
+    assert_eq!(contents.as_object().unwrap().len(), 2);
+    let told = contents["빠진 파일.txt"].as_str().unwrap();
+    for line in ["pack/secret.txt (읽을 수 없음)", "pack/shut/ (읽을 수 없음)", "pack/data (다른 곳을 가리키는 링크)"] {
+        assert!(told.lines().any(|one| one == line), "{line} in {told}");
+    }
+}
+
+#[tokio::test]
 async fn files_whose_names_read_the_same_are_each_in_the_zip() {
     let (app, home, client) = app_with_home().await;
     let work = std::fs::canonicalize(home.path()).unwrap().join("old");
