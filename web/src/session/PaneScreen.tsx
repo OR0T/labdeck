@@ -513,7 +513,21 @@ export function PaneScreen(props: Props) {
       if (!space || !each) return null;
       return { cols: Math.floor(space.clientWidth / each.w), rows: Math.floor(space.clientHeight / each.h) };
     };
-    const wanted = () => (mode === "fit" ? (fit.proposeDimensions() ?? null) : mode === "tile" ? windowSize() : null);
+    let lastFit: { layout: string; size: { cols: number; rows: number } } | undefined;
+    const wanted = () => {
+      if (mode !== "fit") return mode === "tile" ? windowSize() : null;
+      const { clientWidth, clientHeight } = element;
+      if (!clientWidth || !clientHeight) return null;
+      const size = fit.proposeDimensions();
+      if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return null;
+      // xterm divides a rounded canvas width by the current number of columns.
+      // Another device's grid can move a column across the rounding boundary
+      // while this window is hidden. Keep our own fit for that one-column drift.
+      const layout = [clientWidth, clientHeight, window.devicePixelRatio, element.dataset.renderer, term.options.fontFamily, term.options.fontSize].join("/");
+      if (lastFit?.layout === layout && lastFit.size.rows === size.rows && Math.abs(lastFit.size.cols - size.cols) <= 1) return lastFit.size;
+      lastFit = { layout, size };
+      return size;
+    };
     const tellCell = () => {
       const each = cell();
       if (each) now.current.onCell?.(each.w, each.h);
@@ -729,8 +743,13 @@ export function PaneScreen(props: Props) {
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     let sent = "";
-    const refit = () => {
+    const refit = ([entry]: ResizeObserverEntry[]) => {
       if (timer) clearTimeout(timer);
+      // A quick hide and restore can both fall inside the debounce interval.
+      if (mode === "fit" && (!entry.contentRect.width || !entry.contentRect.height)) {
+        sent = "";
+        return;
+      }
       timer = setTimeout(() => {
         const next = wanted();
         if (!next || !Number.isFinite(next.cols)) {
