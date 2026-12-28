@@ -15,7 +15,14 @@ It uses the same server and web client as the [Mac app](README.md).
    **Desktop apps** run for the commit you want to test. Extract the ZIP and
    run the NSIS setup executable. It installs for the current user. Test
    builds have no Authenticode signature and may trigger SmartScreen.
-4. Select the host and connect. Use **연결 → 서버 선택 및 상태…** to switch or
+4. Choose a host or type an alias. **서버 확인** optionally runs only
+   `labdeck status --port N` over SSH, then `labdeck status` if that fails.
+   The server checks that the instance belongs to this account. If the
+   configured port differs, choose **확인한 포트 적용** before **연결**.
+   Direct connection only checks that the remote service looks like labdeck.
+   On shared servers, confirm your account's port before signing in.
+5. Open **도움말 → Windows 사용법** for the offline, searchable guide.
+   Use **연결 → 서버 선택 및 상태…** to switch or
    disconnect. Relaunching brings back the first window. Closing the main
    window ends the app and its SSH job. Uninstall from Windows Settings.
 
@@ -34,7 +41,7 @@ the stable x64 MSVC Rust toolchain, Node.js 22 or newer and npm. From `mac/`:
 ```powershell
 $env:RUSTUP_TOOLCHAIN = "stable-x86_64-pc-windows-msvc"
 npm.cmd ci
-node --test scripts/connection.test.mjs
+node --test scripts/connection.test.mjs scripts/windows-help.test.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm.cmd run tauri -- build --bundles nsis -- --locked
 ```
