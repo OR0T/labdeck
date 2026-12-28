@@ -4,6 +4,7 @@ import { api, type Conversation as Page } from "../api";
 import type { ConversationListener } from "../events";
 import { Seen } from "../shell/seen";
 import Conversation from "./Conversation";
+import { addTaker } from "./keyboard";
 
 let connected = true;
 let socket = new AbortController();
@@ -351,6 +352,58 @@ test.each(["refused", "new draft", "different chat", "disconnected"])("a pending
   expect(props.onOpenTerminal).not.toHaveBeenCalled();
   if (reason === "new draft") expect(box()).toHaveValue("working");
   if (reason === "refused") expect(box()).toHaveValue("/model");
+});
+
+test("a neighbouring terminal cannot take the next keystroke when Codex attaches its first thread", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.spyOn(api, "get").mockResolvedValue(empty);
+  const post = vi.spyOn(api, "post").mockResolvedValue(undefined);
+  const view = render(chat("pending-80"));
+  await act(async () => {});
+  const terminal = document.createElement("div");
+  terminal.tabIndex = -1;
+  document.body.append(terminal);
+  const remove = addTaker({ field: terminal, wanted: () => true, take: () => terminal.focus(), lead() {} });
+  try {
+    box().focus();
+    type("first");
+    await act(async () => { fireEvent.keyDown(box(), { key: "Enter" }); });
+    type("second");
+    await act(async () => view.rerender(chat("recorded")));
+    fireEvent.keyDown(document.activeElement!, { key: "a" });
+    expect(terminal).not.toHaveFocus();
+    expect(box()).toHaveFocus();
+    expect(box()).toHaveValue("");
+    expect(restore()).toBeVisible();
+    expect(post).toHaveBeenCalledOnce();
+  } finally {
+    remove();
+    terminal.remove();
+    vi.clearAllTimers();
+  }
+});
+
+test.each(["other field", "other process", "other pane", "lost connection", "another thread"])("Codex does not claim focus after %s", async (reason) => {
+  vi.spyOn(api, "get").mockResolvedValue(empty);
+  const view = render(chat(reason === "another thread" ? "one" : "pending-80"));
+  await act(async () => {});
+  box().focus();
+  const elsewhere = document.createElement("button");
+  document.body.append(elsewhere);
+  try {
+    if (reason === "other field") elsewhere.focus();
+    if (reason === "lost connection") socket.abort();
+    const pane = reason === "other pane" ? "%35" : props.pane;
+    const processId = reason === "other process" ? "81" : props.processId;
+    await act(async () => view.rerender(
+      <Seen.Provider value={true}><Conversation {...props} pane={pane} processId={processId} sessionId="recorded" /></Seen.Provider>,
+    ));
+    expect(box()).not.toHaveFocus();
+    if (reason === "other field") expect(elsewhere).toHaveFocus();
+  } finally {
+    elsewhere.remove();
+  }
 });
 
 test("a second pending send stays editable both during and after the first POST, even if /new went unseen", async () => {

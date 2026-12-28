@@ -59,17 +59,24 @@ export default function Conversation(props: Props) {
   }, [kind, sessionId, processId]);
   const { connected, snapshotSignal } = useEvents();
   const seen = useVisible();
-  const live = seen && connected ? snapshotSignal : null;
+  const live = seen && connected && !snapshotSignal?.aborted ? snapshotSignal : null;
   // A reset can reuse the same pending process id without exposing the thread in between.
   const [session, setSession] = useState(0);
   const reset = useCallback(() => setSession((n) => n + 1), []);
   const visit = pendingCodex(target) ? live : null;
   const box = useMemo(() => mailbox(pane, target), [pane, target, processId, visit, session]);
-  return <Talk key={processId ? `${box}@${processId}` : box} {...props} processId={processId} box={box} target={target} live={live} seen={seen} session={session} reset={reset} />;
+  // The first Codex thread replaces the pending editor. Only its keyboard focus can
+  // follow that change, within the same visible pane, live connection and process.
+  const pendingFocus = useMemo(() => processId && live ? { held: false } : undefined, [pane, processId, live]);
+  return (
+    <Talk key={processId ? `${box}@${processId}` : box} {...props} processId={processId} box={box} target={target}
+      live={live} seen={seen} session={session} reset={reset} pendingFocus={pendingFocus} />
+  );
 }
 
 interface TalkProps extends Props {
   target: Target;
+  pendingFocus?: { held: boolean };
   box: string;
   live: AbortSignal | null;
   seen: boolean;
@@ -77,7 +84,7 @@ interface TalkProps extends Props {
   reset: () => void;
 }
 
-function Talk({ pane, state, background, onOpenTerminal, target, box, processId, live, seen, session, reset }: TalkProps) {
+function Talk({ pane, state, background, onOpenTerminal, target, box, processId, live, seen, session, reset, pendingFocus }: TalkProps) {
   const client = useEventsClient();
   const active = !!live;
   const startingCodex = pendingCodex(target);
@@ -467,7 +474,7 @@ function Talk({ pane, state, background, onOpenTerminal, target, box, processId,
         </button>
       )}
       <div className="chat-foot" ref={foot}>
-        <Composer pane={pane} mailbox={box} target={target} state={state} processId={processId}
+        <Composer pane={pane} mailbox={box} target={target} state={state} processId={processId} pendingFocus={pendingFocus}
           ready={ready} pendingSent={startingCodex && sent.length > 0} onSend={send} onOpenTerminal={onOpenTerminal} />
       </div>
     </div>

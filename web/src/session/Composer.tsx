@@ -22,19 +22,32 @@ interface Props {
   processId?: string;
   ready?: boolean;
   pendingSent?: boolean;
+  pendingFocus?: { held: boolean };
   /** False keeps the draft intact. An accepted request can still come back through the outbox. */
   onSend: (text: string) => boolean | void;
   onOpenTerminal: () => void;
 }
 
 /** What is typed stays on this device until sent, in the draft of this agent alone. */
-export function Composer({ pane, mailbox, target, state, processId, ready = true, pendingSent, onSend, onOpenTerminal }: Props) {
+export function Composer({ pane, mailbox, target, state, processId, ready = true, pendingSent, pendingFocus, onSend, onOpenTerminal }: Props) {
   const codex = target.kind === "codex";
   const [text, setText] = useState(() => draftText(mailbox));
   const [error, setError] = useState("");
   const [attaching, setAttaching] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (!pendingFocus) return;
+    const field = box.current;
+    const held = pendingFocus.held;
+    pendingFocus.held = false;
+    if (!field) return;
+    if (pendingCodex(target)) {
+      if (target.session_id !== `pending-${target.process_id}`) return;
+      return () => { pendingFocus.held = document.activeElement === field; };
+    }
+    if (held && target.session_id && document.activeElement === document.body) field.focus({ preventScroll: true });
+  }, [pendingFocus, target]);
   // What is in the box now, for work that finishes after later keystrokes.
   const latest = useRef(text);
   latest.current = text;
