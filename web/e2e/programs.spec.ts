@@ -59,11 +59,13 @@ async function real(page: Page, testInfo: TestInfo, number: number, run: (lab: L
   // What runs in the terminals is looked for among the real processes.
   Object.defineProperty(lab, "procDir", { value: "/proc" });
   lab.env = { LABDECK_XPRA: REAL_XPRA, LABDECK_XPRA_HTML: REAL_HTML, LABDECK_XPRA_LOGIN_ENV: "0", LABDECK_XPRA_DISPLAY_BASE: display(testInfo, number), ...env };
+  let done = false;
   try {
     await lab.start();
     await prepare(page);
     await lab.signIn(page);
     await run(lab);
+    done = true;
   } finally {
     // A server that a test stopped has to be there to close them.
     if (!(await fetch(`${lab.url}/api/health`).catch(() => null))) await lab.start().catch(() => {});
@@ -72,10 +74,11 @@ async function real(page: Page, testInfo: TestInfo, number: number, run: (lab: L
     const left = execFileSync("ps", ["-u", String(process.getuid!()), "-o", "pid=,args="], { encoding: "utf8" })
       .split("\n")
       .filter((line) => line.includes(lab.dir) && !line.includes("labdeck serve") && !line.includes("tmux -L"));
-    // A test that ran out of time has no page left to close them with.
+    // A test that ran out of time, or whose browser ended, has no page left to close them with.
     if (left.length) endAll(lab);
     lab.cleanup();
-    expect(left).toEqual([]);
+    // Of a test that failed, its own failure is told.
+    if (done) expect(left).toEqual([]);
   }
 }
 
