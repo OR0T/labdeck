@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Windows 사용법 · labdeck</title>
+  <link rel="stylesheet" href="windows-help.css">
+  <script defer src="windows-help.js"></script>
+</head>
+<body>
+  <header>
+    <img src="icon.png" alt="" width="46" height="46">
+    <div><p>labdeck</p><h1>Windows 사용법</h1></div>
+    <button id="print" type="button">인쇄</button>
+  </header>
+  <main>
+    <p class="intro">연구 서버에서 하던 일을 한 창에서 이어 가세요.
+      앱이 SSH로 연결하면 <strong>Linux 서버에서 실행 중인 labdeck</strong>이 터미널, 파일, GPU 상태를 보여 줍니다.
+      앱을 닫아도 서버의 tmux 세션은 계속 실행됩니다.</p>
+    <div class="tools" role="search">
+      <input id="search" type="search" aria-label="사용법 검색" placeholder="사용법 검색 · 포트, 로그인, Codex…" maxlength="100" autocomplete="off">
+      <button id="clear" type="button" hidden>지우기</button>
+      <span id="result" role="status"></span>
+    </div>
+    <nav aria-label="사용법 목차">
+      <a href="#start">처음 연결</a>
+      <a href="#server">서버 준비</a>
+      <a href="#work">연구 작업</a>
+      <a href="#solve">문제 해결</a>
+    </nav>
+
+    <section id="start">
+      <h2>처음 연결</h2>
+      <details open data-keywords="시작 호스트 별칭 접속 tmux">
+        <summary>처음 쓰는데 무엇부터 해야 하나요?</summary>
+        <ol>
+          <li><b>PC의 PowerShell</b>에서 <code>ssh my-lab</code>을 실행하세요. <code>my-lab</code>은 평소 쓰는 SSH 별칭이나 <code>사용자@서버</code>로 바꾸세요. 처음 보는 서버라면 관리자에게 키 지문을 확인하세요.</li>
+          <li><b>Windows 앱</b>에서 같은 호스트를 고르거나 직접 입력하세요. <code>ssh</code>나 옵션은 빼세요. <b>서버 확인</b>을 누르면 내 계정에 설치된 Labdeck과 실행 상태를 확인합니다.</li>
+          <li>앱이 제안할 때만 <b>설치하고 실행</b> 또는 <b>서버 실행</b>을 누르세요. 이미 실행 중이라면 이 단계는 건너뜁니다.</li>
+          <li>확인한 포트가 입력값과 같으면 <b>연결</b>을 누르세요. 다르면 <b>확인한 포트 적용</b>을 누른 뒤 연결하세요. 기본값은 <b>8770</b>입니다. 직접 지정한 포트로 실행했다면 그 번호를 입력하고 다시 확인하세요.</li>
+        </ol>
+        <p>서버 확인만으로는 연결되지 않습니다. 실행 상태가 확인되지 않으면 아래 <b>서버 준비</b>를 살펴보세요.</p>
+      </details>
+      <details data-keywords="설정코드 암호 초기화 패스워드 계정">
+        <summary>로그인 화면의 설정 코드는 어디서 받나요?</summary>
+        <p>처음이라면 <b>접속한 Linux 터미널</b>에서 <code>~/.local/bin/labdeck setup-code</code>를 실행하세요. 다른 경로에 설치했다면 <code>labdeck setup-code</code>를 사용하세요. 10분 안에 한 번 쓸 수 있는 코드를 앱에 입력하고 10자 이상의 labdeck 비밀번호를 정하세요. 코드는 다른 사람에게 보내지 마세요.</p>
+        <p>이미 설정했다면 기존 labdeck 비밀번호로 로그인하세요. SSH 인증과 별개입니다. 잊었다면 <b>비밀번호를 잊었습니다</b>를 누르고 새 설정 코드를 받으세요.</p>
+      </details>
+      <details data-keywords="호스트 변경 재연결 종료">
+        <summary>서버를 바꾸거나 연결을 끊고 싶어요</summary>
+        <p><b>연결 → 서버 선택 및 상태…</b>에서 현재 서버와 포트를 확인하고 <b>연결 해제</b>를 누르세요. 다른 서버를 선택할 때는 해당 서버의 포트도 확인하세요.</p>
+        <p>주 창을 닫으면 앱이 만든 SSH 연결이 끝납니다. 앱을 다시 열면 마지막으로 선택한 서버에 연결을 시도합니다. 이 안내는 <b>도움말 → Windows 사용법</b>에서 다시 열 수 있습니다.</p>
+      </details>
+    </section>
+
+    <section id="server">
+      <h2>서버 준비</h2>
+      <details data-keywords="command not found 명령어 없음 설치 GitHub 다운로드">
+        <summary>Linux 서버에 labdeck이 없어요</summary>
+        <p><b>서버 확인 → 설치하고 실행</b>을 선택하세요. 표시된 서버와 계정, 포트를 먼저 확인하세요. 이미 실행 중인 서버는 그대로 사용합니다. 같은 서버의 같은 계정에는 한 번만 설치하면 됩니다.</p>
+        <p>일반 사용자 계정의 <code>~/.local/bin/labdeck</code>에 공식 Linux x86-64 실행 파일을 받습니다. 다운로드한 파일의 SHA-256을 확인하고 기존 파일은 덮어쓰지 않습니다. PC에 Node.js나 개발 도구를 설치할 필요는 없습니다.</p>
+        <p>서버에 tmux 3.2 이상, setsid, nohup이 필요합니다. 새로 설치할 때는 curl, sha256sum, GitHub 접속도 필요합니다. 없는 시스템 도구는 서버 관리자에게 문의하세요.</p>
+        <p><b>직접 설치</b>가 필요한 환경에서는 서버에 Git, tmux 3.2 이상, Rust 안정판, Node.js 22 이상과 npm을 준비하세요. 다음 명령은 Linux 터미널에서 실행합니다.</p>
+        <pre><code>git clone https://github.com/OR0T/labdeck.git
+cd labdeck
+scripts/install.sh</code></pre>
+        <p>공식 설치 안내<br><code>https://github.com/OR0T/labdeck/blob/main/docs/install.md</code></p>
+      </details>
+      <details data-keywords="not running connection refused 응답 없음 실행 중지 재부팅 거부">
+        <summary>SSH는 되는데 서버가 응답하지 않아요</summary>
+        <p><b>Linux 터미널</b>에서 <code>labdeck status --port 8770</code>을 실행하세요. 다른 포트로 설치했다면 번호를 바꾸세요. <code>running on port 8770</code>처럼 표시돼야 합니다. 아무 응답이 없거나 <code>not running</code>이면 내 서버가 확인되지 않은 상태입니다.</p>
+        <p>설치된 서버가 꺼져 있다면 <b>서버 확인 → 서버 실행 → 연결</b>을 누르세요. 앱을 닫아도 서버는 계속 실행됩니다. 서버에서 <code>~/.local/bin/labdeck stop</code>을 실행하면 중지됩니다.</p>
+        <p>재부팅 후 자동으로 시작하려면 설치할 때 <code>scripts/install.sh --cron</code>을 사용하세요. 이 옵션은 내 계정의 예약 작업에 시작 명령을 추가합니다.</p>
+      </details>
+    </section>
+
+    <section id="work">
+      <h2>연구 작업</h2>
+      <details data-keywords="tmux 실행 Claude Code 에이전트 CLI 코덱스">
+        <summary>서버에서 Codex를 어떻게 쓰나요?</summary>
+        <p><b>터미널</b>에서 기존 세션을 열거나 <b>새 세션</b>을 만드세요. 기본 화면 구성에서는 <b>세션</b>을 찾으세요. <code>pwd</code>로 현재 폴더를 확인한 뒤 작업 폴더로 이동하세요.</p>
+        <p>서버에 Codex CLI가 설치되고 로그인되어 있으면 그 터미널에서 <code>codex</code>를 실행하세요. SSH 별칭에 codex가 들어 있어도 자동으로 시작되지는 않습니다. PC의 Codex 대화와 로그인은 별개입니다.</p>
+        <p><b>에이전트</b>와 대화 보기는 Claude Code용입니다. Codex 작업은 해당 터미널을 다시 열어 이어 가세요.</p>
+      </details>
+      <details data-keywords="파일 업로드 다운로드 메모리 AI 사용량 프로그램 HTML TeX MCP">
+        <summary>실험 결과와 파일은 어디서 확인하나요?</summary>
+        <ul>
+          <li><b>서버 → 내 작업</b>에서 실행 중인 작업을 확인하세요. 서버 화면에서 CPU, 메모리와 사용 가능한 GPU도 볼 수 있습니다. 명령은 해당 터미널에서 중지하세요.</li>
+          <li><b>파일</b>에서 서버 폴더를 여세요. PC의 파일을 끌어 놓으면 업로드됩니다. 여기서 편집한 파일은 서버에 저장됩니다.</li>
+          <li><b>페이지</b>는 서버에서 실행 중인 HTML·TeX 검토 도구를 엽니다. <b>프로그램</b>에서 서버의 그래픽 앱을 쓰려면 서버에 xpra 환경이 필요합니다.</li>
+        </ul>
+      </details>
+      <details data-keywords="논문 PDF 번역 요약 선라이트">
+        <summary>논문을 읽거나 Sunlight로 보내려면요?</summary>
+        <p><b>논문</b>에서 서버의 논문 폴더를 여세요. 기본 위치는 <code>~/papers</code>입니다. 읽던 PDF에서 <b>Sunlight로 열기</b>를 누르면 서버의 Sunlight로 보냅니다.</p>
+        <p>처음에는 Linux 계정에 Sunlight가 설치되는 동안 기다려야 할 수 있습니다. 번역과 요약은 서버에서 로그인한 AI 서비스를 사용하므로 보내기 전에 논문 공개 범위와 사용량을 확인하세요.</p>
+      </details>
+    </section>
+
+    <section id="solve">
+      <h2>문제 해결</h2>
+      <details data-keywords="충돌 점유 busy address already in use 22 LocalForward 8771 localhost IPv6">
+        <summary>다른 앱에서 이미 포트를 쓰고 있어요</summary>
+        <ul>
+          <li><b>PC의 포트</b>가 사용 중이면 앱은 다른 빈 포트를 찾습니다. 이때 서버 포트는 그대로 두세요. 접속 주소가 바뀌면 다시 로그인해야 할 수 있습니다.</li>
+          <li><b>서버의 포트</b>가 사용 중이면 다른 사람의 작업을 끄지 마세요. 관리자가 안내한 빈 포트를 입력하고 <b>서버 확인</b>을 다시 누르세요. 앱은 재부팅 예약이나 서버의 기본 포트 설정을 바꾸지 않습니다.</li>
+          <li><b>SSH 포트</b>는 SSH로 접속할 때 쓰는 번호입니다. 기본값은 22이며 SSH 설정의 <code>Port</code>에서 지정합니다. 앱의 서버 포트와 다릅니다.</li>
+        </ul>
+        <p>앱이 연결 통로를 직접 만듭니다. 수동으로 <code>ssh -L</code>을 실행할 필요가 없습니다. SSH 설정에 별도의 <code>LocalForward</code>가 있다면 그 포트도 확인하세요.</p>
+      </details>
+      <details data-keywords="Permission denied publickey BatchMode ssh-agent 비밀번호 인증 암호">
+        <summary>PowerShell에서는 되는데 앱에서 인증에 실패해요</summary>
+        <p>앱은 Windows OpenSSH를 사용하며 비밀번호나 키 암호를 입력받지 않습니다. <b>PowerShell</b>에서 아래의 <code>my-lab</code>을 사용 중인 별칭으로 바꿔 확인하세요.</p>
+        <pre><code>ssh -o BatchMode=yes my-lab exit
+$LASTEXITCODE</code></pre>
+        <p>종료 코드가 <b>0</b>이면 암호를 묻지 않고 접속해 종료한 것입니다. 실패하면 서버에 등록한 공개 키와 SSH 설정의 <code>IdentityFile</code>을 확인하세요. 암호가 있는 키는 Windows의 <code>ssh-agent</code>에 먼저 등록하세요.</p>
+      </details>
+      <details data-keywords="config 별칭 경로 host key verification failed timeout 시간 초과 WebView2">
+        <summary>서버가 목록에 없거나 연결 시간이 초과돼요</summary>
+        <p><b>PowerShell</b>에서 <code>ssh -V</code>로 OpenSSH 클라이언트를 확인하세요. <code>%USERPROFILE%\.ssh\config</code>의 <code>Host</code> 이름을 확인하거나 앱에 <code>사용자@서버</code>를 직접 입력하세요.</p>
+        <p>먼저 같은 이름으로 PowerShell에서 접속하세요. 시간이 초과되면 서버 주소와 필요한 교내망 또는 VPN 연결을 확인하세요. 서버 키가 변경됐다는 경고가 나오면 관리자에게 새 키 지문을 확인한 뒤 진행하세요.</p>
+      </details>
+      <details data-keywords="업데이트 실패 설치 종료 재시도 서명 새 버전">
+        <summary>앱은 어떻게 업데이트하나요?</summary>
+        <p>새 Windows 버전이 공식 배포되면 앱에서 자동으로 확인하고 받습니다. <b>도움말 → 업데이트 확인…</b>으로 바로 확인할 수도 있습니다. 작업을 저장한 뒤 같은 메뉴에서 <b>앱을 종료하고 … 설치</b>를 누르세요.</p>
+        <p>공식 배포에 Windows 업데이트 파일이 없거나 GitHub에 연결할 수 없으면 확인에 실패할 수 있습니다. SSH 서버 연결과는 별개입니다.</p>
+      </details>
+    </section>
+  </main>
+  <footer>도움말에서 <kbd>/</kbd> 검색 · <kbd>Esc</kbd> 검색 지우기 · <kbd>Alt</kbd> + <kbd>F4</kbd> 창 닫기</footer>
+</body>
+</html>

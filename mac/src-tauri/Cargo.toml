@@ -32,6 +32,16 @@ tokio = { version = "1", features = ["net", "process", "time", "io-util", "sync"
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 # The versions wry uses, for the boxes a page asks with (src/dialogs.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
