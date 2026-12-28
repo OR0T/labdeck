@@ -70,7 +70,7 @@ pub async fn spawn_app_with(adjust: impl FnOnce(&mut Config)) -> TestApp {
         claude_dir: claude_dir.path().to_path_buf(),
         proc_dir: proc_dir.path().to_path_buf(),
         pods_dir: Some(state_dir.path().join("pods")),
-        pods_name: "ncloud".into(),
+        pods_name: "cloud".into(),
         pods_hide_after: Default::default(),
         home: state_dir.path().to_path_buf(),
         account: state_dir.path().to_path_buf(),
