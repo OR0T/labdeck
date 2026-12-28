@@ -9,7 +9,7 @@
   if (windows) {
     document.body.classList.add("windows");
     document.querySelector(".foot").textContent =
-      "Windows OpenSSH를 사용합니다. 처음에는 PowerShell에서 SSH로 접속해 서버 키를 확인하세요. 앱은 비밀번호나 SSH 키를 저장하지 않습니다.";
+      "Windows OpenSSH로 접속합니다. 앱은 SSH 비밀번호나 키를 저장하지 않습니다.";
   }
 
   const el = {
@@ -33,6 +33,7 @@
     panel: document.getElementById("check-block"),
     reset: document.getElementById("btn-default"),
     apply: document.getElementById("btn-apply"),
+    loginGuide: document.getElementById("btn-login-guide"),
     result: document.getElementById("check-result"),
     connect: document.getElementById("btn-connect"),
   };
@@ -56,6 +57,12 @@
     el.panel.dataset.state = kind;
     el.hint.hidden = !!text;
     el.result.textContent = text;
+    el.loginGuide.hidden = kind !== "ready" || confirmedPort !== Number(el.portInput.value);
+    const checkFirst = !kind || kind === "error";
+    for (const [button, primary] of [[el.check, checkFirst], [el.connect, !checkFirst]]) {
+      button.classList.toggle("btn-primary", primary);
+      button.classList.toggle("btn-secondary", !primary);
+    }
   }
 
   function edited() {
@@ -80,11 +87,14 @@
   }
 
   if (windows) {
-    if (!isSettings) el.subtitle.textContent = "Linux 연구 서버의 터미널, 파일, GPU를 한 창에서 사용하세요.";
+    if (!isSettings) el.subtitle.textContent = "Linux 서버의 터미널과 파일을 한곳에서 여세요.";
     document.getElementById("host-heading").textContent = "저장된 SSH 호스트";
+    el.hostEmpty.textContent = "저장된 별칭이 없습니다. 아래 SSH 호스트에 사용자@서버를 직접 입력하세요.";
+    el.hostInput.placeholder = "예: my-lab 또는 user@server";
     document.getElementById("destination-heading").textContent = "서버 연결";
-    document.getElementById("port-label").textContent = "서버 포트";
+    document.getElementById("port-label").textContent = "서버 포트 (labdeck)";
     document.getElementById("port-settings").open = true;
+    el.portInput.setAttribute("aria-describedby", "port-note");
     el.manualForm.noValidate = true;
     el.hostInput.addEventListener("input", () => {
       edited();
@@ -97,8 +107,10 @@
       el.portInput.focus();
     });
     document.getElementById("btn-help").addEventListener("click", async () => {
+      const error = document.getElementById("help-error");
+      error.textContent = "";
       try { await invoke("show_windows_help"); }
-      catch { feedback("error", "도움말 창을 열지 못했습니다. 도움말 메뉴에서 다시 시도하세요."); }
+      catch { error.textContent = "도움말 창을 열지 못했습니다. 도움말 메뉴에서 다시 시도하세요."; }
     });
     el.check.addEventListener("click", () => checkServer("check"));
     el.setup.addEventListener("click", () => offer && checkServer(offer.action));
@@ -107,7 +119,7 @@
       el.portInput.value = String(confirmedPort);
       el.apply.hidden = true;
       el.connect.hidden = false;
-      feedback("ready", "서버 포트를 " + confirmedPort + "번으로 변경했습니다. 연결을 누르세요.");
+      feedback("ready", "앱에 " + confirmedPort + "번을 입력했습니다. 이제 ‘연결’을 누르세요.");
       el.connect.focus();
     });
   }
@@ -128,6 +140,8 @@
     const remotePort = portNumber();
     if (remotePort === null) return;
     const changing = operation !== "check";
+    const trigger = changing ? el.setup : el.check;
+    const hadFocus = document.activeElement === trigger;
     if (changing && (offer?.host !== host || offer.remotePort !== remotePort || offer.action !== operation)) {
       edited();
       return feedback("error", "접속 정보가 바뀌었습니다. 서버를 다시 확인하세요.");
@@ -145,8 +159,8 @@
         const install = reply.action === "install";
         offer = {host, remotePort, action:reply.action};
         feedback("offer", host + " · " + reply.account + " 계정 · " + remotePort + "번 포트\n" +
-          (install ? "Labdeck이 없습니다. 공식 Linux 실행 파일을 내 계정의 ~/.local/bin에 설치하고 실행합니다." :
-            "Labdeck이 설치되어 있습니다. 기존 프로그램을 실행합니다.") +
+          (install ? "이 계정에 labdeck이 없습니다. ‘설치하고 실행’을 누르면 공식 Linux 실행 파일을 ~/.local/bin에 설치하고 시작합니다." :
+            "labdeck이 설치되어 있지만 꺼져 있습니다. ‘서버 실행’을 누르면 기존 프로그램을 시작합니다.") +
           " 앱을 닫아도 서버는 계속 실행됩니다.");
         el.setup.textContent = install ? "설치하고 실행" : "서버 실행";
         el.setup.hidden = false;
@@ -157,8 +171,9 @@
       if (reply.state !== "running" || !Number.isInteger(port) || port < 1 || port > 65535)
         throw new Error("서버 상태를 확인할 수 없습니다. 다시 확인하세요.");
       confirmedPort = port;
-      feedback("ready", host + "에서 Labdeck이 " + port + "번 포트로 실행 중입니다. " +
-        (port === remotePort ? "연결을 누르세요." : "입력한 포트와 다릅니다."));
+      feedback("ready", host + "에서 내 계정의 labdeck이 " + port + "번 포트로 실행 중입니다. " +
+        (port === remotePort ? "‘연결’을 누르세요." :
+          "입력한 " + remotePort + "번과 다릅니다. ‘확인한 포트 적용’을 누른 뒤 연결하세요."));
       el.apply.hidden = port === remotePort;
       el.connect.hidden = port !== remotePort;
     } catch (err) {
@@ -166,11 +181,16 @@
     } finally {
       if (changing) lockSetup(false);
       el.check.disabled = el.connect.disabled = false;
+      // New actions appear before the disabled trigger. Tab to them from the
+      // result, unless the user moved elsewhere while waiting for SSH.
+      if (hadFocus && request === revision && [trigger, document.body].includes(document.activeElement)) {
+        el.panel.focus();
+      }
     }
   }
 
   function askForHost() {
-    feedback("error", "목록에서 호스트를 고르거나 SSH 별칭을 입력하세요.");
+    feedback("error", "목록에서 호스트를 고르거나 SSH 별칭 또는 사용자@서버를 입력하세요.");
     el.hostInput.focus();
   }
 
@@ -233,9 +253,9 @@
     if (h.user && h.hostname) parts.push(`${h.user}@${h.hostname}`);
     else if (h.hostname) parts.push(h.hostname);
     else if (h.user) parts.push(h.user);
-    if (h.port && h.port !== 22) parts.push(`:${h.port}`);
+    if (h.port && h.port !== 22) parts.push(windows ? `SSH 포트 ${h.port}` : `:${h.port}`);
     if (h.proxy_jump) parts.push(`via ${h.proxy_jump}`);
-    return parts.join(" ");
+    return parts.join(windows ? " · " : " ");
   }
 
   function renderHosts() {
@@ -357,6 +377,69 @@
   el.btnDisconnect.addEventListener("click", () => invoke("disconnect"));
   el.btnRefresh.addEventListener("click", () => refreshHosts());
 
+  // A local walkthrough, separate from the form, server offers and tunnel events.
+  function setupConnectionGuide(state) {
+    const byId = id => document.getElementById(id);
+    const guide = byId("connection-guide");
+    const replay = byId("btn-guide");
+    const back = byId("guide-back");
+    const next = byId("guide-next");
+    const skip = byId("guide-skip");
+    const steps = ["host", "server", "login"];
+    const last = steps.length - 1;
+    let current = 0;
+    let opener = null;
+
+    function show(index, focus = true) {
+      current = index;
+      guide.hidden = false;
+      replay.hidden = true;
+      guide.dataset.step = steps[index];
+      steps.forEach((name, i) => {
+        byId("guide-" + name).hidden = i !== index;
+        byId("step-" + name).setAttribute("aria-current", i === index ? "step" : "false");
+      });
+      back.hidden = index === 0;
+      skip.hidden = index === last;
+      next.textContent = index === last ? "안내 마치기" : "다음";
+      if (focus) byId("guide-" + steps[index]).querySelector("h2").focus();
+    }
+
+    function close() {
+      guide.hidden = true;
+      replay.hidden = false;
+      const target = opener || el.hostList.firstElementChild || el.hostInput;
+      (target.hidden || target.disabled ? replay : target).focus();
+    }
+
+    replay.addEventListener("click", () => { opener = replay; show(0); });
+    el.loginGuide.addEventListener("click", () => { opener = el.loginGuide; show(last); });
+    back.addEventListener("click", () => show(current - 1));
+    next.addEventListener("click", () => current === last ? close() : show(current + 1));
+    skip.addEventListener("click", close);
+    document.addEventListener("keydown", event => {
+      if (guide.hidden || event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (event.target !== document.body && !guide.contains(event.target)) return;
+      event.preventDefault();
+      close();
+    });
+
+    // Mark the first display, even if the user goes straight to the form or reloads.
+    // With storage blocked, leave the guide available on demand without nagging.
+    if (isSettings || editing || state.config.host || state.tunnel.status !== "idle" || state.tunnel.last_error) return;
+    const key = "labdeck.windows.connectionGuide.v1";
+    for (const store of ["localStorage", "sessionStorage"]) {
+      try {
+        if (window[store].getItem(key)) return;
+        window[store].setItem(key, "seen");
+      } catch {
+        continue;
+      }
+      show(0, false);
+      break;
+    }
+  }
+
   async function init() {
     await listen("tunnel-state-changed", (event) => {
       if (event.payload) renderState(event.payload);
@@ -364,6 +447,10 @@
     const [state, hosts] = await Promise.all([invoke("get_state"), invoke("list_ssh_hosts")]);
     sshHosts = hosts;
     renderState(state);
+    if (windows) {
+      if (!state.config.host && !editing) feedback("", "");
+      setupConnectionGuide(state);
+    }
   }
 
   init();

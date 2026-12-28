@@ -54,6 +54,21 @@ test("search uses aliases, multiple words, mixed case and literal punctuation", 
   assert.match(controls.result.textContent, /검색 결과가 없습니다/);
 });
 
+test("first-use searches lead to the SSH, port and login instructions, including older servers", () => {
+  const { search, visible } = guide();
+  for (const [query, expected] of [
+    ["SSH 별칭 -p", /Host my-lab[\s\S]*Port 2222[\s\S]*새로고침/],
+    ["실제 포트", /8770[\s\S]*9012[\s\S]*이 PC의 포트/],
+    ["인증 실패 BatchMode", /ssh -o BatchMode=yes my-lab exit/],
+    ["첫로그인 설정코드", /Linux 터미널[\s\S]*~\/\.local\/bin\/labdeck setup-code[\s\S]*10분[\s\S]*10자/],
+    ["안내 다시보기", /처음 연결 안내[\s\S]*로그인 후 설정 → 사용 안내[\s\S]*이전 버전[\s\S]*도움말 → Windows 사용법/],
+  ]) {
+    search(query);
+    assert.equal(visible().length, 1, query);
+    assert.match(visible()[0].textContent, expected, query);
+  }
+});
+
 test("print restores search results and Esc restores expanded topics outside IME composition", () => {
   const { search, visible, items, events } = guide();
   items[2].open = true;
