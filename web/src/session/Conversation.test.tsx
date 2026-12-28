@@ -58,6 +58,37 @@ test("hidden chats release the watch slot and read the latest page again when sh
   expect(get).toHaveBeenCalledTimes(3);
 });
 
+test.each(["overlap", "gap", "replacement", "following"])("a hidden conversation resumes at the right page after %s", async (reason) => {
+  const fresh = { ...page, before: 800, items: [{ ...page.items[0], id: "new" }] };
+  const get = vi.spyOn(api, "get")
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce(reason === "overlap" ? page : fresh)
+    .mockResolvedValueOnce(reason === "replacement" ? earlier : page)
+    .mockResolvedValue(empty);
+  const view = render(chat());
+  await act(async () => {});
+  const list = screen.getByTestId("conversation-list");
+  Object.defineProperty(list, "clientHeight", { value: 100 });
+  Object.defineProperty(list, "scrollHeight", { value: 2000 });
+  list.scrollTop = reason === "following" ? 1900 : 900;
+  fireEvent.scroll(list);
+  view.rerender(chat("one", false));
+  expect(get).toHaveBeenCalledTimes(1);
+  await act(async () => view.rerender(chat()));
+  if (reason === "gap" || reason === "replacement") {
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(get.mock.calls[2][0]).toContain("before=800");
+    expect(get.mock.calls[2][0]).toContain("session_id=one");
+    expect(get.mock.calls[2][0]).toContain("limit=200");
+  } else expect(get).toHaveBeenCalledTimes(2);
+  list.scrollTop = 0;
+  fireEvent.scroll(list);
+  // Only a confirmed overlap keeps the reader's own history cursor.
+  const before = reason === "overlap" || reason === "gap" ? 50 : 800;
+  expect(get).toHaveBeenLastCalledWith(`/api/panes/%2534/conversation?before=${before}&session_id=one`);
+  await act(async () => {});
+});
+
 test("a page interrupted by reconnect can be fetched again even when the latest pages overlap", async () => {
   let finish!: (value: Page) => void;
   const interrupted = new Promise<Page>((resolve) => { finish = resolve; });

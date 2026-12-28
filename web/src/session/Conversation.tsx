@@ -163,17 +163,18 @@ function Talk({ pane, state, background, onOpenTerminal, target, box, processId,
   rows.current = items;
 
   // A page of bookkeeping lines can be empty even when there are older messages.
-  // Find the actual boundary before enabling sends, including on the first read.
+  // Find the actual boundary before enabling sends. An optional look back stops after one request.
   const fetchPage = useCallback(
-    async (cursor: number | null, signal: AbortSignal): Promise<Page> => {
+    async (cursor: number | null, signal: AbortSignal, onePageLimit?: number): Promise<Page> => {
       for (;;) {
         const params = new URLSearchParams();
         if (cursor !== null) params.set("before", String(cursor));
         if (target.session_id) params.set("session_id", target.session_id);
+        if (onePageLimit) params.set("limit", String(onePageLimit));
         // Safari before 17 has no `size` on it.
         const query = params.toString();
         const page = await api.get<Page>(`/api/panes/${idPath(pane)}/conversation${query && `?${query}`}`);
-        if (signal.aborted || !page.available || page.items.length || page.before === null) return page;
+        if (onePageLimit || signal.aborted || !page.available || page.items.length || page.before === null) return page;
         if (cursor !== null && page.before >= cursor) throw new Error("Invalid conversation cursor");
         cursor = page.before;
       }
@@ -260,7 +261,19 @@ function Talk({ pane, state, background, onOpenTerminal, target, box, processId,
       reset();
     });
     const unwatch = client.watch(pane);
-    fetchPage(null, controller.signal).then(
+    const refresh = async () => {
+      const { signal } = controller;
+      const page = await fetchPage(null, signal);
+      const last = lastItem.current;
+      if (signal.aborted || !shown.current || !page.available || stick.current || !last ||
+          page.before === null || page.items.some((item) => item.id === last)) return page;
+      // More than a page arrived while the reader was away. Try one bounded read
+      // to join the two lists, only at the very last item we showed.
+      const gap = await fetchPage(page.before, signal, 200);
+      const at = gap.items.findIndex((item) => item.id === last);
+      return !gap.available || at < 0 ? page : { ...page, items: [...gap.items.slice(at), ...page.items] };
+    };
+    refresh().then(
       (page) => {
         if (controller.signal.aborted) return;
         const behind = early ?? [];
