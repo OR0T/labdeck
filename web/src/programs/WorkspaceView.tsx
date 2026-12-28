@@ -10,7 +10,7 @@ import { Front, Seen, useFront, useSeen } from "../shell/seen";
 import { strings } from "../strings";
 import { ActionSheet, Dialog } from "../ui/Dialog";
 import { Tool } from "../ui/Tool";
-import { AgentPane, EndAgentDialog } from "./AgentPane";
+import { AgentPane, AgentDialog } from "./AgentPane";
 import { Alert, Back, CloseDialog, FavouriteDialog } from "./parts";
 import { Screen } from "./Screen";
 import { contents, DIVIDER_PX, doing, leftWidth, marked, placeIn, WIDE_PX, workspacePath, type Tab } from "./state";
@@ -60,7 +60,7 @@ interface Left {
   folded: "side" | "tool" | null;
 }
 
-type Asking = "menu" | "rename" | "close" | "end-agent" | "favourites" | "add-favourite";
+type Asking = "menu" | "rename" | "close" | "end-agent" | "switch-agent" | "favourites" | "add-favourite";
 
 function Opened({ workspace, data, failed, change }: { workspace: Workspace; data: ProgramsOverview; failed: boolean; change: Change }) {
   const { snapshot } = useEvents();
@@ -166,6 +166,11 @@ function Opened({ workspace, data, failed, change }: { workspace: Workspace; dat
         note={failed ? strings.reconnecting : workspace.folder}
         actions={
           <>
+            {!shown.agent && !workspace.agent && workspace.terminal && (
+              <button className="tb-btn" onClick={() => show("agent")} title="이 작업 공간에서 사용할 AI 선택">
+                AI 연결
+              </button>
+            )}
             <button className="tb-btn" onClick={() => setAsking("favourites")}>
               <Icon.star />
               <span className="ws-word">{t.favourites}</span>
@@ -257,7 +262,7 @@ function Opened({ workspace, data, failed, change }: { workspace: Workspace; dat
               </div>
             </Part>
             <Part shown={shown.agent} front={front} seen={seen}>
-              <AgentPane workspace={workspace} agents={data.agents} change={change} onEnd={() => setAsking("end-agent")} />
+              <AgentPane workspace={workspace} agents={data.agents} change={change} onAsk={setAsking} />
             </Part>
           </div>
 
@@ -317,7 +322,9 @@ function Opened({ workspace, data, failed, change }: { workspace: Workspace; dat
         </ActionSheet>
       )}
       {asking === "rename" && <RenameDialog workspace={workspace} change={change} onClose={() => setAsking(null)} />}
-      {asking === "end-agent" && <EndAgentDialog workspace={workspace} change={change} onClose={() => setAsking(null)} />}
+      {(asking === "end-agent" || asking === "switch-agent") && (
+        <AgentDialog workspace={workspace} agents={data.agents} switching={asking === "switch-agent"} change={change} onClose={() => setAsking(null)} />
+      )}
       {asking === "close" && (
         <CloseDialog
           id={workspace.id}

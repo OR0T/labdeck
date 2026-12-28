@@ -130,6 +130,7 @@ function Card({ session, to }: { session: AgentSession; to: string | null }) {
     <article className={`agent-card ${group}`} aria-label={name} data-testid="agent-session">
       <header>
         <span className="tag">{t.groups[group]}</span>
+        <em>{strings.agentName[session.kind ?? "claude"]}</em>
         {to ? (
           <Link className="name ellipsis" to={to} title={name}>
             {name}
@@ -186,7 +187,7 @@ function Card({ session, to }: { session: AgentSession; to: string | null }) {
   );
 }
 
-/** Every Claude Code session at one look: what it is for, how far it is, and which waits for an answer. */
+/** Every agent session at one look: what it is for, how far it is, and which waits for an answer. */
 export default function Agents() {
   const { sessions, error } = useSessions();
   const { snapshot } = useEvents();
@@ -216,7 +217,7 @@ export default function Agents() {
       )}
       {shown?.length === 0 && <p className="empty-note">{only === "all" ? t.none : t.noneHere}</p>}
       {shown?.map((session) => (
-        <Card key={session.id} session={session} to={(session.pane && places.get(session.pane)) || null} />
+        <Card key={`${session.kind ?? "claude"}.${session.id}`} session={session} to={(session.pane && places.get(session.pane)) || null} />
       ))}
     </Tool>
   );

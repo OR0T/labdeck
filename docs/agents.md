@@ -1,12 +1,14 @@
 # Agents
 
-The Agents (에이전트) screen shows what every Claude Code session of your account does: what it works for, its steps and the one in progress, what it does right now, its subagents, and which session waits for you. It only reads; the one thing you can do from it is open a session.
+The Agents (에이전트) screen groups the running Claude Code and Codex sessions of your Linux account. Open a session to respond. The list itself is read-only.
+
+For [Codex](terminals.md#codex), the card uses the visible request, plan updates, tool calls and subagent activity saved by the CLI. Only recorded activity can appear. A session outside tmux has no live terminal prompt here. The Claude-specific files described below are optional when using Codex alone.
 
 Sessions come in three groups, in this order. The list at the left shows one group at a time.
 
 | Group | Sessions |
 |---|---|
-| Needs an answer (답 필요) | Claude asked a question, wants a permission, or has a plan to approve. The card shows what it asks, and Go and answer (답하러 가기) opens the conversation. |
+| Needs an answer (답 필요) | The agent is waiting for input or approval. Go and answer (답하러 가기) opens the conversation. Use the terminal if the choice is unavailable in chat. |
 | Working (진행 중) | A turn is going on, or something the session began in the background still runs. The session you asked last comes first. |
 | Resting (쉬는 중) | The turn is over. The card shows your last request. |
 
@@ -30,4 +32,6 @@ Subagents at work come first, then those that ended in the turn still going on o
 
 ## What is read
 
-Only files under `~/.claude` are read: `sessions`, `tasks`, and the conversations of running sessions and their subagents under `projects`. Links that lead out of the folder are not followed. Nothing is read while no page shows the screen. While one does, labdeck looks every two seconds and reads only what was added since. After labdeck starts, the first look goes through the last 16 MB of each conversation, or 64 MB when your last request is further back.
+For Claude Code, the screen uses `sessions`, `tasks` and `projects` under `~/.claude`. For Codex, it reads the running session's file under `~/.codex/sessions` and checks the terminal for prompts. See [how a conversation is selected](terminals.md#codex).
+
+The Agents screen polls only while open. It checks every two seconds and reads new entries incrementally.

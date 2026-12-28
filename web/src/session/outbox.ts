@@ -1,10 +1,12 @@
-// What has been sent to Claude and is not in the transcript yet. It is shown at the end of
+// What has been sent to an agent and is not in the transcript yet. It is shown at the end of
 // the talk meanwhile, and kept on this device, so that nothing typed is lost.
+// The queue key identifies an agent session. Only the HTTP request addresses a tmux pane.
 
 import { useSyncExternalStore } from "react";
 import { api, ApiError, idPath, type Item } from "../api";
 import { readPref, removePref, writePref } from "../prefs";
 import { strings } from "../strings";
+import type { Target } from "./destination";
 
 export interface Sent {
   id: string;
@@ -96,15 +98,15 @@ function giveBack(pane: string, texts: string[]) {
   }
 }
 
-function send(pane: string, text: string, after: string | null) {
+function send(pane: string, text: string, after: string | null, destination?: { pane: string; target: Target }) {
   const id = `sent:${Date.now().toString(36)}:${++count}`;
   onTheWay.add(id);
-  errors.set(pane, "");
+  errors.delete(pane);
   keep(pane, [...list(pane), { id, text, after, skip: [], posted: false }]);
   const post = async () => {
     if (called.delete(id)) return;
     try {
-      await api.post(`/api/panes/${idPath(pane)}/message`, { text });
+      await api.post(`/api/panes/${idPath(destination?.pane ?? pane)}/message`, { text, ...destination?.target });
       onTheWay.delete(id);
       keep(pane, list(pane).map((entry) => (entry.id === id ? { ...entry, posted: true } : entry)));
     } catch (e) {
@@ -125,7 +127,11 @@ function send(pane: string, text: string, after: string | null) {
       say(pane, e instanceof ApiError ? e.message : String(e));
     }
   };
-  chains.set(pane, (chains.get(pane) ?? Promise.resolve()).then(post));
+  const queued = (chains.get(pane) ?? Promise.resolve()).then(post);
+  chains.set(pane, queued);
+  void queued.finally(() => {
+    if (chains.get(pane) === queued) chains.delete(pane);
+  });
 }
 
 /** The transcript has these now. */
@@ -176,7 +182,10 @@ export const outbox = {
   onBack(pane: string, box: (text: string) => void) {
     const open = boxes.get(pane) ?? new Set();
     boxes.set(pane, open.add(box));
-    return () => void open.delete(box);
+    return () => {
+      open.delete(box);
+      if (!open.size) boxes.delete(pane);
+    };
   },
 };
 

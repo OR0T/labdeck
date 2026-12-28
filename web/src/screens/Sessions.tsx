@@ -18,7 +18,7 @@ export function waitingAgent(session: Session) {
   return null;
 }
 
-/** The Claude Code a session's row speaks of: one waiting first, else the one in the pane last looked at, else the latest. */
+/** Which agent a session's row shows: one waiting first, else the one in the pane last looked at, else the latest. */
 export function sessionAgent(session: Session): Agent | null {
   const waiting = waitingAgent(session);
   if (waiting) return waiting;
@@ -37,7 +37,7 @@ export function SessionRow({ session }: { session: Session }) {
         <span className="name ellipsis">{session.name}</span>
         <WaitingDot agent={agent} />
         {agent ? (
-          <span className={`meta state ${agent.state}`}>{strings.state[agent.state]}</span>
+          <span className={`meta state ${agent.state}`}>{strings.agentName[agent.kind]} · {strings.state[agent.state]}</span>
         ) : (
           <span className="num meta">{t.windows(session.windows.length)}</span>
         )}

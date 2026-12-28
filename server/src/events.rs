@@ -136,6 +136,11 @@ struct Follow {
 async fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
     let info = state.claude.info(&watched.pane)?;
     let path = info.located.transcript;
+    if path.as_os_str().is_empty() {
+        // Remember the pending thread so its first real rollout triggers a reset.
+        watched.at = Some((path, 0));
+        return None;
+    }
     let known = watched.at.as_ref().filter(|(known, _)| *known == path).map(|(_, offset)| *offset);
     let reading = path.clone();
     let offset = match known {
@@ -150,7 +155,7 @@ async fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
                 .await
                 .unwrap_or(0);
             watched.at = Some((path, end));
-            return changed.then(|| json!({"type": "conversation", "pane": watched.pane, "reset": true, "items": []}).to_string());
+            return changed.then(|| json!({"type": "conversation", "pane": watched.pane, "session_id": info.located.session_id, "reset": true, "items": []}).to_string());
         }
     };
     let reading = path.clone();
@@ -159,7 +164,7 @@ async fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
     if items.is_empty() {
         return None;
     }
-    Some(json!({"type": "conversation", "pane": watched.pane, "items": items}).to_string())
+    Some(json!({"type": "conversation", "pane": watched.pane, "session_id": info.located.session_id, "items": items}).to_string())
 }
 
 async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
@@ -205,8 +210,13 @@ async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
                                 return;
                             }
                         } else if let Ok(Incoming::Watch { panes }) = serde_json::from_str(&text) {
-                            watching.retain(|w| panes.contains(&w.pane));
-                            for pane in panes.into_iter().take(MAX_WATCHED) {
+                            let mut requested = Vec::with_capacity(MAX_WATCHED);
+                            for pane in panes {
+                                if !requested.contains(&pane) { requested.push(pane); }
+                                if requested.len() == MAX_WATCHED { break; }
+                            }
+                            watching.retain(|w| requested.contains(&w.pane));
+                            for pane in requested {
                                 if !watching.iter().any(|w| w.pane == pane) {
                                     // Find its session now, so following starts from this moment.
                                     crate::claude::inspect(&state, &pane).await;

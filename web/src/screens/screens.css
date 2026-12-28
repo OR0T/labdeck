@@ -131,7 +131,7 @@
   min-width: 64px;
   text-align: right;
 }
-/* A session row: one line, or two when Claude Code is in it, the second its last line. */
+/* A session row: one line, or two when an agent is in it, the second its last line. */
 .dense-row .row-top {
   display: flex;
   align-items: center;

@@ -139,6 +139,14 @@ describe("outbox", () => {
     expect(outbox.list(name()).map((e) => e.id)).toEqual(["unknown"]);
   });
 
+  it("what another tab of the browser is sending is left to that tab", () => {
+    expect(outbox.list(name())).toEqual([]);
+    localStorage.setItem(`labdeck.sent.${name()}`, JSON.stringify([{ ...sent("other", "/compact"), posted: false }]));
+    expect(outbox.list(name())).toEqual([]);
+    outbox.expire(name());
+    expect(localStorage.getItem(`labdeck.draft.${name()}`)).toBeNull();
+  });
+
   it("another session drops the slash commands sent before it", () => {
     localStorage.setItem(`labdeck.sent.${name()}`, JSON.stringify([sent("c", "/clear"), sent("m", "hello")]));
     outbox.dropCommands(name());

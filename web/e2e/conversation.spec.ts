@@ -465,3 +465,59 @@ test("older talk still on its way from the session before does not come into the
   await page.waitForTimeout(800);
   await expect(page.getByTestId("item")).toHaveCount(2);
 });
+
+test("older items load in a browser whose address queries do not tell their size (Safari 16)", async ({ lab, signedIn: page }) => {
+  await page.addInitScript(() => void Reflect.deleteProperty(URLSearchParams.prototype, "size"));
+  append(lab.claude("main:0.0"), ...talk(60));
+  await open(lab, page);
+  await expect(page.getByText("답변 59 입니다.")).toBeVisible();
+  await expect(async () => {
+    await list(page).evaluate((el) => (el.scrollTop = 0));
+    await expect(page.getByText("질문 0", { exact: true })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+});
+
+test("older items still load after the connection broke while some were on their way", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), ...talk(120));
+  await open(lab, page);
+  await expect.poll(() => atBottom(page)).toBe(true);
+  let go = () => {};
+  const held = new Promise<void>((done) => (go = done));
+  let asked = 0;
+  await page.route("**/conversation?before=*", async (route) => {
+    asked += 1;
+    if (asked > 1) return route.continue();
+    await held;
+    await route.abort();
+  });
+  await list(page).evaluate((el) => (el.scrollTop = 0));
+  await expect.poll(() => asked).toBe(1);
+  lab.stopServer();
+  await expect(page.getByText("다시 연결하는 중")).toBeVisible();
+  go();
+  await lab.start();
+  await expect(page.getByText("다시 연결하는 중")).toBeHidden({ timeout: 8_000 });
+  await expect(async () => {
+    await list(page).evaluate((el) => (el.scrollTop = 0));
+    await expect(page.getByText("질문 0", { exact: true })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+});
+
+test("what is being written stays when Claude Code goes on with another session, and can be sent at once", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0", { session: "sess-old", status: "idle" }), say.user("옛 질문"), say.assistant("옛 답변"));
+  await open(lab, page);
+  await expect(page.getByText("옛 답변")).toBeVisible();
+  await box(page).fill("다음 일");
+  await box(page).focus();
+  // As after /clear, or a plan taken with a fresh context.
+  const next = lab.claude("main:0.0", { session: "sess-new", status: "idle" });
+  append(next, say.assistant("새 세션"));
+  const sent = page.waitForResponse((response) => response.url().endsWith("/message"));
+  await page.getByRole("button", { name: "보내기" }).click();
+  expect((await sent).status()).toBe(204);
+  await box(page).fill("그다음 일");
+  await expect(page.getByText("새 세션", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("옛 답변")).toHaveCount(0);
+  await expect(box(page)).toHaveValue("그다음 일");
+  await expect(box(page)).toBeFocused();
+});

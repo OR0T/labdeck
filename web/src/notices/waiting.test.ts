@@ -25,6 +25,12 @@ describe("newlyWaiting", () => {
   it("says nothing on the first listing, when everything is new", () => {
     expect(newlyWaiting(null, snap({ "%1": "question" }))).toEqual([]);
   });
+  it("notifies when another provider asks in a pane that was already waiting", () => {
+    const before = snap({ "%1": "permission" });
+    const after = snap({ "%1": "permission" });
+    after.sessions[0].windows[0].panes[0].agent!.kind = "codex";
+    expect(newlyWaiting(before, after).map((p) => p.agent.kind)).toEqual(["codex"]);
+  });
   it("reports a pane that appears already waiting", () => {
     expect(newlyWaiting(snap({}), snap({ "%1": "question" })).map((w) => w.pane.id)).toEqual(["%1"]);
   });

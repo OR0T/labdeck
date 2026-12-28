@@ -134,11 +134,18 @@ fn mcp(folder: &Path) {
             continue;
         }
         let result = match message["method"].as_str().unwrap_or_default() {
-            "initialize" => Ok(json!({
-                "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "labdeck", "version": env!("CARGO_PKG_VERSION")},
-            })),
+            "initialize" => {
+                let mut hello = json!({
+                    "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "labdeck", "version": env!("CARGO_PKG_VERSION")},
+                });
+                if std::env::var("LABDECK_MCP_GUIDE").as_deref() == Ok("1") {
+                    use crate::workspaces::agent;
+                    hello["instructions"] = agent::instructions(&agent::labdeck().to_string_lossy()).into();
+                }
+                Ok(hello)
+            }
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({"tools": tools()})),
             "tools/call" => {
