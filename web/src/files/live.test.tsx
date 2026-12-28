@@ -247,3 +247,14 @@ it("does not save over a change that a slow refresh brought after editing began"
   const saved = server.asked.find((one) => one.method === "PUT")!;
   expect(new URL(saved.url, "http://x").searchParams.get("if_match")).toBe('"1"');
 });
+
+it("picks a run of files from the one clicked first, also when files came before it", async () => {
+  const server = fakeServer({ "/w": [file("b"), file("c"), file("d")] });
+  openFiles("/w");
+  fireEvent.click(await row("b"));
+  server.folders["/w"] = [file("a"), file("b"), file("c"), file("d")];
+  await server.changed();
+  fireEvent.click(await row("d"), { shiftKey: true });
+  const picked = screen.getAllByTestId("file-row").filter((one) => one.dataset.selected).map((one) => one.dataset.entryKey);
+  expect(picked).toEqual(["b", "c", "d"]);
+});

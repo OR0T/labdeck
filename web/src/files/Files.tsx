@@ -115,7 +115,7 @@ export default function Files() {
 
   // Selection, clipboard, undo, inline rename
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [anchorIndex, setAnchorIndex] = useState<number | null>(null);
+  const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [trashSelected, setTrashSelected] = useState<Set<string>>(() => new Set());
@@ -256,7 +256,7 @@ export default function Files() {
   // Clear selection when directory path actually changes
   useEffect(() => {
     setSelected(new Set());
-    setAnchorIndex(null);
+    setAnchorKey(null);
     setFocusedKey(null);
     setRenamingKey(null);
     setSelectMode(false);
@@ -324,6 +324,7 @@ export default function Files() {
   }, [listing?.entries, showHidden, sortField, sortDir]);
 
   const entryKeys = useMemo(() => keysOf(shownEntries), [shownEntries]);
+  const anchorIndex = useMemo(() => (anchorKey === null ? null : entryKeys.indexOf(anchorKey)), [entryKeys, anchorKey]);
 
   const previewableEntries = useMemo(
     () => shownEntries.filter((e) => e.kind === "file"),
@@ -779,7 +780,7 @@ export default function Files() {
         const next = moveSelectionFocus(entryKeys, curIdx, delta, e.shiftKey, selected, anchorIndex);
         if (next) {
           setSelected(next.selected);
-          setAnchorIndex(next.anchor);
+          setAnchorKey(entryKeys[next.anchor]);
           setFocusedKey(next.focused);
         }
         return;
@@ -787,7 +788,7 @@ export default function Files() {
       if (e.key === "Home" && entryKeys.length > 0) {
         e.preventDefault();
         setSelected(new Set([entryKeys[0]]));
-        setAnchorIndex(0);
+        setAnchorKey(entryKeys[0]);
         setFocusedKey(entryKeys[0]);
         return;
       }
@@ -795,7 +796,7 @@ export default function Files() {
         e.preventDefault();
         const last = entryKeys.length - 1;
         setSelected(new Set([entryKeys[last]]));
-        setAnchorIndex(last);
+        setAnchorKey(entryKeys[last]);
         setFocusedKey(entryKeys[last]);
         return;
       }
@@ -816,7 +817,7 @@ export default function Files() {
         if (idx >= 0) {
           const k = entryKeys[idx];
           setSelected(new Set([k]));
-          setAnchorIndex(idx);
+          setAnchorKey(k);
           setFocusedKey(k);
         }
       }
@@ -904,7 +905,7 @@ export default function Files() {
       ctrl: e.ctrlKey,
     });
     setSelected(res.selected);
-    setAnchorIndex(res.anchor);
+    setAnchorKey(entryKeys[res.anchor]);
     setFocusedKey(res.focused);
   }
 
