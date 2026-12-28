@@ -86,6 +86,36 @@ for (const [action, label] of [["install", "설치하고 실행"], ["start", "�
   });
 }
 
+test("Enter in a Windows field checks first and never accepts an install or changed port", async () => {
+  for (const reply of [{state:"available", action:"install", account:"owner"}, {state:"running", port:8770}]) {
+    const { calls, events, get } = connectionScreen({ check: async () => reply });
+    await new Promise(resolve => setImmediate(resolve));
+    let prevented = 0;
+    const enter = {key:"Enter", target:get("host-input"), preventDefault() { prevented++; }};
+    const press = events["manual-form:keydown"];
+    await press({...enter, isComposing:true});
+    await press({...enter, target:get("btn-connect")});
+    assert.equal(prevented, 0);
+    await press(enter);
+    await press({...enter, target:get("port-input")});
+    assert.equal(prevented, 2);
+    assert.deepEqual(calls.map(c => c.args.operation), ["check"]);
+    assert.equal(get("btn-connect").hidden, true);
+    if (reply.port) {
+      get("btn-apply").click();
+      await press(enter);
+      assert.equal(prevented, 2, "the checked port now uses the normal form submit");
+      await press({...enter, repeat:true});
+      assert.equal(prevented, 3, "holding Enter through a response must not connect");
+      get("host-input").value = "changed";
+      events["host-input:input"]();
+      await press(enter);
+      assert.equal(prevented, 4);
+      assert.equal(calls[1].args.host, "changed");
+    }
+  }
+});
+
 test("guide replay and a failed help window leave the checked account and offer intact", async () => {
   const { get, calls, document } = connectionScreen({
     check: async () => ({state:"available", action:"install", account:"reader"}),

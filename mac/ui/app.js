@@ -88,7 +88,7 @@
   }
 
   if (windows) {
-    if (!isSettings) el.subtitle.textContent = "Linux 서버의 터미널과 파일을 한곳에서 여세요.";
+    if (!isSettings) el.subtitle.textContent = "SSH로 Linux 서버에 연결합니다.";
     document.getElementById("host-heading").textContent = "저장된 SSH 호스트";
     el.hostEmpty.textContent = "저장된 별칭이 없습니다. 아래 SSH 호스트에 사용자@서버를 직접 입력하세요.";
     el.hostInput.placeholder = "예: my-lab 또는 user@server";
@@ -114,13 +114,24 @@
       catch { error.textContent = "도움말 창을 열지 못했습니다. 도움말 메뉴에서 다시 시도하세요."; }
     });
     el.check.addEventListener("click", () => checkServer("check"));
+    // Implicit submit normally clicks Connect, even when Check is primary.
+    // Only an explicit click on a setup or port offer should accept it.
+    el.manualForm.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.isComposing ||
+        (event.target !== el.hostInput && event.target !== el.portInput)) return;
+      if (event.repeat) return event.preventDefault();
+      if (confirmedPort !== null && confirmedPort === Number(el.portInput.value)) return;
+      event.preventDefault();
+      if (offer || confirmedPort !== null) return el.panel.focus();
+      return checkServer("check");
+    });
     el.setup.addEventListener("click", () => offer && checkServer(offer.action));
     el.apply.addEventListener("click", () => {
       if (confirmedPort === null) return;
       el.portInput.value = String(confirmedPort);
       el.apply.hidden = true;
       el.connect.hidden = false;
-      feedback("ready", "앱에 " + confirmedPort + "번을 입력했습니다. 이제 ‘연결’을 누르세요.");
+      feedback("ready", confirmedPort + "번 포트로 연결할 수 있습니다.");
       el.connect.focus();
     });
   }
