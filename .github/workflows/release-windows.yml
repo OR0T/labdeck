@@ -1,5 +1,7 @@
 name: Windows release
 
+# Runs beside release.yml: a release is published as a pre-release, gets its files, and is
+# made the latest one after they are checked. The apps look only at the latest one.
 on:
   release:
     types: [published]
@@ -26,7 +28,7 @@ jobs:
       - run: node --test .github/scripts/windows-release.test.mjs
 
   publish:
-    if: github.event_name == 'release' && github.repository == 'OR0T/labdeck' && !github.event.release.prerelease
+    if: github.event_name == 'release' && github.repository == 'OR0T/labdeck'
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
