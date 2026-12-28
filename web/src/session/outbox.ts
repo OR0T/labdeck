@@ -30,13 +30,17 @@ const recoverable = (entry: Sent) => entry.posted || !entry.tab || entry.tab ===
  * While this page still has the request, wait for its actual response. */
 export const canMatch = (entry: Sent) => entry.posted || (entry.dispatched === true && !inFlight.has(entry.id) && recoverable(entry));
 
-/** A message as the transcript gives it back may have other line ends and spaces, and Claude Code
- *  writes its own mark in place of a picture's path. */
-const bare = (text: string) =>
-  text
-    .replace(/\[Image #\d+\]|\/\S+\.(?:png|jpe?g|gif|webp)\b/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
+const compact = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** Claude can replace a picture's full path with a numbered mark. Preserve
+ * literal paths in the transcript and never treat part of a URL as a path. */
+function confirms(sent: string, received: string) {
+  const text = compact(received);
+  if (text === sent) return true;
+  if (!text.includes("[Image #")) return false;
+  return text.replace(/\[Image #\d+\]/g, "[Image]") ===
+    sent.replace(/(^| )\/\S+\.(?:png|jpe?g|gif|webp)(?= |$)/gi, "$1[Image]");
+}
 
 /** Which items of the talk are messages that were sent (item id → sent id), and which are still to come. */
 export function match(entries: Sent[], items: Item[]): { left: Sent[]; claimed: Map<string, string> } {
@@ -51,11 +55,13 @@ export function match(entries: Sent[], items: Item[]): { left: Sent[]; claimed: 
       left.push(entry);
       continue;
     }
-    const wanted = bare(entry.text);
+    // Without an acknowledgement, a fuzzy match could discard the only copy.
+    let wanted: string | undefined;
     let found: string | undefined;
     for (let i = from; i < items.length && !found; i++) {
       const item = items[i];
-      if (item.kind === "user" && !claimed.has(item.id) && !entry.skip.includes(item.id) && bare(item.text) === wanted) found = item.id;
+      if (item.kind !== "user" || claimed.has(item.id) || entry.skip.includes(item.id)) continue;
+      if (item.text === entry.text || (entry.posted && confirms(wanted ??= compact(entry.text), item.text))) found = item.id;
     }
     if (found) claimed.set(found, entry.id);
     else left.push(entry);

@@ -16,6 +16,21 @@ describe("match", () => {
     expect(claims([sent("s", "look\n/home/me/.cache/a-1.png")], [user("u1", "look\n[Image #1]")])).toEqual([["u1", "s"]]);
   });
 
+  it("an uncertain request is only reconciled by the exact message, including attachments and spacing", () => {
+    const entry = { ...sent("s", "look\n/attachments/a.png", "old"), posted: false, dispatched: true };
+    const old = user("old", "look\n/attachments/a.png");
+    for (const text of ["look", "look\n/attachments/b.png", "look\n[Image #1]", "look /attachments/a.png"]) {
+      expect(claims([entry], [old, user("later", text)])).toEqual([]);
+    }
+    expect(claims([entry], [old, user("later", entry.text)])).toEqual([["later", "s"]]);
+  });
+
+  it("two different image URLs or server paths must not collapse into one message", () => {
+    for (const prefix of ["https://example.test/", "/attachments/"]) {
+      expect(claims([sent("s", prefix + "a.png")], [user("u1", prefix + "b.png")])).toEqual([]);
+    }
+  });
+
   it("a slash command is read back with its arguments", () => {
     expect(claims([sent("s", "/model  opus ")], [user("u1", "/model opus")])).toEqual([["u1", "s"]]);
   });
