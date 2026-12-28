@@ -564,6 +564,34 @@ async fn placements_send_the_size_and_never_the_picture_again() {
     assert!(text < 100_000, "{text} bytes of frames");
 }
 
+/// tmux gives a window that two sessions share to the readers of both.
+#[tokio::test]
+async fn a_pane_shared_with_another_session_goes_on_showing() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    tokio::spawn(app.state.terminals.clone().keep_reading());
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    // As `tmux new-session -t base` in another terminal does.
+    tmux.run(&["new-session", "-d", "-t", "base", "-s", "twin"]);
+    eventually("both sessions have a reader", Duration::from_secs(3), || control_clients(&tmux) == 2).await;
+    for n in 0..3 {
+        tmux.run(&["send-keys", "-t", &pane, &format!("printf '\\033[31mred-%s\\033[0m\\n' {n}"), "Enter"]);
+        read_until(&mut ws, &format!("red-{n}"), Duration::from_secs(3)).await;
+    }
+    print_picture(&tmux, &pane, "SHARED-END");
+    let seen = read_until(&mut ws, "SHARED-END-2", Duration::from_secs(3)).await;
+    assert!(seen.texts.iter().any(|t| t["type"] == "image"), "{:?}", seen.texts);
+    assert!(!String::from_utf8_lossy(&seen.bytes).contains("\x1b_G"), "the picture's bytes are not shown as text");
+    // The other session goes: this one's reader keeps the pictures again.
+    tmux.run(&["kill-session", "-t", "twin"]);
+    eventually("one reader is left", Duration::from_secs(3), || control_clients(&tmux) == 1).await;
+    app.state.terminals.pictures().retain(|_| false);
+    print_picture(&tmux, &pane, "ALONE-END");
+    read_until(&mut ws, "ALONE-END-2", Duration::from_secs(3)).await;
+    assert_eq!(app.state.terminals.pictures().images(&pane.parse().unwrap()).len(), 1);
+}
 
 #[tokio::test]
 async fn a_pane_moved_to_another_session_goes_on_showing() {

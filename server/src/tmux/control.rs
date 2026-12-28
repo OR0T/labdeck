@@ -18,7 +18,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, Notify};
 
-use super::graphics::{placeholder_ids, Found, Image, Kept};
+use super::graphics::{placeholder_ids, Found, Graphics, Image, Kept};
 use super::ids::{PaneId, SessionId, WindowId};
 use super::Tmux;
 
@@ -179,6 +179,8 @@ struct Shared {
     asked: HashMap<PaneId, (Instant, BTreeSet<u32>)>,
     /// Panes with an automatic redraw loop currently running.
     redrawing: HashSet<PaneId>,
+    /// Watched panes that another session's client reads as well, and keeps the pictures of.
+    beside: HashMap<PaneId, Graphics>,
 }
 
 pub struct Session {
@@ -485,7 +487,18 @@ impl Session {
             shared.read.insert(pane.clone());
         }
         // Pictures are taken out even where nobody watches, so a viewer who comes later has them.
-        let (data, mut found) = self.pictures.feed(pane, self.client, data);
+        let (data, mut found) = match self.pictures.feed_unless_newer(pane, self.client, data) {
+            Ok(fed) => {
+                shared.beside.remove(pane);
+                fed
+            }
+            // The window is in two sessions, and tmux gives its output to the clients of both.
+            Err(data) if shared.viewers.contains_key(pane) => shared.beside.entry(pane.clone()).or_default().feed(&data),
+            Err(_) => {
+                shared.beside.remove(pane);
+                return;
+            }
+        };
         if found.len() > 1 {
             // Of several placements of one picture in a row of output, the last is what counts.
             let mut later = HashSet::new();
@@ -629,6 +642,7 @@ impl Session {
                     shared.typed.remove(&pane);
                     shared.asked.remove(&pane);
                     shared.redrawing.remove(&pane);
+                    shared.beside.remove(&pane);
                 }
                 let gone: Vec<PaneId> =
                     shared.viewers.keys().filter(|p| !present.contains_key(p.as_str())).cloned().collect();
@@ -834,6 +848,7 @@ impl Session {
     /// Its viewers find the next client, or that the pane is gone.
     fn ended(&self) {
         self.alive.store(false, Ordering::SeqCst);
+        self.pictures.left(self.client);
         let mut shared = self.shared();
         for (_, list) in shared.viewers.drain() {
             for v in list {
