@@ -543,6 +543,7 @@ export function useCovered(state: Desk, area: Area | null, overview: boolean, le
 export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const host = useContext(HostContext);
   const guide = useGuide();
+  const guideMenu = useRef<HTMLButtonElement>(null);
   const { snapshot } = useEvents();
   const outer = useLocation();
   const space = useRef<HTMLDivElement>(null);
@@ -925,7 +926,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       {strings.appName}
     </button>
     <Menu {...menuOf(t.windowMenu)} entries={windowEntries} />
-    <button className="menu-name guide-menu" onClick={() => { showAll(false); guide.open("index"); }}>{strings.guide.label}</button>
+    <button ref={guideMenu} className="menu-name guide-menu" onClick={() => { showAll(false); guide.open("index"); }}>{strings.guide.label}</button>
     <SpaceBar
       spaces={spaces}
       current={current}
@@ -982,7 +983,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
         // With all windows shown, a press on the wallpaper puts them back.
         onClick={(event) => overview && event.target === event.currentTarget && showAll(false)}
       >
-        {ready && !overview && asked === "/" && state.windows.length === 0 && <Welcome desktop />}
+        {ready && !overview && asked === "/" && state.windows.length === 0 && <Welcome desktop after={guideMenu} />}
         {area &&
           loaded &&
           // Always in the order they were opened: a window moved in the page while it is being

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError, type Agent, type Session } from "../api";
 import { useEvents } from "../events-context";
@@ -51,6 +51,7 @@ export function SessionRow({ session }: { session: Session }) {
 
 export default function Sessions() {
   const { snapshot } = useEvents();
+  const newSession = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const sessions = snapshot?.sessions ?? [];
@@ -67,13 +68,13 @@ export default function Sessions() {
         actions={
           <>
             <input className="tool-search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => setQuery(e.target.value)} />
-            <button className="btn primary" onClick={() => setCreating(true)}>
+            <button className="btn primary" ref={newSession} onClick={() => setCreating(true)}>
               {t.create}
             </button>
           </>
         }
       >
-      {!needle && <Welcome />}
+      {!needle && <Welcome after={newSession} />}
       {snapshot && shown.length === 0 ? (
         <p className="empty-note">{sessions.length === 0 ? t.none : t.noMatch}</p>
       ) : (

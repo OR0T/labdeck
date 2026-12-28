@@ -30,7 +30,7 @@
   border-bottom: 1px solid var(--line);
   font-size: 14px;
 }
-.guide header strong { padding-inline: 12px; }
+.guide header h2 { padding-inline: 12px; font-size: 16px; }
 .guide header button, .guide-tour, .guide-list button {
   background: transparent;
   border: none;
@@ -40,12 +40,12 @@
   font-weight: 700;
   min-height: 44px;
 }
-.guide :is(input,button):focus-visible, .welcome button:focus-visible {
+.guide :is(input,button):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .guide section { padding: 20px clamp(16px, 5vw, 28px) 24px; }
-.guide h2 { margin: 0; font-size: 22px; letter-spacing: -0.035em; line-height: 1.4; outline: none; }
+.guide h2 { margin: 0; font-size: 20px; letter-spacing: -0.025em; line-height: 1.4; outline: none; }
 .guide p { margin: 8px 0 14px; color: var(--muted); }
 .guide input {
   width: 100%;
@@ -64,16 +64,12 @@
   text-align: left;
   font-size: 14px;
 }
-.guide-tour {
-  color: var(--good-ink);
-  background: var(--good-bg);
-  justify-content: space-between;
-  margin: 16px 0;
-  padding: 8px 16px;
-}
-.guide-list { margin: 10px -6px 0; }
-.guide-list button { padding: 10px 8px; font-weight: 400; color: var(--muted); }
-.guide header button:hover, .guide-list button:hover { background: var(--well); }
+.guide .guide-index { padding-block: 16px; }
+.guide-index > p { font-size: 13px; margin: 12px 0 0; }
+.guide-tour { justify-content: space-between; margin: 6px 0 0; padding: 0 6px; }
+.guide-list { margin: 6px -6px 0; }
+.guide-list button { padding: 6px 8px; font-weight: 400; color: var(--muted); gap: 12px; line-height: 1.45; }
+.guide header button:hover, .guide-list button:hover, .guide-tour:hover { background: var(--well); }
 .guide-list strong { display: block; color: var(--ink); font-size: 15px; }
 .guide :is(.guide-tour, .guide-list button) > span:last-child {
   margin-inline-start: auto;
@@ -81,24 +77,20 @@
 }
 .guide .app-mark {
   flex: none;
-  width: 40px;
-  height: 40px;
-  background: var(--well);
+  width: 28px;
+  height: 28px;
   color: var(--ink);
 }
-.guide .app-mark:is([data-app="programs"],[data-app="machine"]) { background: var(--good-bg); color: var(--good-ink); }
-.guide .app-mark[data-app="terminal"] { background: var(--term-bg); color: var(--term-fg); }
-.guide-name, .guide-progress { margin-bottom: 16px; font-weight: 700; }
+.guide .app-mark svg { width: 21px; height: 21px; }
+.guide-name, .guide-progress { margin-bottom: 12px; font-weight: 600; }
 .guide ol { padding: 0; list-style: none; counter-reset: step; }
 .guide li { display: flex; gap: 10px; margin: 16px 0; }
 .guide li::before {
   counter-increment: step;
   content: counter(step);
   font: 600 13px/24px var(--font-num);
-  color: var(--good-ink);
-  background: var(--good-bg);
-  border-radius: 50%;
-  width: 24px;
+  color: var(--muted);
+  width: 16px;
   height: 24px;
   flex: none;
   text-align: center;
@@ -118,25 +110,25 @@
   margin-top: 14px;
   border-radius: var(--radius-panel);
   border: 1px solid var(--line);
-  background: linear-gradient(145deg, var(--bg), var(--good-bg));
+  background: var(--well);
   text-align: center;
-  padding: 18px 8px 14px;
+  padding: 14px 8px 8px;
 }
 .guide-demo small { color: var(--muted); font-size: 12px; }
-.guide-stage { display: grid; min-height: 112px; place-items: center; }
+.guide-stage { display: grid; min-height: 98px; place-items: center; }
 .guide-target {
   display: flex;
   align-items: center;
-  gap: 12px;
-  background: var(--surface);
-  color: var(--ink);
+  gap: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 700;
-  padding: 10px 20px 10px 12px;
-  border-radius: var(--radius-panel);
-  border: 2px solid var(--accent);
-  box-shadow: 0 4px 12px #15233d16, 0 0 0 5px color-mix(in srgb, var(--accent) 10%, transparent);
+  padding: 9px 18px 9px 12px;
+  border-radius: var(--radius-control);
+  border: 0;
 }
-.guide-target:hover { background: var(--bg); }
+.guide-target .app-mark { color: inherit; background: transparent; border: 0; }
+.guide-target:hover { filter: brightness(0.94); }
 .guide-example, .guide-stats {
   max-width: 100%;
   display: grid;
@@ -149,7 +141,8 @@
 .guide-example code { font-family: var(--font-num); }
 .guide-stats { grid-template-columns: auto minmax(40px, 120px) auto; }
 .guide-stats meter { width: 100%; }
-.guide .guide-result { color: var(--ink); }
+.guide .guide-result { min-height: 3.2em; color: var(--ink); }
+.guide footer .btn:disabled { background: var(--well); color: var(--muted); opacity: 0.85; }
 .guide footer { margin-top: 18px; }
 @media (prefers-reduced-motion: no-preference) {
   .guide[open], .guide-stage > * { animation: guide-in 160ms ease-out; }

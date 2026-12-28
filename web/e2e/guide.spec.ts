@@ -33,7 +33,9 @@ test("a first tour only uses examples, and an empty first folder starts in the l
 test("can dismiss, reload and replay with the keyboard without changing a session", async ({ lab, page }) => {
   await lab.signIn(page);
   await page.goto(lab.url);
-  await page.getByRole("button", { name: "건너뛰기", exact: true }).click();
+  await page.getByRole("button", { name: "건너뛰기", exact: true }).press("Enter");
+  const fallback = page.viewportSize()!.width < 600 ? "새 세션" : "사용 안내";
+  await expect(page.getByRole("button", { name: fallback, exact: true })).toBeFocused();
   await page.reload();
   if (page.viewportSize()!.width < 600) await page.getByRole("link", { name: "설정" }).click();
   const open = page.getByRole("button", { name: "사용 안내", exact: true });
@@ -51,6 +53,31 @@ test("can dismiss, reload and replay with the keyboard without changing a sessio
   await expect(open).toBeFocused();
   await expect(page).toHaveURL(original);
   expect(lab.tmux("list-sessions", "-F", "#{session_name}")).toBe("main");
+});
+
+test("a missing help chunk leaves the signed-in page intact", async ({ lab, page }) => {
+  await lab.signIn(page);
+  await page.route("**/assets/Guide-*.js", (route) => route.abort());
+  await page.goto(lab.url);
+  await page.getByRole("button", { name: "기능 찾기", exact: true }).click();
+  const failure = page.getByRole("dialog", { name: "사용 안내" });
+  await expect(failure).toContainText("불러오지 못했습니다");
+  await failure.getByRole("button", { name: "닫기" }).click();
+  await expect(failure).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("labdeck.reloadedFor"))).toBeNull();
+  const fallback = page.viewportSize()!.width < 600 ? "새 세션" : "사용 안내";
+  await expect(page.getByRole("button", { name: fallback, exact: true })).toBeFocused();
+  expect(lab.tmux("list-sessions", "-F", "#{session_name}")).toBe("main");
+});
+
+test("an unhandled screen load failure still reloads once after an update", async ({ lab, page }) => {
+  await lab.signIn(page);
+  await page.goto(lab.url);
+  await expect(page.getByRole("button", { name: "기능 찾기", exact: true })).toBeVisible();
+  const loaded = page.waitForEvent("load");
+  await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("vite:preloadError"), { payload: new Error("stale file") })));
+  await loaded;
+  expect(await page.evaluate(() => sessionStorage.getItem("labdeck.reloadedFor"))).toBeTruthy();
 });
 
 test("a temporary failure on arrival reports the retry and preserves the deep link", async ({ lab, page }) => {

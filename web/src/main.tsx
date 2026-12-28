@@ -6,7 +6,7 @@ import "@fontsource/gothic-a1/800.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./tokens.css";
-import { startAhead } from "./ahead";
+import { recoveredLoads, startAhead } from "./ahead";
 import { App } from "./App";
 import { keepBackspace } from "./backspace";
 import { followDevice } from "./theme";
@@ -22,7 +22,14 @@ startAhead();
 // and Vite says so with this event. The page loads the app as it is now, once for each version
 // of it: the same failure after that is a server missing its own parts, not an update.
 const RELOADED = "labdeck.reloadedFor";
-window.addEventListener("vite:preloadError", () => {
+window.addEventListener("vite:preloadError", ({ payload }) => {
+  // Vite reports the error before rejecting import(). Let its catch run first.
+  setTimeout(() => {
+    if (!recoveredLoads.has(payload)) reloadOnce();
+  }, 0);
+});
+
+function reloadOnce() {
   try {
     if (sessionStorage.getItem(RELOADED) === import.meta.url) return;
     sessionStorage.setItem(RELOADED, import.meta.url);
@@ -30,7 +37,7 @@ window.addEventListener("vite:preloadError", () => {
     return;
   }
   location.reload();
-});
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

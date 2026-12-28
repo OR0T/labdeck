@@ -5,12 +5,11 @@ export const strings = {
   reconnecting: "다시 연결하는 중…",
   guide: {
     label: "사용 안내",
-    title: "연구 서버에서 시작하기",
-    intro: "파일을 열고, 터미널에서 작업하고, 서버에 있는 프로그램을 실행할 수 있어요.",
+    title: "labdeck 시작하기",
+    intro: "예시로 서버 상태를 확인하고 프로그램을 열어 보세요.",
     tour: "3단계 둘러보기",
     index: "기능 찾기",
     skip: "건너뛰기",
-    again: "설정 → 사용 안내에서 다시 볼 수 있어요.",
   },
   ipv6Held: (port: number) =>
     `다른 프로그램이 [::1]:${port}을 차지하고 있습니다. 이 서버의 브라우저에서는 localhost 대신 http://127.0.0.1:${port} 로 들어오세요.`,
