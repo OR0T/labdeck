@@ -40,6 +40,19 @@ pub struct Window {
     pub pid: Option<u32>,
 }
 
+/// Older xpra servers assign a separate number. Xpra 7 uses the X client window
+/// itself. Only managed windows are candidates for the fallback, never frames.
+pub(crate) fn window_number(property: &[u32], managed: Option<Id>) -> u32 {
+    property.first().copied().or(managed).unwrap_or(0)
+}
+
+#[test]
+fn window_numbers_follow_the_server_and_leave_unmanaged_windows_alone() {
+    assert_eq!(window_number(&[42], Some(0x400009)), 42);
+    assert_eq!(window_number(&[], Some(0x400009)), 0x400009);
+    assert_eq!(window_number(&[], None), 0);
+}
+
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         _NET_CLIENT_LIST,
@@ -95,7 +108,7 @@ impl Screen {
     }
 
     fn window(&self, id: Id) -> Answer<Window> {
-        let wid = *self.numbers(id, self.atoms._XPRA_WID)?.first().ok_or("no number yet")?;
+        let wid = window_number(&self.numbers(id, self.atoms._XPRA_WID)?, Some(id));
         let mut title = self.property(id, self.atoms._NET_WM_NAME)?;
         if title.is_empty() {
             title = self.property(id, AtomEnum::WM_NAME.into())?;

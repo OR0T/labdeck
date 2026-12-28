@@ -1277,6 +1277,7 @@ export const strings = {
     viewerClipPlaceholder: "X11 프로그램에 붙여넣을 글 (한글 포함)",
     viewerClipSend: "붙여넣기",
     viewerClipCopy: "복사만",
+    viewerClipFailed: "글을 보내지 못했습니다. 입력할 창을 확인하고 다시 시도하세요.",
     viewerClipFromX11: "프로그램에서 복사된 글",
     viewerTouchHint: "탭=클릭 · 두 손가락=스크롤 · 길게 누르기=우클릭",
     viewerBack: "프로그램 목록",

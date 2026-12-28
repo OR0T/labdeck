@@ -49,6 +49,7 @@ export function Screen({ workspace, on, shown, off, empty, strip, children }: Pr
   const [clipDraft, setClipDraft] = useState("");
   const [clipFromX11, setClipFromX11] = useState("");
   const [clipCopied, setClipCopied] = useState(false);
+  const [clipFailure, setClipFailure] = useState<string>();
   const [touch] = useState<boolean>(isTouch);
 
   const active = useVisible() && shown;
@@ -91,6 +92,7 @@ export function Screen({ workspace, on, shown, off, empty, strip, children }: Pr
       if (type === "labdeck-xpra-windows" && Array.isArray(event.data.windows)) setWindows(event.data.windows);
       else if (type === "labdeck-xpra-state") told(String(event.data.attempt), Boolean(event.data.connected));
       else if (type === "labdeck-xpra-closed") told(String(event.data.attempt), false);
+      else if (type === "labdeck-xpra-paste-failed") setClipFailure(url);
       else if (type === "labdeck-xpra-clipboard" && typeof event.data.text === "string") {
         setClipFromX11(event.data.text);
         navigator.clipboard?.writeText(event.data.text).catch(() => {});
@@ -140,6 +142,7 @@ export function Screen({ workspace, on, shown, off, empty, strip, children }: Pr
   function sendClip(event: FormEvent, andPaste: boolean) {
     event.preventDefault();
     if (!clipDraft) return;
+    setClipFailure(undefined);
     send({ type: "labdeck-xpra-paste", text: clipDraft, paste: andPaste });
     setClipDraft("");
     if (andPaste) setClipOpen(false);
@@ -238,6 +241,12 @@ export function Screen({ workspace, on, shown, off, empty, strip, children }: Pr
         {children}
       </header>
 
+      {framed && clipFailure === url && (
+        <div className="notice bad" role="alert">
+          {t.viewerClipFailed}
+          <button className="tb-btn" type="button" onClick={() => setClipFailure(undefined)}>{strings.notices.close}</button>
+        </div>
+      )}
       {clipOpen && framed && (
         <form className="prog-clip-bar" onSubmit={(e) => sendClip(e, true)}>
           <input

@@ -76,7 +76,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Heard<S> {
 
 /// xpra's packets for the owner's hands. The page sends every packet as a WebSocket message of its
 /// own: 8 bytes, the mark of a list, and the name of the packet.
-const HANDS: [&[u8]; 4] = [b"key-action", b"button-action", b"wheel-motion", b"clipboard-token"];
+const HANDS: [&[u8]; 8] = [
+    b"key-action", b"button-action", b"wheel-motion", b"clipboard-token",
+    b"keyboard-event", b"pointer-button", b"pointer-wheel", b"clipboard-data",
+];
 /// As much of a message as is looked at.
 const START: usize = 32;
 
@@ -84,9 +87,11 @@ const START: usize = 32;
 #[derive(Default)]
 struct Frames {
     head: Vec<u8>,
-    /// Of the frame at hand: its key, how much of it is still to come, and its unmasked start.
+    /// The mask starts over in each frame, even in the middle of one packet.
     mask: [u8; 4],
     left: u64,
+    offset: usize,
+    control: bool,
     start: Vec<u8>,
 }
 
@@ -110,18 +115,26 @@ impl Frames {
                     self.left = if wide == 0 { u64::from(second & 0x7f) } else { length.iter().fold(0, |sum, byte| sum << 8 | u64::from(*byte)) };
                     self.mask = [0; 4];
                     self.mask[..masked].copy_from_slice(&self.head[2 + wide..]);
+                    let opcode = self.head[0] & 0x0f;
+                    self.control = opcode >= 8;
+                    if !self.control && opcode != 0 {
+                        self.start.clear();
+                    }
+                    self.offset = self.start.len();
                     self.head.clear();
-                    self.start.clear();
                 }
                 continue;
             }
             let here = bytes.len().min(usize::try_from(self.left).unwrap_or(usize::MAX));
             let wanted = START - self.start.len();
-            if wanted > 0 {
-                let from = self.start.len();
+            if !self.control && wanted > 0 {
+                let from = self.start.len() - self.offset;
                 self.start.extend(bytes[..here].iter().take(wanted).enumerate().map(|(i, byte)| byte ^ self.mask[(from + i) % 4]));
                 let name = || HANDS.iter().any(|name| memchr::memmem::find(&self.start, name).is_some());
-                used |= (self.start.len() == START || here as u64 == self.left) && name();
+                if (self.start.len() == START || here as u64 == self.left) && name() {
+                    used = true;
+                    self.start.resize(START, 0); // already counted, including any continuations
+                }
             }
             self.left -= here as u64;
             bytes = &bytes[here..];
@@ -162,6 +175,22 @@ mod tests {
     }
 
     #[test]
+    fn a_ping_between_fragments_does_not_hide_or_repeat_the_owners_key() {
+        let key = packet("keyboard-event", 60);
+        for split in 1..key.len() {
+            let mut first = frame(&key[..split]);
+            first[0] = 0x02;
+            let mut ping = frame(b"key-action");
+            ping[0] = 0x89;
+            let mut last = frame(&key[split..]);
+            last[0] = 0x80;
+            let mut frames = Frames::default();
+            let bytes = [first, ping, last].concat();
+            assert_eq!(bytes.chunks(1).filter(|part| frames.used(part)).count(), 1, "split {split}");
+        }
+    }
+
+    #[test]
     fn the_owners_hands_are_heard_however_the_bytes_come() {
         let others: Vec<u8> = [frame(b""), frame(&packet("pointer-position", 0)), frame(&packet("clipboard-contents", 70_000)), frame(&packet("ping", 200))].concat();
         // A program's name for it inside another packet is not one.
@@ -173,7 +202,10 @@ mod tests {
                 assert_eq!(hear(&others), 0);
                 assert_eq!(hear(&quoted), 0);
                 // Told no later than with the packet's last byte, and once.
-                for name in ["key-action", "button-action", "wheel-motion", "clipboard-token"] {
+                for name in [
+                    "key-action", "button-action", "wheel-motion", "clipboard-token",
+                    "keyboard-event", "pointer-button", "pointer-wheel", "clipboard-data",
+                ] {
                     assert_eq!(hear(&frame(&packet(name, size))), 1, "{name} {size} {step}");
                 }
                 assert_eq!(hear(&others), 0);
