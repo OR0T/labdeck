@@ -1,0 +1,95 @@
+name: Desktop apps
+
+on:
+  pull_request:
+    paths: ["mac/**"]
+  push:
+    branches: ["win/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server-setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Windows app's SSH script with a local server fixture
+        run: sh mac/scripts/windows-server.test.sh
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mac
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mac/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mac/src-tauri
+      - run: node --test scripts/connection.test.mjs scripts/windows-help.test.mjs
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: npm ci --no-audit --no-fund
+      - run: npm run tauri -- build --bundles nsis -- --locked
+      - name: Install, open twice and close on the Windows runner
+        shell: pwsh
+        run: |
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+          $dir = Join-Path $env:RUNNER_TEMP 'labdeck-test'
+          $install = Start-Process $setup.FullName -ArgumentList '/S', "/D=$dir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS exit code $($install.ExitCode)" }
+          $exe = Join-Path $dir 'labdeck.exe'
+          $first = Start-Process $exe -PassThru
+          for ($i = 0; $i -lt 60; $i++) {
+            $first.Refresh()
+            if ($first.HasExited) { throw "App exited during startup" }
+            if ($first.MainWindowHandle -ne 0) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          if ($first.MainWindowHandle -eq 0) { throw "Missing labdeck window" }
+          $second = Start-Process $exe -PassThru
+          if (!$second.WaitForExit(10000) -or $second.ExitCode -ne 0) { throw "Second instance stayed open or failed" }
+          # The first start after an install sets WebView2 up, and closing waits for that: 7 to 13 s were
+          # measured here, against 0.05 s once it is ready.
+          $asked = Get-Date
+          if (!$first.CloseMainWindow() -or !$first.WaitForExit(60000)) { throw "Main window did not close" }
+          Write-Host "Closed after $([int]((Get-Date) - $asked).TotalMilliseconds) ms"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: labdeck-windows-x64-test
+          path: mac/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  mac:
+    # Do not queue Mac runners for a workflow-only change or a contributor's push.
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: mac
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mac/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mac/src-tauri
+      - run: node --test scripts/connection.test.mjs
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: npm ci --no-audit --no-fund
+      - run: npm run tauri -- build --bundles app -- --locked

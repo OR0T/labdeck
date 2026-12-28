@@ -1,0 +1,73 @@
+name: Windows release
+
+# Runs beside release.yml: a release is published as a pre-release, gets its files, and is
+# made the latest one after they are checked. The apps look only at the latest one.
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - .github/workflows/release-windows.yml
+      - .github/scripts/windows-release*.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix mac --no-audit --no-fund
+      - run: node --test .github/scripts/windows-release.test.mjs
+
+  publish:
+    if: github.event_name == 'release' && github.repository == 'OR0T/labdeck'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mac/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mac/src-tauri
+      - name: Test and build the x64 installer
+        working-directory: mac
+        run: |
+          if (!(Test-Path src-tauri/tauri.windows.conf.json)) { throw "Missing Windows app configuration" }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run tauri -- build --bundles nsis -- --locked
+      - name: Sign the installer and prepare latest-windows.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: node .github/scripts/windows-release.mjs
+      - name: Publish the installer before advertising it to installed apps
+        working-directory: mac/src-tauri/target/release/bundle/nsis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $file = "labdeck_$($env:TAG.Substring(1))_x64-setup.exe"
+          gh release upload "$env:TAG" "$file" "$file.sha256" --clobber
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release upload "$env:TAG" latest-windows.json --clobber

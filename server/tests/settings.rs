@@ -37,8 +37,8 @@ fn the_file_sets_what_this_installation_differs_in() {
         shared_pages = true
 
         [pods]
-        dir = "/var/cache/xu"
-        name = "ncloud"
+        dir = "/var/cache/pods"
+        name = "cloud"
         "#,
         Given::default(),
     );
@@ -49,8 +49,8 @@ fn the_file_sets_what_this_installation_differs_in() {
     assert_eq!(config.public_host.as_deref(), Some("deck.example.com"));
     assert_eq!(config.tool_ports, [8443, 8444]);
     assert!(config.shared_pages);
-    assert_eq!(config.pods_dir, Some(PathBuf::from("/var/cache/xu")));
-    assert_eq!(config.pods_name, "ncloud");
+    assert_eq!(config.pods_dir, Some(PathBuf::from("/var/cache/pods")));
+    assert_eq!(config.pods_name, "cloud");
     // The state stays with the account, not with the folder the files start in.
     assert_eq!(config.state_dir, PathBuf::from("/home/me/.local/share/labdeck"));
 }
@@ -60,7 +60,7 @@ fn a_pod_can_be_given_the_day_it_stops_being_shown() {
     let config = built(
         r#"
         [pods]
-        dir = "/var/cache/xu"
+        dir = "/var/cache/pods"
 
         [pods.hide_after]
         "pod-1-0" = "2026-12-31"
@@ -84,7 +84,7 @@ fn a_pod_can_be_given_the_day_it_stops_being_shown() {
 #[test]
 fn what_is_given_on_the_command_line_comes_first() {
     let given = Given { port: Some(9100), tmux: Some("/opt/tmux".into()), pods_dir: Some("/elsewhere".into()), ..Given::default() };
-    let config = built("port = 9000\ntmux = \"tmux\"\n[pods]\ndir = \"/var/cache/xu\"\n", given);
+    let config = built("port = 9000\ntmux = \"tmux\"\n[pods]\ndir = \"/var/cache/pods\"\n", given);
     assert_eq!(config.port, 9100);
     assert_eq!(config.tmux, PathBuf::from("/opt/tmux"));
     assert_eq!(config.pods_dir, Some(PathBuf::from("/elsewhere")));
