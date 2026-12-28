@@ -14,6 +14,8 @@ export const strings = {
   },
   ipv6Held: (port: number) =>
     `다른 프로그램이 [::1]:${port}을 차지하고 있습니다. 이 서버의 브라우저에서는 localhost 대신 http://127.0.0.1:${port} 로 들어오세요.`,
+  updateRefused: (version: string, running: string) =>
+    `새 버전 ${version}이 이 서버에서 켜지지 않아 이전 버전 ${running}으로 되돌렸습니다. 다음 버전이 나오면 다시 업데이트합니다.`,
   nav: { label: "주 메뉴", sessions: "세션", files: "파일", machine: "서버", reviews: "페이지", papers: "논문", programs: "프로그램", agents: "에이전트", settings: "설정", hide: "메뉴 숨기기", show: "메뉴 보이기" },
   desktop: {
     menuBar: "메뉴 막대",

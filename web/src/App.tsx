@@ -7,6 +7,7 @@ import { api, UNAUTHORIZED } from "./api";
 import { Notices } from "./notices/Notices";
 import { EventsProvider, useEvents } from "./events-context";
 import { HeldNote } from "./HeldNote";
+import { RefusedNote } from "./RefusedNote";
 import { HostContext } from "./host";
 import { GuideProvider } from "./guide/Welcome";
 import { Login } from "./screens/Login";
@@ -25,6 +26,8 @@ interface AuthState {
   code?: "asked" | "unset";
   /** The port, when another program holds it on ::1. */
   ipv6_held?: number;
+  /** A release that did not come up here: the server went back to `running`. */
+  update_refused?: { version: string; running: string };
 }
 
 export function App() {
@@ -93,6 +96,7 @@ function Gate() {
   return (
     <HostContext.Provider value={auth.host ?? ""}>
       {held}
+      {auth.update_refused && <RefusedNote {...auth.update_refused} />}
       <EventsProvider>
         <Signed
           onSignedOut={() => {
