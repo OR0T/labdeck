@@ -662,19 +662,22 @@ async fn ctrl_l_waits_for_a_terminal_that_types_too() {
     let mut terminal = Terminal::attach(&tmux, "base");
     let app = app_on(&tmux).await;
     eventually("the session has a reader", Duration::from_secs(3), || control_clients(&tmux) == 1).await;
-    // The owner types in a terminal while a page opens the pane.
+    // The owner types in a terminal while a page opens the pane, however long that takes.
     use std::io::Write;
-    let input = terminal.child.stdin.as_mut().unwrap();
-    for n in 0..8 {
-        input.write_all(b"y").unwrap();
-        input.flush().unwrap();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        if n == 1 {
-            let mut ws = open(&app, &pane, "native").await;
-            next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    let mut input = terminal.child.stdin.take().unwrap();
+    let typing = std::thread::spawn(move || {
+        for _ in 0..12 {
+            input.write_all(b"y").unwrap();
+            input.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(300));
         }
-    }
+        input
+    });
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
     eventually("asked", Duration::from_secs(8), || !fake.received().0.is_empty()).await;
+    let _input = typing.join().unwrap();
     let (redraws, keys) = fake.received();
     let last_key = keys.iter().cloned().fold(0.0, f64::max);
     assert!(!keys.is_empty(), "the terminal's keys reached the program");
