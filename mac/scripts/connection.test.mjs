@@ -209,16 +209,32 @@ test("checking a different port never connects or saves it implicitly", async ()
   await events["btn-check:click"]();
   assert.equal(get("port-input").value, "9001");
   assert.match(get("check-result").textContent, /8770.*9001.*확인한 포트 적용/);
+  assert.equal(get("status-pill").textContent, "포트 확인");
   assert.equal(get("btn-login-guide").hidden, true);
   assert.equal(get("btn-apply").hidden, false);
   events["btn-apply:click"]();
   assert.equal(get("port-input").value, "8770");
+  assert.equal(get("status-pill").textContent, "연결 준비됨");
   assert.equal(get("btn-login-guide").hidden, false);
   assert.equal(get("btn-connect").classList.contains("btn-primary"), true);
   assert.deepEqual(calls.map(c => c.name), ["check_windows_server"]);
   events["manual-form:submit"]({preventDefault() {}});
   assert.equal(calls[1].args.remotePort, 8770);
   assert.equal(calls[1].name, "connect_host");
+});
+
+test("a successful check never claims a connection, survives idle refresh and resets on edit", async () => {
+  const { state, events, get } = connectionScreen({check: async () => ({state:"running",port:9001})});
+  await new Promise(resolve => setImmediate(resolve));
+  await events["btn-check:click"]();
+  const pill = get("status-pill");
+  assert.equal(pill.textContent, "연결 준비됨");
+  events["tunnel-state-changed"]({payload:state});
+  assert.equal(pill.textContent, "연결 준비됨");
+  events["host-input:input"]();
+  assert.equal(pill.textContent, "대기");
+  events["tunnel-state-changed"]({payload:{...state, tunnel:{status:"connected"}}});
+  assert.equal(pill.textContent, "연결됨");
 });
 
 test("retry after a port edit connects with the displayed settings", async () => {
@@ -285,6 +301,7 @@ test("the three steps, skip and replay are local and never fill in the example",
   }
   at("host");
   assert.equal(get("btn-check").classList.contains("btn-primary"), true);
+  assert.equal(get("guide-next").textContent, "다음 안내");
   assert.equal(get("guide-back").hidden, true);
   get("guide-next").click();
   at("server");

@@ -59,6 +59,7 @@
     el.hint.hidden = !!text;
     el.result.textContent = text;
     el.loginGuide.hidden = kind !== "ready" || confirmedPort !== Number(el.portInput.value);
+    if (currentState) renderPill(currentState.tunnel);
     const checkFirst = !kind || kind === "error";
     for (const [button, primary] of [[el.check, checkFirst], [el.connect, !checkFirst]]) {
       button.classList.toggle("btn-primary", primary);
@@ -214,12 +215,21 @@
     error: "오류",
   };
 
+  function renderPill(t) {
+    if (windows && !isSettings && t.status === "idle" && !t.last_error && el.panel.dataset.state === "ready") {
+      const applied = confirmedPort === Number(el.portInput.value);
+      el.statusPill.textContent = applied ? "연결 준비됨" : "포트 확인";
+      el.statusPill.className = applied ? "pill pill-ready" : "pill pill-idle";
+      return;
+    }
+    el.statusPill.textContent = STATUS_LABELS[t.status] || t.status;
+    el.statusPill.className = `pill pill-${t.status}`;
+  }
+
   function renderState(state) {
     currentState = state;
     const t = state.tunnel;
-
-    el.statusPill.textContent = STATUS_LABELS[t.status] || t.status;
-    el.statusPill.className = `pill pill-${t.status}`;
+    renderPill(t);
 
     const showStatus =
       isSettings ||
@@ -415,7 +425,7 @@
       });
       back.hidden = index === 0;
       skip.hidden = index === last;
-      next.textContent = index === last ? "안내 마치기" : "다음";
+      next.textContent = index === last ? "안내 마치기" : "다음 안내";
       if (focus) byId("guide-" + steps[index]).querySelector("h2").focus();
     }
 
