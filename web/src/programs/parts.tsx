@@ -79,15 +79,18 @@ export type Draft = Omit<ProgramFavourite, "id"> & { id: number | null };
 export function FavouriteDialog({ favourite, change, onClose }: { favourite: Draft; change: Change; onClose: () => void }) {
   const [draft, setDraft] = useState(favourite);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   async function save(event: FormEvent) {
     event.preventDefault();
     setError("");
+    setBusy(true);
     const body = { name: draft.name.trim(), line: draft.line.trim() };
     try {
       await change<unknown>(() => (draft.id === null ? api.post("/api/programs/favourites", body) : api.patch(`/api/programs/favourites/${draft.id}`, body)));
       onClose();
     } catch (e) {
       setError(reason(e));
+      setBusy(false);
     }
   }
   return (
@@ -106,7 +109,7 @@ export function FavouriteDialog({ favourite, change, onClose }: { favourite: Dra
           <button type="button" className="btn" onClick={onClose}>
             {strings.common.cancel}
           </button>
-          <button className="btn primary">{strings.common.save}</button>
+          <button className="btn primary" disabled={busy}>{strings.common.save}</button>
         </div>
       </form>
     </Dialog>
