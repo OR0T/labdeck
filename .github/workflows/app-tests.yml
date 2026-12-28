@@ -11,6 +11,14 @@ permissions:
   contents: read
 
 jobs:
+  server-setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the Windows app's SSH script with a local server fixture
+        run: sh mac/scripts/windows-server.test.sh
+
   windows:
     runs-on: windows-2022
     timeout-minutes: 45
