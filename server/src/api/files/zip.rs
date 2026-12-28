@@ -160,6 +160,8 @@ struct CdEntry {
     name: Vec<u8>,
     crc: u32,
     size: u64,
+    /// Its sizes are of eight bytes, as the head before the file said.
+    large: bool,
     offset: u64,
     dos_time: u16,
     dos_date: u16,
@@ -248,6 +250,7 @@ impl ZipStreamer {
             name,
             crc: 0,
             size: 0,
+            large: false,
             offset,
             dos_time,
             dos_date,
@@ -342,6 +345,7 @@ impl ZipStreamer {
             name,
             crc,
             size,
+            large: large || size >= 0xFFFF_FFFF,
             offset,
             dos_time,
             dos_date,
@@ -360,14 +364,14 @@ impl ZipStreamer {
         let mut need_zip64 = self.entries.len() >= 0xFFFF || cd_start >= 0xFFFF_FFFF;
 
         for e in &self.entries {
-            let needs_64_entry = e.size >= 0xFFFF_FFFF || e.offset >= 0xFFFF_FFFF;
+            let needs_64_entry = e.large || e.offset >= 0xFFFF_FFFF;
             if needs_64_entry {
                 need_zip64 = true;
             }
             let mut extra = Vec::new();
             if needs_64_entry {
                 let mut fields = Vec::new();
-                if e.size >= 0xFFFF_FFFF {
+                if e.large {
                     fields.extend_from_slice(&e.size.to_le_bytes());
                     fields.extend_from_slice(&e.size.to_le_bytes());
                 }
@@ -380,6 +384,7 @@ impl ZipStreamer {
             }
             let flags: u16 = if e.is_dir { 0x0800 } else { 0x0808 };
             let version_needed: u16 = if needs_64_entry { 45 } else { 20 };
+            let short = if e.large { u32::MAX } else { e.size as u32 };
 
             cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
             cd.extend_from_slice(&((3u16 << 8) | version_needed).to_le_bytes());
@@ -389,8 +394,8 @@ impl ZipStreamer {
             cd.extend_from_slice(&e.dos_time.to_le_bytes());
             cd.extend_from_slice(&e.dos_date.to_le_bytes());
             cd.extend_from_slice(&e.crc.to_le_bytes());
-            cd.extend_from_slice(&(e.size.min(0xFFFF_FFFF) as u32).to_le_bytes());
-            cd.extend_from_slice(&(e.size.min(0xFFFF_FFFF) as u32).to_le_bytes());
+            cd.extend_from_slice(&short.to_le_bytes());
+            cd.extend_from_slice(&short.to_le_bytes());
             cd.extend_from_slice(&(e.name.len() as u16).to_le_bytes());
             cd.extend_from_slice(&(extra.len() as u16).to_le_bytes());
             cd.extend_from_slice(&0u16.to_le_bytes());
