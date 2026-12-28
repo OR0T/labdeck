@@ -36,20 +36,52 @@ fn foreground(dir: &Path) -> Option<String> {
     // Only a local interactive CLI. An exec/review command may also have a tty.
     let mut bytes = [0; 4096];
     let n = fs::File::open(dir.join("cmdline")).ok()?.read(&mut bytes).ok()?;
-    let mut arguments = bytes[..n].split(|b| *b == 0).skip(1);
+    // A truncated option list may hide the actual command. Keep the scan bounded.
+    if n == bytes.len() { return None; }
+    let mut arguments = bytes[..n].strip_suffix(&[0])?.split(|b| *b == 0).skip(1);
     while let Some(arg) = arguments.next() {
         match arg {
             b"exec" | b"e" | b"review" | b"app-server" | b"mcp" | b"mcp-server" | b"login" | b"logout" | b"update" | b"debug"
-            | b"sandbox" | b"cloud" | b"apply" | b"--remote" | b"remote-control" => return None,
-            b"-c" | b"--config" | b"-C" | b"--cd" | b"-m" | b"--model" | b"-p" | b"--profile" => {
-                arguments.next();
+            | b"sandbox" | b"cloud" | b"apply" | b"a" | b"remote-control" | b"exec-server" | b"agents" | b"queue" | b"plugin"
+            | b"completion" | b"doctor" | b"archive" | b"unarchive" | b"delete" | b"migrate-rollouts" | b"migrate-nfs-db"
+            | b"features" | b"help" | b"--help" | b"-h" | b"--version" | b"-V" | b"--cloud" => return None,
+            b"--" => break,
+            // Skip a separate value, even one called "exec". Attached values
+            // (-sread-only and --sandbox=read-only) already occupy one argument.
+            b"-c" | b"--config" | b"-C" | b"--cd" | b"-m" | b"--model" | b"-p" | b"--profile"
+            | b"-s" | b"--sandbox" | b"-a" | b"--ask-for-approval" | b"-i" | b"--image" | b"--add-dir"
+            | b"--enable" | b"--disable" | b"--local-provider" | b"--env" => {
+                arguments.next()?;
             }
-            _ if arg.starts_with(b"--remote=") => return None,
+            _ if arg.starts_with(b"--remote") => return None,
             _ if !arg.starts_with(b"-") => break,
             _ => (),
         }
     }
     fields.nth(13).map(str::to_owned) // /proc stat field 22, starttime
+}
+
+#[test]
+fn options_do_not_hide_a_noninteractive_codex_command() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("stat"), "42 (codex) S 1 42 42 12 42 0 0 0 0 0 0 0 0 0 20 0 1 0 123 0\n").unwrap();
+    let chat = |args: &[&str]| {
+        let line = std::iter::once("codex").chain(args.iter().copied()).map(|s| format!("{s}\0")).collect::<String>();
+        std::fs::write(dir.path().join("cmdline"), line).unwrap();
+        foreground(dir.path()).is_some()
+    };
+    for option in ["-s", "--sandbox", "-a", "--ask-for-approval", "--add-dir", "--image", "--enable", "--disable", "--local-provider"] {
+        assert!(!chat(&[option, "read-only", "exec", "task"]), "{option}");
+    }
+    assert!(!chat(&["--sandbox=read-only", "-C", "/tmp", "e", "task"]));
+    assert!(!chat(&["-sread-only", "review"]));
+    assert!(!chat(&["--no-alt-screen", "--profile", "work", "app-server"]));
+    assert!(!chat(&["--model", "gpt-5", "--remote=ws://host"]));
+    assert!(!chat(&["-s"]));
+    assert!(chat(&[]));
+    assert!(chat(&["-s", "read-only", "--add-dir", "exec", "resume", "--last"]));
+    assert!(chat(&["-p", "review", "explain this"]));
+    assert!(chat(&["--", "exec"]));
 }
 
 fn children(dir: &Path) -> Vec<u32> {
