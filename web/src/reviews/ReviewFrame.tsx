@@ -272,9 +272,11 @@ export default function ReviewFrame() {
       {reach === "unlisted" && (
         <div className="review-hint" role="alert">
           <p>{t.unlisted}</p>
-          <button className="btn primary" onClick={check}>
-            {t.again}
-          </button>
+          {port > 0 && (
+            <button className="btn primary" onClick={check}>
+              {t.again}
+            </button>
+          )}
         </div>
       )}
       {reach === "no" && (

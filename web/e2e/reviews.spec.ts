@@ -109,6 +109,10 @@ test("opens only review servers that are on the list", async ({ lab, signedIn: p
     await page.goto(`${lab.url}/reviews/open?port=${port}&name=main.tex`);
     await expect(page.getByRole("alert")).toContainText("띄워 둔 페이지가 없습니다");
     await expect(page.locator("iframe")).toHaveCount(0);
+    // Started since, it opens in the same window.
+    lab.review(201, "tex-mcp", port);
+    await page.getByRole("button", { name: "다시 확인" }).click();
+    await expect(page.locator("iframe")).toHaveCount(1);
     await page.goto(`${lab.url}/reviews/open?port=abc`);
     await expect(page.getByRole("alert")).toContainText("띄워 둔 페이지가 없습니다");
   } finally {

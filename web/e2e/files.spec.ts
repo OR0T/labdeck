@@ -484,3 +484,16 @@ test("the browser asks before the page is left with a file still going up", asyn
   await expect(rows(page).filter({ hasText: "slow.txt" })).toBeVisible();
   await expect.poll(asks).toBe(false);
 });
+
+test("a long table is drawn as it is scrolled to, to its last row", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  writeFileSync(join(root, "sweep.csv"), `n,delay\n${Array.from({ length: 1000 }, (_, i) => `${i + 1},d${i + 1}`).join("\n")}\n`);
+  await page.goto(`${lab.url}/files/view?path=${encodeURIComponent(join(root, "sweep.csv"))}`);
+  const drawn = page.locator(".csv-table tbody tr");
+  await expect(drawn).toHaveCount(300);
+  await expect(async () => {
+    await page.locator(".fileview-csv").evaluate((table) => table.scrollTo(0, table.scrollHeight));
+    await expect(drawn).toHaveCount(1000, { timeout: 300 });
+  }).toPass();
+  await expect(page.getByRole("cell", { name: "d1000", exact: true })).toBeVisible();
+});

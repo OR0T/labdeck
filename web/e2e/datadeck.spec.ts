@@ -364,7 +364,7 @@ test("another account's datadeck shared with the user is not the one the Pages s
     rmSync(join(lab.procDir, "901"), { recursive: true });
     const started = startedForPage(page);
     await page.goto(`${lab.url}/reviews/open?port=${port}&name=theirs&mark=datadeck&owner=someone`);
-    await expect(page.getByRole("alert")).toHaveText("이 포트에는 띄워 둔 페이지가 없습니다.");
+    await expect(page.getByRole("alert")).toContainText("이 포트에는 띄워 둔 페이지가 없습니다.");
     expect(started).toEqual([]);
   } finally {
     theirs.close();
@@ -376,7 +376,7 @@ test("a kept datadeck window starts datadeck, and one of another tool starts not
   const port = await freePort();
   const started = startedForPage(page);
   await page.goto(`${lab.url}/reviews/open?port=${port}&name=a&mark=TeX`);
-  await expect(page.getByRole("alert")).toHaveText("이 포트에는 띄워 둔 페이지가 없습니다.");
+  await expect(page.getByRole("alert")).toContainText("이 포트에는 띄워 둔 페이지가 없습니다.");
   expect(started).toEqual([]);
   // Looking for the started tool does not ask about Sunlight's library.
   const library: string[] = [];
