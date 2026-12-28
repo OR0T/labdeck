@@ -244,3 +244,16 @@ test("a name marked with the mouse past the edge of its box does not close the b
   await page.mouse.click(2, 200);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
+
+test("a window that could not be made says why, and the next box does not say it again", async ({ lab, signedIn: page }) => {
+  await page.route("**/api/tmux/sessions/*/windows", (route) => route.fulfill({ status: 500, json: { error: "tmux", message: "창을 만들지 못했습니다." } }));
+  await page.goto(`${lab.url}/s/main`);
+  await page.getByRole("button", { name: "세션 메뉴" }).click();
+  await page.getByRole("button", { name: "새 window" }).last().click();
+  await expect(page.getByRole("alert")).toContainText("창을 만들지 못했습니다.");
+  await page.getByRole("dialog").getByRole("button", { name: "닫기" }).click();
+  await page.getByRole("button", { name: "세션 메뉴" }).click();
+  await page.getByRole("button", { name: "세션 이름 바꾸기" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

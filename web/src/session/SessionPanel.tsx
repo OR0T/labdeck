@@ -160,11 +160,13 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
     }
   }
 
-  const newWindow = () =>
-    run(async () => {
+  const newWindow = () => {
+    setAsking(null);
+    return run(async () => {
       const made = await api.post<{ id: string }>(`/api/tmux/sessions/${idPath(session.id)}/windows`, { from_pane: pane.id });
       show({ w: made.id, p: undefined, view: undefined });
     });
+  };
 
   const rows = (
     <PaneRows
@@ -242,6 +244,16 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
         )}
       </div>
 
+      {!asking && error && (
+        <Dialog title={t.newWindow} onClose={close}>
+          <Alert text={error} />
+          <div className="actions">
+            <button className="btn" onClick={close}>
+              {strings.notices.close}
+            </button>
+          </div>
+        </Dialog>
+      )}
       {asking?.kind === "session-menu" && (
         <ActionSheet label={t.menu} onClose={close}>
           <div className="sheet-title">{session.name}</div>
