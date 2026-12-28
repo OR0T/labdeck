@@ -92,3 +92,14 @@ for (const modern of [false, true]) {
     await expect(log).toHaveText(rejected + `${name} CLIPBOARD 한글;${name} PRIMARY 한글;`);
   });
 }
+
+test("a window without an icon shows no broken picture, and one that gets its icon later shows it", async ({ page }) => {
+  await page.setContent("<iframe></iframe>");
+  await page.locator("iframe").evaluate((node, script) => {
+    (node as HTMLIFrameElement).srcdoc = `<body><script>${script}</script><img class="windowicon" src="data:image/png;base64,AAAA"></body>`;
+  }, script);
+  const icon = page.locator("iframe").contentFrame().locator("img.windowicon");
+  await expect(icon).toBeHidden();
+  await icon.evaluate((image) => ((image as HTMLImageElement).src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"));
+  await expect(icon).toBeVisible();
+});

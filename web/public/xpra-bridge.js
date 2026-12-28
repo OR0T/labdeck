@@ -105,6 +105,14 @@
   ].join("\n");
   (document.head || document.documentElement).appendChild(style);
 
+  // A window whose program gives no icon has none, rather than the browser's mark of a broken picture.
+  function icon(e) {
+    var image = e.target;
+    if (image && image.classList && image.classList.contains("windowicon")) image.style.visibility = e.type === "load" ? "" : "hidden";
+  }
+  document.addEventListener("load", icon, true);
+  document.addEventListener("error", icon, true);
+
   function setDpiFromScale() {
     var dpiEl = document.getElementById("dpi");
     if (!dpiEl) return;
