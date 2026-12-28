@@ -1059,7 +1059,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       </div>
       {searching && <Search items={found} onClose={closeSearch} />}
       {/* With a mouse, the line at the Dock's edge, which calls it out. */}
-      {mouse && !kept && <div className="dock-edge" aria-hidden="true" />}
+      {mouse && !kept && <div className="dock-edge" onMouseDown={(event) => event.preventDefault()} aria-hidden="true" />}
       <nav className="dock" aria-label={t.dock}>
         {APPS.map((app) => {
           const mine = state.windows.filter((win) => appOf(win.path) === app);

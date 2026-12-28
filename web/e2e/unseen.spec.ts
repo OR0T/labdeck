@@ -397,3 +397,15 @@ test("a followed file is not read while its window is covered, and is read at on
   await expect.poll(() => asked, { timeout: 900, intervals: [50] }).toBeGreaterThanOrEqual(1);
   await expect(page.getByTestId("file-text")).toContainText("second line");
 });
+
+test("a drag begun at the foot of the screen, where the Dock comes out, marks no words and leaves the keyboard where it is", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page, "/s/main?view=term");
+  await host(page).click();
+  const { width, height } = page.viewportSize()!;
+  await page.mouse.move(width - 4, height - 2);
+  await page.mouse.down();
+  await page.mouse.move(width - 200, height - 160, { steps: 8 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => String(getSelection()))).toBe("");
+  await expect(page.locator(".term-capture")).toBeFocused();
+});
