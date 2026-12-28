@@ -6,6 +6,7 @@ import { FileTypeIcon, Icon } from "./icons";
 import { download, openInTab } from "./open";
 import { entryPath, safeDisplayName, type FileEntry } from "./types";
 import { putAway } from "../shell/seen";
+import "./files.css";
 
 const t = strings.files;
 
@@ -14,7 +15,8 @@ export interface QuickLookProps {
   items: FileEntry[];
   index: number;
   onIndexChange: (nextIndex: number) => void;
-  onOpenFull: (path: string) => void;
+  /** Opens it on a screen of its own; without it the file is only looked at. */
+  onOpenFull?: (path: string) => void;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -129,9 +131,11 @@ export function QuickLook({
           <div className="ql-title">
             <FileTypeIcon entry={entry} size={20} />
             <h2 className="ellipsis">{safeDisplayName(entry.name)}</h2>
-            <span className="ql-counter num">
-              {index + 1} / {items.length}
-            </span>
+            {onOpenFull && (
+              <span className="ql-counter num">
+                {index + 1} / {items.length}
+              </span>
+            )}
           </div>
           <div className="ql-actions">
             {items.length > 1 && (
@@ -150,9 +154,11 @@ export function QuickLook({
                 {t.newTab}
               </button>
             )}
-            <button type="button" className="tb-btn" onClick={() => onOpenFull(path)}>
-              {t.open}
-            </button>
+            {onOpenFull && (
+              <button type="button" className="tb-btn" onClick={() => onOpenFull(path)}>
+                {t.open}
+              </button>
+            )}
             <button type="button" className="tb-btn" onClick={() => void download(path).catch(() => undefined)}>
               <Icon.download />
               <span>{t.download}</span>

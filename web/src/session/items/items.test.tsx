@@ -200,11 +200,12 @@ describe("pictures and artifacts", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  it("a file handed over is shown with its name, opened in labdeck and downloaded", () => {
+  it("a file handed over is shown with its name, looked at without leaving the talk, and downloaded", () => {
     const item = tool({ name: "SendUserFile", input: { files: ["/made/up/plot one.png", "/made/up/report.pdf", "beside.txt"], caption: "두 파일입니다" }, result: { ...done, text: "2 files delivered to user." } });
     const { container } = render(<MemoryRouter><ToolItem item={item} /></MemoryRouter>);
     expect(container.textContent).toContain("두 파일입니다");
-    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/files/view?path=%2Fmade%2Fup%2Fplot%20one.png", "/files/view?path=%2Fmade%2Fup%2Freport.pdf"]);
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(["plot one.png", "report.pdf"].map((name) => screen.getByRole("button", { name }).title)).toEqual(["/made/up/plot one.png", "/made/up/report.pdf"]);
     expect(screen.getAllByRole("button", { name: /내려받기/ })).toHaveLength(2);
     expect([...container.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([expect.stringContaining("/api/files/content?path=%2Fmade%2Fup%2Fplot%20one.png")]);
   });
@@ -212,6 +213,6 @@ describe("pictures and artifacts", () => {
   it("a file that was not handed over is not offered", () => {
     const item = tool({ name: "SendUserFile", input: { files: ["/made/up/a.png"] }, result: { ...done, error: true, text: "no such file" } });
     render(<MemoryRouter><ToolItem item={item} /></MemoryRouter>);
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByRole("button", { name: "a.png" })).toBeNull();
   });
 });

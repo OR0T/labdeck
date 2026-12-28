@@ -189,7 +189,7 @@ impl X {
         Ok(Some(Win {
             id,
             frame,
-            wid: self.numbers(id, self.atoms._XPRA_WID)?.first().copied().unwrap_or(0),
+            wid: crate::xpra::windows::window_number(&self.numbers(id, self.atoms._XPRA_WID)?, (!placed.popup).then_some(id)),
             x: at.dst_x.into(),
             y: at.dst_y.into(),
             w: geometry.width.into(),

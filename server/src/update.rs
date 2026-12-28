@@ -24,6 +24,39 @@ pub fn first() -> Duration {
     Duration::from_secs(std::env::var("LABDECK_UPDATE_AFTER").ok().and_then(|text| text.parse().ok()).unwrap_or(60))
 }
 pub const EVERY: Duration = Duration::from_secs(6 * 3600);
+/// How long a new release may take until it answers (`LABDECK_UPDATE_WITHIN` seconds, else a minute).
+pub fn within() -> Duration {
+    Duration::from_secs(std::env::var("LABDECK_UPDATE_WITHIN").ok().and_then(|text| text.parse().ok()).unwrap_or(60))
+}
+
+/// The program a new release took the place of, kept beside it until the new one has proved itself.
+fn previous(program: &Path) -> PathBuf {
+    program.with_file_name(".labdeck.previous")
+}
+
+/// The version that did not come up here. It is not taken again, and the page says so.
+fn refused_note(state_dir: &Path) -> PathBuf {
+    state_dir.join("update-refused")
+}
+
+pub fn refused(state_dir: &Path) -> Option<String> {
+    Some(std::fs::read_to_string(refused_note(state_dir)).ok()?.trim().to_string()).filter(|text| version(text).is_some())
+}
+
+/// The new release works: what it replaced is not needed any more.
+pub fn keep(program: &Path, state_dir: &Path) {
+    let _ = std::fs::remove_file(previous(program));
+    let _ = std::fs::remove_file(refused_note(state_dir));
+}
+
+/// Puts the program back that `offered` replaced, and remembers not to take `offered` again.
+pub fn put_back(program: &Path, state_dir: &Path, offered: &str) -> Result<(), String> {
+    // Whatever else fails, such as a full disk, the program that works comes back first.
+    std::fs::rename(previous(program), program).map_err(|e| format!("cannot put the previous program back: {e}"))?;
+    // Without the note the page says nothing; the supervisor remembers for as long as it runs.
+    let _ = std::fs::write(refused_note(state_dir), offered);
+    Ok(())
+}
 
 /// `1.2.3` or `v1.2.3` as three numbers.
 fn version(text: &str) -> Option<(u64, u64, u64)> {
@@ -69,14 +102,17 @@ pub fn ruled_out(program: &Path) -> Option<&'static str> {
 }
 
 /// Looks for a newer release and, if there is one, puts it in place of `program`. Returns the
-/// version taken, or None when the running one is the latest.
-pub fn take(program: &Path, running: &str, from: &str) -> Result<Option<String>, String> {
+/// version taken, or None when the running one is the latest or the latest was `refused` here.
+pub fn take(program: &Path, running: &str, refused: Option<&str>, from: &str) -> Result<Option<String>, String> {
     let answer: serde_json::Value = serde_json::from_slice(&fetch(from, None)?).map_err(|e| format!("the release list: {e}"))?;
     let tag = answer["tag_name"].as_str().ok_or("the release has no tag")?;
     if !newer(tag, running) {
         return Ok(None);
     }
     let offered = tag.trim_start_matches('v').to_string();
+    if refused == Some(offered.as_str()) {
+        return Ok(None);
+    }
     let link = |name: &str| {
         answer["assets"].as_array().and_then(|assets| assets.iter().find(|asset| asset["name"] == name)).and_then(|asset| asset["browser_download_url"].as_str()).map(str::to_string)
     };
@@ -99,10 +135,12 @@ pub fn take(program: &Path, running: &str, from: &str) -> Result<Option<String>,
         if said != format!("labdeck {offered}") {
             return Err(format!("the new program says '{said}', not labdeck {offered}"));
         }
+        std::fs::copy(program, previous(program)).map_err(|e| format!("cannot keep the program that runs now: {e}"))?;
         std::fs::rename(&fresh, program).map_err(|e| format!("cannot replace {}: {e}", program.display()))
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&fresh);
+        let _ = std::fs::remove_file(previous(program));
     }
     result.map(|()| Some(offered))
 }

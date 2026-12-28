@@ -346,3 +346,90 @@ async fn a_killed_server_leaves_no_tmux_clients_behind() {
         assert!(wait_gone(pid, Duration::from_secs(3)).await, "tmux client {pid} is still there");
     }
 }
+
+/// A supervisor that runs an installed copy of labdeck and finds release 99.0.0 there, whose
+/// program is `body`.
+fn supervise_with_release(tmux: &TestTmux, body: &str, within: &str) -> (Run, PathBuf) {
+    use labdeck::update::ASSET;
+    use sha2::Digest;
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, site) = (dir.path().join("bin"), dir.path().join("site"));
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(&site).unwrap();
+    // Outside a build folder labdeck would look for Sunlight's releases too.
+    std::fs::create_dir_all(dir.path().join(".config/labdeck")).unwrap();
+    std::fs::write(dir.path().join(".config/labdeck/config.toml"), "sunlight = false\n").unwrap();
+    let program = bin.join("labdeck");
+    std::fs::copy(BIN, &program).unwrap();
+    std::fs::write(site.join(ASSET), body.replace("{BIN}", BIN)).unwrap();
+    let sum = hex::encode(sha2::Sha256::digest(std::fs::read(site.join(ASSET)).unwrap()));
+    std::fs::write(site.join(format!("{ASSET}.sha256")), sum).unwrap();
+    let link = |name: String| json!({"name": name, "browser_download_url": format!("file://{}/{name}", site.display())});
+    let list = json!({"tag_name": "v99.0.0", "assets": [link(ASSET.into()), link(format!("{ASSET}.sha256"))]});
+    std::fs::write(site.join("latest.json"), list.to_string()).unwrap();
+    let port = free_port();
+    let child = Command::new(&program)
+        .args(["supervise", "--port", &port.to_string(), "--tmux-socket", &tmux.socket])
+        .arg("--tmux").arg(common::tmux_bin())
+        .arg("--state-dir").arg(dir.path().join("state"))
+        .arg("--claude-dir").arg(dir.path().join("claude"))
+        .arg("--proc-dir").arg(dir.path().join("proc"))
+        .arg("--log-file").arg(dir.path().join("labdeck.log"))
+        .env("HOME", dir.path())
+        .env_remove("SUNLIGHT_SITE")
+        .env("LABDECK_UPDATE_URL", format!("file://{}/latest.json", site.display()))
+        .env("LABDECK_UPDATE_AFTER", "1")
+        .env("LABDECK_UPDATE_WITHIN", within)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    (Run { dir, port, child }, program)
+}
+
+async fn wait_log(run: &Run, text: &str) -> String {
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let log = std::fs::read_to_string(run.log()).unwrap_or_default();
+        if log.contains(text) {
+            return log;
+        }
+        assert!(Instant::now() < until, "no '{text}' in {log}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_release_that_does_not_come_up_gives_way_to_the_version_before() {
+    // One ends at once, the other stays and never answers.
+    for (serve, why) in [("exit 3", "it ended"), ("exec sleep 60", "did not answer within 6 seconds")] {
+        let tmux = TestTmux::start();
+        let body = format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo labdeck 99.0.0; exit; }}\n{serve}\n");
+        let (mut run, program) = supervise_with_release(&tmux, &body, "6");
+        let log = wait_log(&run, "the previous version is back").await;
+        assert!(log.contains("took release 99.0.0") && log.contains(why), "{log}");
+        assert!(wait_healthy(&run, Duration::from_secs(10)).await, "the old one is not back: {log}");
+        assert!(run.child.try_wait().unwrap().is_none(), "the supervisor ended");
+        assert_eq!(std::fs::read(&program).unwrap(), std::fs::read(BIN).unwrap());
+        assert_eq!(std::fs::read_dir(program.parent().unwrap()).unwrap().count(), 1);
+        assert_eq!(labdeck::update::refused(&run.state()).as_deref(), Some("99.0.0"));
+    }
+}
+
+#[tokio::test]
+async fn a_release_that_answers_takes_over_the_supervisor() {
+    let tmux = TestTmux::start();
+    // The real server under another version; as a supervisor it only says that it was started.
+    let body = "#!/bin/sh\ncase \"$1\" in\n--version) echo labdeck 99.0.0;;\nsupervise) touch \"$HOME/over\"; exec sleep 60;;\n*) exec {BIN} \"$@\";;\nesac\n";
+    let (mut run, program) = supervise_with_release(&tmux, body, "25");
+    let log = wait_log(&run, "handing over to it").await;
+    assert!(!log.contains("previous version is back"), "{log}");
+    let until = Instant::now() + Duration::from_secs(5);
+    while !run.dir.path().join("over").exists() {
+        assert!(Instant::now() < until, "the new supervisor was not started");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(run.child.try_wait().unwrap().is_none(), "it runs in the same process");
+    assert_eq!(std::fs::read_dir(program.parent().unwrap()).unwrap().count(), 1, "the old program is not kept");
+    assert_eq!(labdeck::update::refused(&run.state()), None);
+}

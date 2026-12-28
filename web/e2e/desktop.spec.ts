@@ -1781,3 +1781,22 @@ test("a window that fills the screen is whole among all windows, and covers no o
   expect(first.right).toBeLessThanOrEqual(second.left);
   expect(first.bottom).toBeLessThanOrEqual(third.top);
 });
+
+test("what leads to another application opens beside the window it was pressed in", async ({ lab, signedIn: page }) => {
+  await desktop(lab, page, "/s/main?view=term");
+  const terminal = win(page, "main");
+  await expect(terminal.locator(".term-host[data-renderer]")).toBeVisible();
+  await terminal.locator(".term-host").evaluate((host) => ((host as HTMLElement & { kept?: boolean }).kept = true));
+  await terminal.getByRole("button", { name: "세션 메뉴" }).click();
+  await page.getByRole("button", { name: "이 pane의 폴더 열기" }).click();
+  await expect(windows(page)).toHaveCount(2);
+  await expect(win(page, /파일/)).toHaveAttribute("data-front", "true");
+  await shut(page);
+  await expect(windows(page)).toHaveCount(1);
+  // The terminal is the one it was, and its menu is closed.
+  expect(await terminal.locator(".term-host").evaluate((host) => (host as HTMLElement & { kept?: boolean }).kept)).toBe(true);
+  await expect(page.getByRole("button", { name: "이 pane의 폴더 열기" })).toHaveCount(0);
+  // Within an application a window still goes from place to place.
+  await terminal.getByRole("link", { name: "세션 목록" }).click();
+  await expect(windows(page)).toHaveCount(1);
+});

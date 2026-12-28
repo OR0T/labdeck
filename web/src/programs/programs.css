@@ -281,6 +281,20 @@
 .ws [hidden] {
   display: none !important;
 }
+.ws .tool-bar {
+  container: workspace-bar / inline-size;
+}
+.ws .tool-bar h1 {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container workspace-bar (max-width: 640px) {
+  .ws-word {
+    display: none;
+  }
+}
 .ws .tool-main {
   padding: 0;
   overflow: hidden;
@@ -424,6 +438,19 @@
 .ws-ended p {
   margin: 0;
 }
+.ws-agent .ws-ended {
+  max-height: 50%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.dialog:has(.ws-agent-actions) {
+  max-height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ws-agent-actions {
+  flex-wrap: wrap;
+}
 .ws-starters {
   display: flex;
   flex-wrap: wrap;
@@ -526,9 +553,6 @@
   margin: 0;
 }
 @media (max-width: 640px) {
-  .ws-word {
-    display: none;
-  }
   .prog-row-stack {
     flex-direction: column;
     align-items: stretch;

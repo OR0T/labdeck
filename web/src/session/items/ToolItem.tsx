@@ -1,7 +1,7 @@
 import { memo, useState } from "react";
-import { Link } from "react-router-dom";
 import { keyed, type Item } from "../../api";
-import { baseName, contentUrl, isImageName, viewUrl } from "../../files/format";
+import { baseName, contentUrl, isImageName } from "../../files/format";
+import { useLook } from "../../files/look";
 import { download } from "../../files/open";
 import { strings } from "../../strings";
 import { DiffView } from "./DiffView";
@@ -76,20 +76,21 @@ export const ToolItem = memo(function ToolItem({ item }: { item: Tool }) {
   );
 });
 
-/** A file handed over: a picture is shown, and any file opens in labdeck or is downloaded. */
+/** A file handed over: a picture is shown, and any file is looked at over the talk or downloaded. */
 function HandedFile({ path }: { path: string }) {
+  const [look, looking] = useLook();
   const [state, setState] = useState<"there" | "unseen" | "failed">("there");
   return (
     <>
       {isImageName(path) && state === "there" && (
-        <Link className="handed-picture" to={viewUrl(path)} tabIndex={-1} aria-hidden="true">
+        <button type="button" className="handed-picture" onClick={() => look(path)} tabIndex={-1} aria-hidden="true">
           <img src={keyed(contentUrl(path))} alt="" loading="lazy" onError={() => setState("unseen")} />
-        </Link>
+        </button>
       )}
       <div className="artifact">
-        <Link className="artifact-name ellipsis" to={viewUrl(path)} title={path}>
+        <button type="button" className="artifact-name ellipsis" onClick={() => look(path)} title={path}>
           {baseName(path)}
-        </Link>
+        </button>
         <button type="button" className="artifact-open" onClick={() => void download(path).catch(() => setState("failed"))}>
           {t.handedDownload}
         </button>
@@ -99,6 +100,7 @@ function HandedFile({ path }: { path: string }) {
           {t.handedGone}
         </p>
       )}
+      {looking}
     </>
   );
 }

@@ -1,6 +1,6 @@
 // Claude Code names a file it hands over on a line of its own in the terminal:
 //   › [image] /home/me/plot.png (1.6MB)
-// That path is a link there, which opens the file in labdeck.
+// That path is a link there, which shows the file over the terminal.
 
 import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
 

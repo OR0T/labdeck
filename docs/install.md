@@ -52,6 +52,7 @@ An installed server checks this repository's releases for updates on its own:
 1. One minute after starting, and every 6 hours after that, the supervisor checks GitHub for the latest release.
 2. When a newer release exists, it downloads the static x86-64 Linux binary, verifies its SHA-256 checksum, and checks that the binary runs on this machine.
 3. It replaces `~/.local/bin/labdeck` and restarts the server. Terminals live in tmux and keep running, and open browser pages reconnect.
+4. The new version has to answer within a minute. If it ends or stays silent, the supervisor puts the previous version back, starts it, and does not take that release again. The page says so, and the next release is tried as usual.
 
 Update activity is logged under `~/.local/state/labdeck/labdeck.log` on lines starting with `supervise:`.
 

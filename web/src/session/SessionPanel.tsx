@@ -267,7 +267,14 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
         <ActionSheet label={t.menu} onClose={close}>
           <div className="sheet-title">{session.name}</div>
           <button onClick={newWindow}>{t.newWindow}</button>
-          <button onClick={() => navigate(folderUrl(pane.path))}>{t.openFolder}</button>
+          <button
+            onClick={() => {
+              setAsking(null);
+              navigate(folderUrl(pane.path));
+            }}
+          >
+            {t.openFolder}
+          </button>
           {onOpenBeside && (
             <button
               onClick={() => {

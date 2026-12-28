@@ -1,6 +1,6 @@
 import { warm } from "../reviews/warm";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { MemoryRouter, Routes, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation } from "react-router-dom";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createPath, MemoryRouter, parsePath, Routes, UNSAFE_LocationContext, UNSAFE_NavigationContext, UNSAFE_RouteContext, useLocation, type To } from "react-router-dom";
 import { api, keyed } from "../api";
 import { useEvents } from "../events-context";
 import { fileSize } from "../files/format";
@@ -65,7 +65,7 @@ const shown = (code: string) => `⌃⌥${code.startsWith("Key") ? code.slice(3) 
 const iconOf = (app: App) => document.querySelector(`.dock [data-dock="${app}"]`);
 
 /** A router of the window's own, so each window is at a place of its own. */
-function Place({ path, onPath, children }: { path: string; onPath: (path: string) => void; children: ReactNode }) {
+function Place({ path, onPath, onOther, children }: { path: string; onPath: (path: string) => void; onOther: (path: string) => void; children: ReactNode }) {
   const start = useRef(path);
   return (
     // The page's own router is around the desktop; a window starts over inside it.
@@ -73,11 +73,30 @@ function Place({ path, onPath, children }: { path: string; onPath: (path: string
       <UNSAFE_RouteContext.Provider value={{ outlet: null, matches: [], isDataRoute: false }}>
         <MemoryRouter initialEntries={[start.current]}>
           <Told onPath={onPath} />
-          {children}
+          <Stays onOther={onOther}>{children}</Stays>
         </MemoryRouter>
       </UNSAFE_RouteContext.Provider>
     </UNSAFE_LocationContext.Provider>
   );
+}
+
+/** A window stays with its application: what leads to another one opens beside it, so that what was
+ *  being done is still there. */
+function Stays({ onOther, children }: { onOther: (path: string) => void; children: ReactNode }) {
+  const router = useContext(UNSAFE_NavigationContext);
+  const { pathname, search } = useLocation();
+  const app = appOf(pathname + search);
+  const other = useRef(onOther);
+  other.current = onOther;
+  const own = useMemo(() => {
+    const push = (to: To, ...rest: unknown[]) => {
+      const path = createPath(typeof to === "string" ? parsePath(to) : to);
+      if (appOf(path) !== app) other.current(path);
+      else (router.navigator.push as (to: To, ...rest: unknown[]) => void)(to, ...rest);
+    };
+    return { ...router, navigator: { ...router.navigator, push } };
+  }, [router, app]);
+  return <UNSAFE_NavigationContext.Provider value={own}>{children}</UNSAFE_NavigationContext.Provider>;
 }
 
 function Told({ onPath }: { onPath: (path: string) => void }) {
@@ -763,7 +782,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const show = (path: string) =>
     area &&
     change((now) => {
-      const there = desk.last(now.windows, (win) => win.path === path);
+      // A session is shown by its window whichever way that shows it.
+      const there = desk.last(now.windows, (win) => win.path === path) ?? (path.startsWith("/s/") ? desk.last(now.windows, (win) => win.path.split("?")[0] === path) : undefined);
       return there ? desk.front(now, there.id) : desk.open(now, path, area);
     });
   const closeSearch = useCallback(() => setSearching(false), []);
@@ -1012,7 +1032,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
                 showAll(false);
                 change((now) => desk.front(now, win.id));
               }}>
-                <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))}>
+                <Place path={win.path} onPath={(path) => change((now) => desk.moved(now, win.id, path))} onOther={show}>
                   <Routes>{screenRoutes(onSignedOut)}</Routes>
                 </Place>
               </Frame>

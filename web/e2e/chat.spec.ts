@@ -171,11 +171,31 @@ test("the sign shows while Claude works, leaves a reader where they are, and can
   await open(lab, page);
   await list(page).evaluate((el) => (el.scrollTop -= 900));
   await expect(page.getByRole("button", { name: "최신으로" })).toBeVisible();
-  const at = await list(page).evaluate((el) => el.scrollTop);
+  // Measuring newly mounted rows above the reader can adjust scrollTop without
+  // moving the text. Let that layout settle before starting the next turn.
+  await list(page).evaluate(async (el) => {
+    await document.fonts.ready;
+    let still = 0;
+    while (still < 2) {
+      const { scrollHeight, scrollTop } = el;
+      await new Promise(requestAnimationFrame);
+      still = el.scrollHeight === scrollHeight && el.scrollTop === scrollTop ? still + 1 : 0;
+    }
+  });
+  const position = () => list(page).evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const first = Array.from(el.querySelectorAll('[data-testid="item"]')).find((row) => row.getBoundingClientRect().bottom > top);
+    if (!first) throw new Error("No message in view");
+    return { scroll: el.scrollTop, text: first.textContent, y: first.getBoundingClientRect().top };
+  });
+  const at = await position();
   lab.claude("main:0.0", { status: "busy" });
   append(transcript, say.user("다음 일"));
   await expect(sign(page)).toHaveCount(1, { timeout: 15_000 });
-  expect(Math.abs((await list(page).evaluate((el) => el.scrollTop)) - at)).toBeLessThan(2);
+  const after = await position();
+  expect(after.text).toBe(at.text);
+  expect(Math.abs(after.y - at.y)).toBeLessThan(2);
+  expect(Math.abs(after.scroll - at.scroll)).toBeLessThan(2);
   await page.getByRole("button", { name: "최신으로" }).click();
   await expect.poll(() => fromBottom(page)).toBeLessThan(4);
   const dot = sign(page).locator("i").first();
@@ -215,6 +235,30 @@ for (const taken of [true, false]) {
     await expect.poll(() => fromBottom(page)).toBeLessThan(4);
   });
 }
+
+test("a jump to the end still holds when an earlier page arrives", async ({ lab, signedIn: page }) => {
+  idle(lab, 80);
+  await open(lab, page);
+  const last = page.getByText("답변 79 입니다.");
+  await expect(last).toBeInViewport();
+
+  const held: Route[] = [];
+  await page.route("**/conversation?before=*", (route) => void held.push(route), { times: 1 });
+  const size = await list(page).evaluate((el) => {
+    el.scrollTop = 0;
+    return el.scrollHeight;
+  });
+  await expect.poll(() => held.length).toBe(1);
+  const jump = page.getByRole("button", { name: "최신으로" });
+  await jump.click();
+  await held[0].continue();
+
+  // Wait for the page of 50 rows to land before checking where we ended up.
+  await expect.poll(() => list(page).evaluate((el) => el.scrollHeight)).toBeGreaterThan(size + 1000);
+  await expect(last).toBeInViewport();
+  await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+  await expect(jump).toBeHidden();
+});
 
 /** What can be scrolled around the list: the page, or anything between it and the list. */
 const scrollsAround = (page: Page) =>
@@ -284,7 +328,7 @@ function handOver(lab: Lab): string {
   return path;
 }
 
-test("a file handed over is shown in the talk, downloaded and opened in labdeck", async ({ lab, signedIn: page, browserName }) => {
+test("a file handed over is shown in the talk, downloaded, and looked at over it", async ({ lab, signedIn: page, browserName }) => {
   handOver(lab);
   await open(lab, page);
   await expect(page.getByText("그림을 드립니다")).toBeVisible();
@@ -295,11 +339,17 @@ test("a file handed over is shown in the talk, downloaded and opened in labdeck"
     await page.getByRole("button", { name: "내려받기" }).click();
     expect((await coming).suggestedFilename().normalize("NFC")).toBe("그림 하나.png");
   }
-  await page.getByRole("link", { name: "그림 하나.png" }).click();
-  await expect(page).toHaveURL(/\/files\/view\?path=/);
+  const at = page.url();
+  await page.getByRole("button", { name: "그림 하나.png" }).click();
+  const look = page.getByRole("dialog", { name: /그림 하나\.png/ });
+  await expect(look.locator("img")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(look).toHaveCount(0);
+  expect(page.url()).toBe(at);
+  await expect(page.getByText("그림을 드립니다")).toBeVisible();
 });
 
-test("the line of a file handed over opens the file from the terminal", async ({ lab, signedIn: page }) => {
+test("the line of a file handed over shows the file over the terminal, which goes on", async ({ lab, signedIn: page }) => {
   const path = handOver(lab);
   lab.tmux("send-keys", "-t", "main:0.0", "C-c", "");
   // A short name for the line to fit a phone's width.
@@ -308,7 +358,8 @@ test("the line of a file handed over opens the file from the terminal", async ({
   try {
     lab.tmux("send-keys", "-t", "main:0.0", `clear; printf '› [image] ${short} (1.6MB)\\n'`, "Enter");
     await page.goto(`${lab.url}/s/main?view=term`);
-    const host = page.locator(".term-host");
+    const host = page.locator(".term-host[data-renderer]");
+    await expect(host).toBeVisible();
     const rows = () => host.evaluate((element) => (element as HTMLElement & { labdeckView(): { rows: string[] } }).labdeckView().rows);
     await expect.poll(async () => (await rows()).some((row) => row.startsWith("› [image]"))).toBe(true);
     const at = (await rows()).findIndex((row) => row.startsWith("› [image]"));
@@ -317,8 +368,22 @@ test("the line of a file handed over opens the file from the terminal", async ({
     const [x, y] = [screen.x + (screen.width * 14.5) / cols, screen.y + (screen.height * (at + 0.5)) / (await rows()).length];
     await page.mouse.move(x, y - 40);
     await page.mouse.move(x, y);
+    const url = page.url();
     await page.mouse.click(x, y);
-    await expect(page).toHaveURL(new RegExp(`/files/view\\?path=%2Ftmp%2F${process.pid}\\.png`));
+    const look = page.getByRole("dialog", { name: new RegExp(`${process.pid}\\.png`) });
+    await expect(look.locator("img")).toBeVisible();
+    await expect(look.getByRole("button", { name: "내려받기" })).toBeVisible();
+    // What is typed meanwhile is not for the terminal behind it.
+    await page.keyboard.type("behind");
+    await look.getByRole("button", { name: "빠른 보기 닫기" }).click();
+    await expect(look).toHaveCount(0);
+    expect(page.url()).toBe(url);
+    await expect(host).toBeVisible();
+    if (await page.evaluate(() => matchMedia("(pointer: fine)").matches)) {
+      await page.keyboard.type("echo again");
+      await expect.poll(() => lab.screen("main:0.0")).toContain("echo again");
+    }
+    expect(lab.screen("main:0.0")).not.toContain("behind");
   } finally {
     unlinkSync(short);
   }

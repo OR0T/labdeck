@@ -167,7 +167,7 @@ fn main() -> ExitCode {
         Command::Config(args) => args.config().map(|config| print_config(&config)),
         Command::Supervise { serve, log_file } => serve.config().and_then(|config| {
             check_tmux(&config)?;
-            labdeck::supervise::run(serve.to_args(), &config.state_dir, &log_file.unwrap_or_else(config::default_log_file), config.update)
+            labdeck::supervise::run(serve.to_args(), &config.state_dir, config.port, &log_file.unwrap_or_else(config::default_log_file), config.update)
         }),
         Command::Stop { state_dir } => {
             let stopped = labdeck::supervise::stop(&state_dir.unwrap_or_else(config::default_state_dir));

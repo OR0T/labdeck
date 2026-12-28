@@ -107,6 +107,11 @@ async fn state(State(state): State<AppState>, headers: HeaderMap, method: Method
     if let Some(port) = held {
         answer["ipv6_held"] = json!(port);
     }
+    // Not once this program is that version or a later one, however it was installed.
+    let running = env!("CARGO_PKG_VERSION");
+    if let Some(version) = crate::update::refused(&state.config.state_dir).filter(|version| crate::update::newer(version, running)) {
+        answer["update_refused"] = json!({"version": version, "running": running});
+    }
     Ok(Json(answer))
 }
 
