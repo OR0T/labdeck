@@ -152,11 +152,31 @@ test("the sign shows while Claude works, leaves a reader where they are, and can
   await open(lab, page);
   await list(page).evaluate((el) => (el.scrollTop -= 900));
   await expect(page.getByRole("button", { name: "최신으로" })).toBeVisible();
-  const at = await list(page).evaluate((el) => el.scrollTop);
+  // Measuring newly mounted rows above the reader can adjust scrollTop without
+  // moving the text. Let that layout settle before starting the next turn.
+  await list(page).evaluate(async (el) => {
+    await document.fonts.ready;
+    let still = 0;
+    while (still < 2) {
+      const { scrollHeight, scrollTop } = el;
+      await new Promise(requestAnimationFrame);
+      still = el.scrollHeight === scrollHeight && el.scrollTop === scrollTop ? still + 1 : 0;
+    }
+  });
+  const position = () => list(page).evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const first = Array.from(el.querySelectorAll('[data-testid="item"]')).find((row) => row.getBoundingClientRect().bottom > top);
+    if (!first) throw new Error("No message in view");
+    return { scroll: el.scrollTop, text: first.textContent, y: first.getBoundingClientRect().top };
+  });
+  const at = await position();
   lab.claude("main:0.0", { status: "busy" });
   append(transcript, say.user("다음 일"));
   await expect(sign(page)).toHaveCount(1, { timeout: 15_000 });
-  expect(Math.abs((await list(page).evaluate((el) => el.scrollTop)) - at)).toBeLessThan(2);
+  const after = await position();
+  expect(after.text).toBe(at.text);
+  expect(Math.abs(after.y - at.y)).toBeLessThan(2);
+  expect(Math.abs(after.scroll - at.scroll)).toBeLessThan(2);
   await page.getByRole("button", { name: "최신으로" }).click();
   await expect.poll(() => fromBottom(page)).toBeLessThan(4);
   const dot = sign(page).locator("i").first();
