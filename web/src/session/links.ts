@@ -21,6 +21,8 @@ export interface Named {
 
 /** How long an answer about a name holds: a file may come or go. */
 const HOLD_MS = 10_000;
+/** Farther than this between press and release is a drag, in pixels. */
+const MOVED = 4;
 const MOST = 32;
 
 /** What a line names that may be a file or an address. */
@@ -88,7 +90,21 @@ export class Links implements ILinkProvider {
     private open: { file(path: string): void; address(url: string): void },
   ) {}
 
+  /** Where the button went down. */
+  private pressed: { x: number; y: number } | null = null;
+  private watched: HTMLElement | undefined;
+
+  /** A plain click, and not the end of a drag that marks a part of the text. */
+  private clicked(e: MouseEvent): boolean {
+    const from = this.pressed;
+    return !e.button && !this.term.hasSelection() && !(from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > MOVED);
+  }
+
   provideLinks(y: number, tell: (links: ILink[] | undefined) => void) {
+    if (this.watched !== this.term.element) {
+      this.watched = this.term.element;
+      this.watched?.addEventListener("mousedown", (e) => (this.pressed = { x: e.clientX, y: e.clientY }), { capture: true });
+    }
     const handed = this.handed(y - 1);
     if (handed) return tell([handed]);
     const { text, cells } = written(this.term, y - 1);
@@ -99,7 +115,7 @@ export class Links implements ILinkProvider {
       const [start, end] = [cells[one.from], cells[one.to - 1]];
       if (y < start.y || y > end.y) continue;
       const range = { start: { x: start.x, y: start.y }, end: { x: end.x + end.wide - 1, y: end.y } };
-      links.push(one.kind === "address" ? { text: one.text, range, activate: () => this.open.address(one.text) } : this.file([one.text], range));
+      links.push(one.kind === "address" ? { text: one.text, range, activate: (e) => this.clicked(e) && this.open.address(one.text) } : this.file([one.text], range));
     }
     tell(links.length ? links : undefined);
   }
@@ -132,7 +148,7 @@ export class Links implements ILinkProvider {
       text: names[0],
       range,
       decorations: { underline: false, pointerCursor: false },
-      activate: () => void file.then((found) => found && this.open.file(found.path)),
+      activate: (e) => void (this.clicked(e) && file.then((found) => found && this.open.file(found.path))),
       hover: () => {
         over = true;
         // The emulator takes a change of these only for the link the mouse is on, once it has it.

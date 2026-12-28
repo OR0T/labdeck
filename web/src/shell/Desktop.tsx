@@ -637,6 +637,8 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
   const unsaved = useRef<Desk | null>(null);
   /** On its way to the server; leaving the page stops it. */
   const sending = useRef<Desk | null>(null);
+  /** The last one sent: an older one that failed must not go over it. */
+  const newest = useRef<Desk | null>(null);
   useEffect(() => {
     writePref("desk", state);
     if (!loaded) return;
@@ -654,6 +656,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     if (!now) return;
     unsaved.current = null;
     sending.current = now;
+    newest.current = now;
     if (leaving) keepLeft(now);
     const over = () => {
       if (sending.current === now) sending.current = null;
@@ -661,7 +664,7 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
     api.put("/api/desk", { desk: now }, leaving).then(over, (error: unknown) => {
       over();
       // Tried again while the server is not there, unless a later state is on its way already.
-      if (leaving || unsaved.current || !(error instanceof ApiError) || error.status !== 0) return;
+      if (leaving || unsaved.current || newest.current !== now || !(error instanceof ApiError) || error.status !== 0) return;
       unsaved.current = now;
       setTimeout(() => save(false), SAVE_AGAIN_MS);
     });

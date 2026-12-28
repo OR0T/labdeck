@@ -13,7 +13,7 @@ const components: Components = {
   // A link in an answer must never replace the app or get a handle on its window. One to a file is
   // no address of the web.
   a: ({ node: _node, ...props }) =>
-    /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(props.href ?? "") ? <a {...props} target="_blank" rel="noopener noreferrer" /> : <FileName file={fileOf(props.href) || fileIn(String(props.children))}>{props.children}</FileName>,
+    /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(props.href ?? "") ? <a {...props} target="_blank" rel="noopener noreferrer" /> : <FileName file={fileOf(props.href) || fileIn(String(props.children))}><InBlock.Provider value={true}>{props.children}</InBlock.Provider></FileName>,
   code: ({ node: _node, ...props }) => <Code {...props} />,
   // Wide tables scroll inside themselves instead of widening the page.
   table: ({ node: _node, ...props }) => (
