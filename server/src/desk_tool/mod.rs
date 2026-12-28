@@ -313,6 +313,7 @@ struct Shared {
 /// first touch after a restart must come later than this.
 pub fn serve(workspace: Workspace, hands: Arc<dyn Hands>) -> std::io::Result<Running> {
     let _ = act::release(&workspace);
+    prompt::forget_left(&workspace);
     let socket = Workspace::socket(&workspace.folder);
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket)?;
@@ -386,6 +387,7 @@ impl Drop for Running {
             let _ = std::fs::remove_file(&self.socket);
         }
         drop(lock(&self.shared.turn));
+        prompt::forget(&self.shared.workspace, &mut lock(&self.shared.terminal));
         lock(&self.shared.clip).take();
     }
 }

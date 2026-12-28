@@ -969,6 +969,28 @@ fn lines_for_the_prompt() {
 }
 
 #[test]
+fn a_long_output_is_whole_after_labdeck_was_started_again_while_a_line_ran() {
+    let Some(mut desk) = desk() else { return };
+    let raw = |desk: &Desk| std::fs::read_dir(desk.path("output")).unwrap().flatten().filter(|file| file.path().extension().is_some_and(|kind| kind == "raw")).count();
+    let long = |desk: &Desk| {
+        std::thread::sleep(Duration::from_millis(1500));
+        desk.done(json!({"do": "shell"}));
+        let text = desk.done(json!({"do": "run", "line": "seq 5000"}));
+        assert!(text.starts_with("1\n2\n") && text.contains("[5000 lines, all in "), "{text}");
+        assert_eq!(raw(desk), 0, "the terminal is written down no longer");
+    };
+    desk.done(json!({"do": "run", "line": "sleep 1", "no_wait": true}));
+    desk.serve();
+    long(&desk);
+    // Killed, labdeck leaves the terminal being written down.
+    let left = desk.path("output/7.raw");
+    std::fs::write(&left, "").unwrap();
+    desk.tmux.run(&["pipe-pane", "-t", &desk.workspace.pane, &format!("exec cat >> '{}'", left.display())]);
+    desk.serve();
+    long(&desk);
+}
+
+#[test]
 fn the_mcp_server_gives_pictures_and_ends_a_call_that_is_called_off() {
     let Some(mut desk) = desk() else { return };
     desk.logger("one", "400x230+50+60");
