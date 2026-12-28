@@ -3,19 +3,22 @@
 The app opens the server's page in WebView2 through Windows OpenSSH.
 It uses the same server and web client as the [Mac app](README.md).
 
-## Try a build
+## Install and connect
 
 1. Use a Windows x64 machine with WebView2 Runtime and the Windows OpenSSH
    Client optional feature. Check that `ssh -V` works in PowerShell.
 2. Set up the host in `%USERPROFILE%\.ssh\config` or use `user@host`.
    Connect once in a terminal, checking the server's host key. Check that
-   `ssh -o BatchMode=yes <host> exit` works without a prompt. For a protected
+   `ssh -o BatchMode=yes -o ClearAllForwardings=yes my-lab exit` works without
+   a prompt, replacing `my-lab` with your SSH host. For a protected
    key, load it in ssh-agent. The connection config stores the host and remote
    port. The walkthrough remembers only that it was shown.
-3. Download the **labdeck-windows-x64-test** artifact from a successful
-   **Desktop apps** run for the commit you want to test. Extract the ZIP and
-   run the NSIS setup executable. It installs for the current user. Test
-   builds have no Authenticode signature and may trigger SmartScreen.
+3. Open [labdeck Releases](https://github.com/OR0T/labdeck/releases) and
+   download `labdeck_<version>_x64-setup.exe` from the newest release that
+   includes it. SmartScreen may warn about installers without an Authenticode
+   signature. Compare the SHA-256 hash from PowerShell's `Get-FileHash` with
+   the `.exe.sha256` file on that release before running the installer.
+   It installs for your Windows account.
 4. If PowerShell uses `ssh my-lab`, select or enter just `my-lab` in
    **SSH 호스트**. The server port is labdeck's port (default **8770**).
    Set any custom SSH port in the alias's `Port` entry. Enter in either field
@@ -44,6 +47,12 @@ loopback address, it tries another port. A different port is a different web
 origin, so another login may be necessary. If SSH binds IPv4 only, the app
 retries with its own dual-stack listener. Check for a conflicting
 `LocalForward` in your SSH config if the app cannot verify its listeners.
+
+## Updates
+
+Use **도움말 → 업데이트 확인…** to check for an update. When the menu shows
+the version to install, save your work and choose that item to close the app
+and run the installer. The Linux server has its own [update settings](../docs/install.md#server).
 
 ## First launch and local UI checks
 
@@ -95,10 +104,11 @@ npm.cmd run tauri -- build --bundles nsis -- --locked
 Find the installer in `src-tauri/target/release/bundle/nsis/`. The first build
 needs network access for dependencies and NSIS. No signing key is needed.
 The Windows configuration uses `dev.labdeck.windows` for persistent data
-and a separate `latest-windows.json` on official releases. Until the
-maintainer publishes the signed Windows update, use a new installer to
-upgrade. A background check can download an update. Only the **도움말**
-install action closes the app and starts the verified installer.
+and a separate `latest-windows.json` on official releases. The app verifies
+the update signature before offering to install it.
+
+To test a specific commit, download the **labdeck-windows-x64-test** artifact
+from its successful **Desktop apps** run. Extract the ZIP to find the NSIS installer.
 
 ## Check with a server
 

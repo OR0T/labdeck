@@ -34,7 +34,9 @@ screens 600 px or wider each tool opens as a window on a desktop with a Dock and
 
 ## Quick start
 
-Requires Linux and tmux 3.2+ on the server, plus stable Rust and Node.js 22 to build.
+The [Windows x64 app](#windows-app) can install and start labdeck on an x86-64 Linux server.
+
+To build the server yourself, use Linux with tmux 3.2+, stable Rust and Node.js 22.
 
 1. Build, install, and start under the supervisor (`--cron` starts again after reboots):
 
@@ -58,6 +60,13 @@ Requires Linux and tmux 3.2+ on the server, plus stable Rust and Node.js 22 to b
 
 Installed servers check GitHub releases every 6 hours and update automatically. See
 [Install and update](docs/install.md) for options, CLI commands, and update settings.
+
+## Windows app
+
+Download `labdeck_<version>_x64-setup.exe` from [Releases](https://github.com/OR0T/labdeck/releases).
+Choose your SSH host, then **서버 확인** to check your account. If labdeck is missing,
+choose **설치하고 실행**. The app manages the SSH tunnel. See the
+[Windows guide](mac/WINDOWS.md) for SSH setup, first sign-in and updates.
 
 ## Mac app
 
@@ -89,7 +98,7 @@ Full guides live in [docs/](docs/README.md):
 
 | Guide | Topics |
 |---|---|
-| [Install and update](docs/install.md) | Requirements, `install.sh` flags, CLI commands, auto-updates, Mac app |
+| [Install and update](docs/install.md) | Requirements, `install.sh` flags, CLI commands, auto-updates, Windows and Mac apps |
 | [Settings](docs/settings.md) | `config.toml`, environment variables, precedence, paths |
 | [Access and security](docs/access.md) | Signing in, devices, Tailscale, Cloudflare tunnels, TOTP, tool ports and tunnels |
 | [Terminals and tmux](docs/terminals.md) | Session tabs, Claude Code chat, pane resizing, prefix keys |
