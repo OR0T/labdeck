@@ -184,10 +184,14 @@ async fn submit(state: &AppState, pane: &PaneId, body: &Message) -> Result<(), A
     // Claude Code takes a moment to absorb a paste; an Enter sent with it can be swallowed.
     tokio::time::sleep(Duration::from_millis(150)).await;
     // A prompt that came up meanwhile would take the Enter as a yes.
-    let current = agent(state, pane).await?;
-    body.target.check(&current)?;
-    if current.located.session_id != original.located.session_id || current.located.process_id != original.located.process_id
-        || asks(state, pane, &current).await? {
+    // Claude Code may go on with another session here, after a /clear sent just before this.
+    let mut replaced = false;
+    if original.kind() == "codex" {
+        let current = agent(state, pane).await?;
+        body.target.check(&current)?;
+        replaced = current.located.process_id != original.located.process_id;
+    }
+    if replaced || asks(state, pane, &original).await? {
         return Err(ApiError::conflict("needs_terminal", "보내는 사이에 화면이 바뀌어 중단했습니다. 글이 터미널의 입력칸에 남아 있을 수 있습니다."));
     }
     ops::send_key(&state.tmux, pane, "Enter").await.map_err(tmux_error)

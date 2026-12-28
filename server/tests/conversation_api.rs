@@ -649,6 +649,35 @@ async fn a_message_is_submitted_though_the_terminal_is_scrolled_back() {
     assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), "scrolled back\n");
 }
 
+/// Goes on with another session while a message is being pasted, as after a `/clear` sent just before it.
+const CLEARED_MEANWHILE: &str = r#"
+import os, sys, tty
+tty.setraw(0)
+sys.stdout.write("\x1b[?2004hready\r\n"); sys.stdout.flush()
+while True:
+    got = os.read(0, 65536)
+    with open(sys.argv[1], "ab") as out: out.write(got)
+    if b"\x1b[201~" in got:
+        with open(sys.argv[2]) as was: text = was.read()
+        with open(sys.argv[2], "w") as now: now.write(text.replace("sess-4242", "sess-next"))
+"#;
+
+#[tokio::test]
+async fn a_message_is_submitted_though_claude_goes_on_with_another_session_meanwhile() {
+    let w = world().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (script, log) = (dir.path().join("cleared.py"), dir.path().join("keys"));
+    std::fs::write(&script, CLEARED_MEANWHILE).unwrap();
+    let session = w.app.claude_dir.path().join("sessions/4242.json");
+    let (pane, pane_pid) = w.pane("c", &format!("python3 {} {} {}", script.display(), log.display(), session.display()));
+    w.claude(pane_pid, 4242, "busy");
+    w.tmux.wait_for(&pane, "ready");
+    assert_eq!(w.send(&pane, "다음 일").await.status(), 204);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(std::fs::read_to_string(&session).unwrap().contains("sess-next"));
+    assert!(std::fs::read(&log).unwrap().ends_with(b"\r"));
+}
+
 /// Draws its screen as Claude Code does: what was sent, the box with what is typed, a line under it.
 const BOXED: &str = r#"
 import os, sys, tty
