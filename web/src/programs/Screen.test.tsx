@@ -13,8 +13,9 @@ it("copies what a program copied also on a page without the browser's clipboard,
   vi.spyOn(api, "post").mockResolvedValue({ name: "xpra-1" });
   const copy = vi.fn(() => false);
   Object.assign(document, { execCommand: copy });
-  render(<Screen workspace="w" on shown off={null} />);
-  const frame = await screen.findByTitle<HTMLIFrameElement>("프로그램 화면");
+  // Let the mocked open request and the frame's message listener settle before posting.
+  await act(async () => { render(<Screen workspace="w" on shown off={null} />); });
+  const frame = screen.getByTitle<HTMLIFrameElement>("프로그램 화면");
   const origin = new URL(frame.src).origin;
   act(() => void window.dispatchEvent(new MessageEvent("message", { origin, source: frame.contentWindow, data: { type: "labdeck-xpra-clipboard", text: "net_42" } })));
   fireEvent.click(screen.getByRole("button", { name: "클립보드" }));
