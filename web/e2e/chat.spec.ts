@@ -163,6 +163,20 @@ test("the sign shows while Claude works, leaves a reader where they are, and can
   expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
 });
 
+test("commands left running after an answer are told in words, without the sign", async ({ lab, signedIn: page }) => {
+  idle(lab, 30);
+  await open(lab, page);
+  lab.shells(4242, ["make -j8", 'sh "/home/me/.claude/plugins/cache/tool/monitors/review.sh"']);
+  lab.claude("main:0.0", { status: "shell" });
+  await expect(page.getByText("백그라운드 작업 1개 실행 중")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+  await expect(sign(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "중단" })).toHaveCount(0);
+  lab.shells(4242, []);
+  lab.claude("main:0.0", { status: "idle" });
+  await expect(page.getByText("백그라운드 작업")).toHaveCount(0, { timeout: 15_000 });
+});
+
 for (const taken of [true, false]) {
   test(`a message written far back while the page was away is found, ${taken ? "taken by the server" : "its request unanswered"}`, async ({ lab, signedIn: page }) => {
     const transcript = idle(lab, 30);

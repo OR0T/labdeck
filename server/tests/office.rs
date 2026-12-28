@@ -506,3 +506,115 @@ fn damaged_files_never_panic() {
         }
     }
 }
+
+#[test]
+fn a_group_of_drawings_in_word_shows_every_text_box_and_picture_in_it() {
+    let rels = br#"<Relationships><Relationship Id="p1" Type="x/image" Target="media/a.png"/><Relationship Id="p2" Type="x/image" Target="media/b.png"/></Relationships>"#;
+    let boxed = |t: &str| format!("<v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape>");
+    let picture = |id: &str| format!(r#"<v:shape><v:imagedata r:id="{id}"/></v:shape>"#);
+    let shown = |inside: &str| {
+        let body = format!(r#"<w:p><w:r><w:pict xmlns:v="v"><v:group>{inside}</v:group></w:pict></w:r></w:p>"#);
+        doc(Kind::Docx, &[("word/document.xml", &docx_body(&body)), ("word/_rels/document.xml.rels", rels)])["sections"][0]["blocks"].to_string()
+    };
+    let text = shown(&format!("{}{}{}", picture("p1"), boxed("Figure 1"), boxed("Figure 2")));
+    for part in ["media/a.png", "Figure 1", "Figure 2"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let text = shown(&format!("{}{}", picture("p1"), picture("p2")));
+    assert!(text.contains("media/a.png") && text.contains("media/b.png"), "{text}");
+}
+
+#[test]
+fn a_field_inside_the_instruction_of_another_is_not_shown() {
+    let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    let (begin, separate, end) = (mark("begin"), mark("separate"), mark("end"));
+    let body = format!(
+        "<w:p>{begin}<w:r><w:instrText>IF </w:instrText></w:r>{begin}<w:r><w:instrText>PAGE</w:instrText></w:r>{separate}<w:r><w:t>inner</w:t></w:r>{end}<w:r><w:instrText> = 1 a b</w:instrText></w:r>{separate}<w:r><w:t>result</w:t></w:r>{end}</w:p>"
+    );
+    let value = doc(Kind::Docx, &[("word/document.xml", &docx_body(&body))]);
+    let text = value["sections"][0]["blocks"].to_string();
+    assert!(text.contains("result") && !text.contains("inner"), "{text}");
+}
+
+#[test]
+fn a_document_whose_main_part_has_another_name_opens() {
+    let root = |target: &str| format!(r#"<Relationships><Relationship Id="r" Type="x/officeDocument" Target="{target}"/></Relationships>"#);
+    let styles = br#"<w:styles xmlns:w="w"><w:style w:type="paragraph" w:styleId="H"><w:name w:val="heading 1"/></w:style></w:styles>"#;
+    let value = doc(
+        Kind::Docx,
+        &[
+            ("_rels/.rels", root("/word/document2.xml").as_bytes()),
+            ("word/document2.xml", &docx_body(r#"<w:p><w:pPr><w:pStyle w:val="H"/></w:pPr><w:r><w:t>hi</w:t></w:r></w:p>"#)),
+            ("word/_rels/document2.xml.rels", br#"<Relationships><Relationship Id="s" Type="x/styles" Target="styles2.xml"/></Relationships>"#),
+            ("word/styles2.xml", styles),
+        ],
+    );
+    let block = &value["sections"][0]["blocks"][0];
+    assert_eq!((&block["runs"][0]["text"], &block["level"]), (&"hi".into(), &1.into()));
+    let book = book(&[
+        ("_rels/.rels", root("xl/workbook2.xml").as_bytes()),
+        ("xl/workbook2.xml", br#"<workbook xmlns:r="r"><sheets><sheet name="s" r:id="a"/></sheets></workbook>"#),
+        ("xl/_rels/workbook2.xml.rels", br#"<Relationships><Relationship Id="a" Type="x/worksheet" Target="s.xml"/></Relationships>"#),
+        ("xl/s.xml", br#"<worksheet><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>"#),
+    ]);
+    assert_eq!(book.meta()["sheets"][0]["rows"], 1);
+}
+
+#[test]
+fn hwpx_shows_captions_with_their_numbers_and_every_shape_of_a_group() {
+    let caption = |side: &str, kind: &str, what: &str, n: u32, t: &str| {
+        format!(r#"<hp:caption side="{side}"><hp:subList><hp:p><hp:run><hp:t>{what} </hp:t><hp:ctrl><hp:autoNum num="{n}" numType="{kind}"><hp:autoNumFormat type="DIGIT"/></hp:autoNum></hp:ctrl><hp:t> {t}</hp:t></hp:run></hp:p></hp:subList></hp:caption>"#)
+    };
+    let boxed = |t: &str| format!("<hp:rect><hp:drawText><hp:subList><hp:p><hp:run><hp:t>{t}</hp:t></hp:run></hp:p></hp:subList></hp:drawText></hp:rect>");
+    let section = format!(
+        r#"<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p><hp:run><hp:tbl>{}<hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>칸</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl></hp:run></hp:p><hp:p><hp:run><hp:pic><hp:img binaryItemIDRef="i"/>{}</hp:pic></hp:run></hp:p><hp:p><hp:run><hp:container>{}{}<hp:pic><hp:img binaryItemIDRef="i"/></hp:pic></hp:container></hp:run></hp:p></hs:sec>"#,
+        caption("TOP", "TABLE", "표", 3, "결과"),
+        caption("BOTTOM", "PICTURE", "그림", 4, "구조"),
+        boxed("하나"),
+        boxed("둘"),
+    );
+    let manifest = r#"<opf:package xmlns:opf="o"><opf:manifest><opf:item id="i" href="BinData/a.png"/></opf:manifest></opf:package>"#;
+    let value = doc(Kind::Hwpx, &[("Contents/section0.xml", section.as_bytes()), ("Contents/content.hpf", manifest.as_bytes()), ("BinData/a.png", b"\x89PNG\r\n\x1a\n")]);
+    let blocks = value["sections"][0]["blocks"].as_array().unwrap();
+    let texts: Vec<String> = blocks
+        .iter()
+        .map(|b| match b["runs"].as_array() {
+            Some(runs) => runs.iter().map(|r| r["text"].as_str().or(r["part"].as_str()).unwrap_or("?")).collect(),
+            None => b["t"].as_str().unwrap().to_string(),
+        })
+        .collect();
+    assert_eq!(texts, ["표 3 결과", "table", "BinData/a.png", "그림 4 구조", "BinData/a.png", "하나", "둘"]);
+}
+
+fn one_slide(shapes: &str, more: &[(&str, &[u8])]) -> serde_json::Value {
+    let pres = format!(r#"<p:presentation {P}><p:sldIdLst><p:sldId id="256" r:id="s"/></p:sldIdLst></p:presentation>"#);
+    let slide = format!(r#"<p:sld {P}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>"#);
+    let mut parts: Vec<(&str, &[u8])> = vec![
+        ("ppt/presentation.xml", pres.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", br#"<Relationships><Relationship Id="s" Type="x/slide" Target="slides/s.xml"/></Relationships>"#),
+        ("ppt/slides/s.xml", slide.as_bytes()),
+    ];
+    parts.extend(more);
+    doc(Kind::Pptx, &parts)["slides"][0].clone()
+}
+
+#[test]
+fn a_numbered_list_under_the_next_item_of_a_slide_starts_again() {
+    let item = |level: u32, kind: &str| format!(r#"<a:p><a:pPr lvl="{level}"><a:buAutoNum type="{kind}"/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>"#);
+    let paras: String = [(0, "arabicPeriod"), (1, "alphaLcPeriod"), (1, "alphaLcPeriod"), (0, "arabicPeriod"), (1, "alphaLcPeriod")].iter().map(|(l, k)| item(*l, k)).collect();
+    let slide = one_slide(&format!(r#"<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9525" cy="9525"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/>{paras}</p:txBody></p:sp>"#), &[]);
+    let labels: Vec<&str> = slide["shapes"][0]["text"]["paras"].as_array().unwrap().iter().map(|p| p["bullet"]["text"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["1.", "a.", "b.", "2.", "a."]);
+}
+
+#[test]
+fn characters_excel_writes_by_number_are_read_as_themselves() {
+    let book = book(&[
+        ("xl/workbook.xml", br#"<workbook xmlns:r="r"><sheets><sheet name="s" r:id="a"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels", br#"<Relationships><Relationship Id="a" Type="x/worksheet" Target="s.xml"/></Relationships>"#),
+        ("xl/sharedStrings.xml", b"<sst><si><t>one_x000D_\ntwo</t></si><si><t>a_x005F_x000D_b _x12 _xZZZZ_</t></si></sst>"),
+        ("xl/s.xml", br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>x_x0009_y</t></is></c></row></sheetData></worksheet>"#),
+    ]);
+    let row = &book.rows(0, 0, 1).rows[0][1];
+    assert_eq!((&row[0][3], &row[1][3], &row[2][3]), (&"one\ntwo".into(), &"a_x000D_b _x12 _xZZZZ_".into(), &"x\ty".into()));
+}

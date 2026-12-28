@@ -34,6 +34,12 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   const latest = useRef(text);
   latest.current = text;
   const refused = useSendError(pane);
+  /** This box is no longer there: what comes for it goes to the one there is, or to the draft. */
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => void (left.current = true);
+  }, []);
   useEffect(
     () =>
       outbox.onBack(pane, (back) => {
@@ -76,7 +82,10 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   function suggest(value: string, caret: number) {
     const token = slashToken(value, caret);
     if (!token) return setOffer(null);
-    commands.current ??= api.get<SlashCommand[]>(`/api/panes/${idPath(pane)}/commands`).catch(() => []);
+    commands.current ??= api.get<SlashCommand[]>(`/api/panes/${idPath(pane)}/commands`).catch(() => {
+      commands.current = null; // asked again at the next key
+      return [];
+    });
     void commands.current.then((all) => {
       // The box may have changed while the list was on its way.
       const el = box.current;
@@ -118,6 +127,10 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
         const response = await fetch(`/api/files/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file, credentials: "same-origin", headers: withKey() });
         if (!response.ok) throw new Error();
         const { path } = (await response.json()) as { path: string };
+        if (left.current) {
+          outbox.giveBack(pane, [path]);
+          continue;
+        }
         const now = latest.current;
         change(now && !now.endsWith("\n") ? `${now}\n${path}` : `${now}${path}`);
         latest.current = now && !now.endsWith("\n") ? `${now}\n${path}` : `${now}${path}`;

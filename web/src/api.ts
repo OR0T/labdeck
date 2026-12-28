@@ -11,6 +11,8 @@ export interface Agent {
   summary: string;
   /** Seconds since the epoch when its transcript was last written to. */
   since: number;
+  /** How many commands it left running when its turn ended. */
+  background: number;
 }
 
 export interface Pane {

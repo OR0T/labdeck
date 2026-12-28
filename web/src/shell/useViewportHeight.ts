@@ -31,7 +31,8 @@ export function useViewportHeight() {
     const view = window.visualViewport;
     if (!view) return;
     const apply = () => {
-      document.documentElement.style.setProperty("--app-height", `${view.height}px`);
+      // Zoomed in with two fingers, less of the page is in view, and the page is as tall as before.
+      document.documentElement.style.setProperty("--app-height", `${view.height * view.scale}px`);
       document.documentElement.toggleAttribute("data-keyboard", view.scale <= 1.01 && window.innerHeight - view.height > KEYBOARD_PX);
       // Undo the scroll iOS applies to bring a focused field into view.
       if (view.offsetTop > 0) window.scrollTo(0, 0);

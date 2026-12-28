@@ -220,7 +220,8 @@ impl Registry {
             self.forget_server();
         }
         let now = Instant::now();
-        let mut wait: Option<Duration> = None;
+        // A server may go on without a session, and then has no reader to tell of the next one.
+        let mut wait = listed_ids.is_empty().then_some(NO_SERVER);
         let mut sooner = |d: Duration| wait = Some(wait.map_or(d, |cur| cur.min(d)));
         {
             let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
@@ -492,15 +493,7 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                         found_again += 1;
                         match registry.find_again(&pane).await {
                             Some((next_place, next, again)) => {
-                                if sizes && next_place.session != place.session {
-                                    registry.sizer_goes(&place.session);
-                                    registry.sizer_comes(&next_place.session);
-                                }
-                                if fit && next_place.window != place.window {
-                                    registry.leave_fit(&place.window).await;
-                                    registry.enter_fit(&next_place, &pane).await;
-                                }
-                                place = next_place;
+                                registry.moved(&mut place, next_place, &pane, params.mode).await;
                                 control = next;
                                 subscription = again;
                             }
@@ -519,17 +512,17 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                                 Err(_) => break,
                             }
                         }
-                        if socket.send(Message::Binary(data.into())).await.is_err() {
+                        if !liveness.send(&mut socket, Message::Binary(data.into())).await {
                             break None;
                         }
                         if let Some(other) = after {
-                            if !send_event(&mut socket, other, params.mode, &mut sent).await {
+                            if !send_event(&liveness, &mut socket, other, params.mode, &mut sent).await {
                                 break None;
                             }
                         }
                     }
                     Some(other) => {
-                        if !send_event(&mut socket, other, params.mode, &mut sent).await {
+                        if !send_event(&liveness, &mut socket, other, params.mode, &mut sent).await {
                             break None;
                         }
                     }
@@ -558,6 +551,10 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                         } else if let Ok(incoming) = serde_json::from_str::<Incoming>(&text) {
                             match incoming {
                                 Incoming::Resize { cols, rows } if sizes && valid_size(cols, rows) => {
+                                    // The pane may have been moved to another window meanwhile (prefix !).
+                                    if let Some(next) = registry.locate(&pane).await.filter(|next| next.window != place.window) {
+                                        registry.moved(&mut place, next, &pane, params.mode).await;
+                                    }
                                     registry.resize(&place.session, &place.window, cols, rows).await;
                                     registry.release_viewer_only(&control, &pane, subscription.id);
                                     subscription = control.subscribe(&pane);
@@ -588,40 +585,40 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
 
 /// Sends one event; false once the socket is gone. A picture's bytes go only to a socket that
 /// has not had them (`sent`), whatever else is sent again.
-async fn send_event(socket: &mut WebSocket, event: Event, mode: Mode, sent: &mut HashSet<u64>) -> bool {
-    async fn text(socket: &mut WebSocket, value: serde_json::Value) -> bool {
-        socket.send(Message::Text(value.to_string().into())).await.is_ok()
+async fn send_event(live: &Liveness, socket: &mut WebSocket, event: Event, mode: Mode, sent: &mut HashSet<u64>) -> bool {
+    async fn text(live: &Liveness, socket: &mut WebSocket, value: serde_json::Value) -> bool {
+        live.send(socket, Message::Text(value.to_string().into())).await
     }
-    async fn picture(socket: &mut WebSocket, image: &Image, sent: &mut HashSet<u64>) -> bool {
+    async fn picture(live: &Liveness, socket: &mut WebSocket, image: &Image, sent: &mut HashSet<u64>) -> bool {
         if !sent.insert(image.serial) {
-            return text(socket, json!({"type": "image-place", "id": image.id, "cols": image.cols, "rows": image.rows})).await;
+            return text(live, socket, json!({"type": "image-place", "id": image.id, "cols": image.cols, "rows": image.rows})).await;
         }
         let frame = json!({"type": "image", "id": image.id, "cols": image.cols, "rows": image.rows, "width": image.width, "height": image.height, "png": &*image.png});
-        text(socket, frame).await
+        text(live, socket, frame).await
     }
     match event {
         Event::Screen { cols, rows, data, images } => {
             let reset = json!({"type": "reset", "cols": cols, "rows": rows, "mode": mode.name()});
-            if !text(socket, reset).await || socket.send(Message::Binary(data.into())).await.is_err() {
+            if !text(live, socket, reset).await || !live.send(socket, Message::Binary(data.into())).await {
                 return false;
             }
             // The pictures the pane has now; the page forgets any other it holds, and so does `sent`.
             let ids: Vec<u32> = images.iter().map(|image| image.id).collect();
             sent.retain(|serial| images.iter().any(|image| image.serial == *serial));
-            if !text(socket, json!({"type": "images", "ids": ids})).await {
+            if !text(live, socket, json!({"type": "images", "ids": ids})).await {
                 return false;
             }
             for one in images {
-                if !picture(socket, &one, sent).await {
+                if !picture(live, socket, &one, sent).await {
                     return false;
                 }
             }
             true
         }
-        Event::Output(data) => socket.send(Message::Binary(data.into())).await.is_ok(),
-        Event::Image(one) => picture(socket, &one, sent).await,
-        Event::ImagePlace { id, cols, rows } => text(socket, json!({"type": "image-place", "id": id, "cols": cols, "rows": rows})).await,
-        Event::ImageGone(id) => text(socket, json!({"type": "image-gone", "id": id})).await,
+        Event::Output(data) => live.send(socket, Message::Binary(data.into())).await,
+        Event::Image(one) => picture(live, socket, &one, sent).await,
+        Event::ImagePlace { id, cols, rows } => text(live, socket, json!({"type": "image-place", "id": id, "cols": cols, "rows": rows})).await,
+        Event::ImageGone(id) => text(live, socket, json!({"type": "image-gone", "id": id})).await,
     }
 }
 
@@ -629,6 +626,19 @@ impl Registry {
     /// Drops one viewer, because the caller subscribes again at once.
     fn release_viewer_only(&self, control: &Arc<Session>, pane: &PaneId, viewer: u64) {
         control.unsubscribe(pane, viewer);
+    }
+
+    /// A page goes on at the place where its pane is now.
+    async fn moved(&self, place: &mut Place, next: Place, pane: &PaneId, mode: Mode) {
+        if mode != Mode::Native && next.session != place.session {
+            self.sizer_goes(&place.session);
+            self.sizer_comes(&next.session);
+        }
+        if mode == Mode::Fit && next.window != place.window {
+            self.leave_fit(&place.window).await;
+            self.enter_fit(&next, pane).await;
+        }
+        *place = next;
     }
 
     /// The reader a viewer had stopped: the viewer goes on with the session's next one, or finds

@@ -19,6 +19,8 @@ pub struct Located {
     pub status: Option<String>,
     /// What it waits for while its status is `waiting`.
     pub waiting_for: Option<String>,
+    /// How many commands it left running in the background when its turn ended.
+    pub background: usize,
     /// What the session is called; empty when nothing says.
     pub name: String,
     pub cwd: String,
@@ -49,19 +51,16 @@ fn stat(proc_dir: &Path, pid: u32) -> Option<(u32, String)> {
     Some((fields.get(1)?.parse().ok()?, fields.get(19)?.to_string()))
 }
 
-/// How long after Claude Code itself the monitors of its plugins begin, in clock ticks: 10 seconds.
-const WITH_IT: u64 = 1000;
-
-/// Whether a shell runs in the background that the session began itself. Claude Code calls itself
-/// `shell` when its turn is over and any does; the monitors its plugins begin along with it run for
-/// as long as it does, and are no work of the session. None when it cannot be told.
-fn own_shell(proc_dir: &Path, pid: u32) -> Option<bool> {
-    let begun: u64 = stat(proc_dir, pid)?.1.parse().ok()?;
-    let children = std::fs::read_to_string(proc_dir.join(format!("{pid}/task/{pid}/children"))).ok()?;
-    Some(children.split_whitespace().filter_map(|child| child.parse().ok()).any(|child: u32| {
-        let shell = std::fs::read_to_string(proc_dir.join(format!("{child}/comm"))).is_ok_and(|name| matches!(name.trim(), "bash" | "zsh" | "sh" | "dash"));
-        shell && stat(proc_dir, child).and_then(|(_, start)| start.parse::<u64>().ok()).is_some_and(|start| start > begun + WITH_IT)
-    }))
+/// How many shells the session has running in the background. Claude Code calls itself `shell` when
+/// its turn is over and any does. The monitors of its plugins, whose scripts are in a plugin's
+/// `monitors` folder, run for as long as the session does and are no work of its own.
+fn background(proc_dir: &Path, pid: u32) -> usize {
+    let children = std::fs::read_to_string(proc_dir.join(format!("{pid}/task/{pid}/children"))).unwrap_or_default();
+    let own = |child: &&str| {
+        let shell = std::fs::read_to_string(proc_dir.join(child).join("comm")).is_ok_and(|name| matches!(name.trim(), "bash" | "zsh" | "sh" | "dash"));
+        shell && !std::fs::read(proc_dir.join(child).join("cmdline")).is_ok_and(|line| String::from_utf8_lossy(&line).contains("/monitors/"))
+    };
+    children.split_whitespace().filter(own).count()
 }
 
 pub(super) fn safe_id(id: &str) -> bool {
@@ -92,6 +91,7 @@ struct Running {
     cwd: String,
     status: Option<String>,
     waiting_for: Option<String>,
+    background: usize,
     name: String,
     started: i64,
     status_since: i64,
@@ -105,6 +105,7 @@ impl Running {
             pid: Some(self.pid),
             status: self.status,
             waiting_for: self.waiting_for,
+            background: self.background,
             name: self.name,
             cwd: self.cwd,
             started: self.started,
@@ -134,7 +135,9 @@ fn running_sessions(claude_dir: &Path, proc_dir: &Path) -> Vec<Running> {
             continue;
         }
         let mut status = value["status"].as_str().map(str::to_string);
-        if status.as_deref() == Some("shell") && own_shell(proc_dir, pid) == Some(false) {
+        let mut left = 0;
+        if status.as_deref() == Some("shell") {
+            left = background(proc_dir, pid);
             status = Some("idle".into());
         }
         let seconds = |field: &str| value[field].as_i64().unwrap_or(0) / 1000;
@@ -144,6 +147,7 @@ fn running_sessions(claude_dir: &Path, proc_dir: &Path) -> Vec<Running> {
             cwd: value["cwd"].as_str().unwrap_or("").to_string(),
             status,
             waiting_for: value["waitingFor"].as_str().map(str::to_string),
+            background: left,
             name: value["name"].as_str().unwrap_or("").to_string(),
             started: seconds("startedAt"),
             status_since: seconds("statusUpdatedAt"),
@@ -172,6 +176,7 @@ fn newest_in_project(claude_dir: &Path, cwd: &str) -> Option<Located> {
         pid: None,
         status: None,
         waiting_for: None,
+        background: 0,
         name: String::new(),
         cwd: cwd.to_string(),
         started: 0,

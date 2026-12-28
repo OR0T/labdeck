@@ -92,4 +92,17 @@ describe("Programs screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "XTerm 위로" }));
     await waitFor(() => expect(postSpy).toHaveBeenCalledWith("/api/programs/favourites/reorder", { ids: [2, 1] }));
   });
+
+  it("keeps a new favourite once, however often saving it is pressed until it is kept", async () => {
+    vi.spyOn(api, "get").mockResolvedValue(baseOverview);
+    const post = vi.spyOn(api, "post").mockReturnValue(new Promise(() => undefined));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: /즐겨찾기 추가/ }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("이름"), { target: { value: "KLayout" } });
+    fireEvent.change(dialog.getByLabelText(/명령/), { target: { value: "klayout" } });
+    fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+    fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
 });

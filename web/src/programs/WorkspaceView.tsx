@@ -434,25 +434,29 @@ function Strip({ control, stop }: { control: Workspace["control"]; stop: ReturnT
 /** The favourites as buttons: each puts its line at the terminal's prompt, for the owner to send. */
 function Favourites({ address, favourites, change, removable, onPut }: { address: string; favourites: ProgramFavourite[]; change: Change; removable?: boolean; onPut: () => void }) {
   const [problem, setProblem] = useState<{ id: number; text: string } | null>(null);
+  // Pressed twice, a line would stand at the prompt twice.
+  const [busy, setBusy] = useState(false);
   async function run(id: number, work: () => Promise<void>, done?: () => void) {
     setProblem(null);
+    setBusy(true);
     try {
       await work();
       done?.();
     } catch (e) {
       setProblem({ id, text: reason(e) });
     }
+    setBusy(false);
   }
   return (
     <ul className="ws-favourites">
       {favourites.map(({ id, name, line }) => (
         <li key={id}>
-          <button className="btn" title={line} aria-label={`${name} ${t.putHere}`} onClick={() => run(id, () => api.post(`${address}/line`, { line }), onPut)}>
+          <button className="btn" disabled={busy} title={line} aria-label={`${name} ${t.putHere}`} onClick={() => run(id, () => api.post(`${address}/line`, { line }), onPut)}>
             <b className="ellipsis">{name}</b>
             <span className="num ellipsis">{line}</span>
           </button>
           {removable && (
-            <button className="btn icon" aria-label={`${name} ${t.remove}`} title={t.remove} onClick={() => run(id, () => change(() => api.del(`/api/programs/favourites/${id}`)))}>
+            <button className="btn icon" disabled={busy} aria-label={`${name} ${t.remove}`} title={t.remove} onClick={() => run(id, () => change(() => api.del(`/api/programs/favourites/${id}`)))}>
               <Icon.trash />
             </button>
           )}

@@ -402,6 +402,12 @@ impl DirFd {
         }
     }
 
+    pub fn chgrp_nofollow(&self, name: &OsStr, group: libc::gid_t) {
+        if let Ok(cname) = CString::new(name.as_bytes()) {
+            unsafe { libc::fchownat(self.as_raw_fd(), cname.as_ptr(), libc::uid_t::MAX, group, libc::AT_SYMLINK_NOFOLLOW) };
+        }
+    }
+
     pub fn chmod_nofollow(&self, name: &OsStr, mode: u32) -> std::io::Result<()> {
         let st = self.lstat_at(name)?;
         if (st.st_mode & libc::S_IFMT) == libc::S_IFLNK {

@@ -1,6 +1,6 @@
 import { useVirtualizer, measureElement } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, idPath, type AgentState, type Conversation as Page } from "../api";
+import { api, idPath, type AgentState, type Conversation as Page, type Item, type ItemPatch } from "../api";
 import { useEvents, useEventsClient } from "../events-context";
 import { useSeen } from "../shell/seen";
 import { strings } from "../strings";
@@ -15,7 +15,7 @@ import { ToolItem } from "./items/ToolItem";
 import { match, outbox, useSendError, useSent } from "./outbox";
 import { groupTools, rowHolds, type Row as RowItem } from "./toolGroups";
 import { UserItem } from "./items/UserItem";
-import { addNewer, addOlder, emptyThread, type Thread } from "./thread";
+import { addNewer, addOlder, emptyThread, renew, type Thread } from "./thread";
 import { measured } from "../ui/measured";
 import "./conversation.css";
 
@@ -36,13 +36,15 @@ const LOOK_BACK = 10;
 interface Props {
   pane: string;
   state: AgentState | null;
+  /** How many commands Claude left running when its turn ended. */
+  background: number;
   onOpenTerminal: () => void;
 }
 
 type Status = "loading" | "ready" | "unavailable" | "failed";
 
 /** The Claude Code conversation of one pane, read from its transcript. */
-export default function Conversation({ pane, state, onOpenTerminal }: Props) {
+export default function Conversation({ pane, state, background, onOpenTerminal }: Props) {
   const client = useEventsClient();
   const { connected } = useEvents();
   const [thread, setThread] = useState<Thread>(emptyThread);
@@ -53,6 +55,10 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const before = useRef<number | null>(null);
   const fetching = useRef(false);
+  /** Counts the times the talk was begun anew: a page asked for before that is not of it. */
+  const begun = useRef(0);
+  /** The session whose talk is shown, once it is there. */
+  const shown = useRef<number | null>(null);
   const stick = useRef(true);
   /** How tall the list and its view were when its end was last known to be in view. */
   const end = useRef({ height: 0, view: 0 });
@@ -104,6 +110,8 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     getItemKey: (index) => keys.current.get(items[index].id) ?? items[index].id,
   });
 
+  const talk = useRef(thread);
+  talk.current = thread;
   const rows = useRef(items);
   rows.current = items;
 
@@ -119,9 +127,11 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   const loadOlder = useCallback(async () => {
     if (fetching.current || before.current === null) return;
     fetching.current = true;
+    const mine = begun.current;
     try {
       while (before.current !== null) {
         const page = await fetchPage(before.current);
+        if (mine !== begun.current) return;
         before.current = page.before;
         if (page.items.length === 0) continue;
         const el = list.current;
@@ -133,7 +143,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     } catch {
       // Left as it is; the next scroll to the top tries again.
     } finally {
-      fetching.current = false;
+      if (mine === begun.current) fetching.current = false;
     }
   }, [fetchPage, virtualizer]);
 
@@ -141,16 +151,27 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
   useEffect(() => {
     if (!connected) return;
     let stale = false;
-    folds.clear();
-    keys.current.clear();
-    looked.current = 0;
-    setThread(emptyThread());
+    const anew = () => {
+      begun.current += 1;
+      fetching.current = false;
+      folds.clear();
+      keys.current.clear();
+      looked.current = 0;
+      setThread(emptyThread());
+      before.current = null;
+      stick.current = true;
+      end.current = { height: 0, view: 0 };
+    };
+    // After a break in the connection the same talk goes on where the reader is.
+    if (shown.current !== session) {
+      shown.current = null;
+      anew();
+    }
     setStatus("loading");
-    before.current = null;
-    stick.current = true;
-    end.current = { height: 0, view: 0 };
+    /** What comes before the page does: it goes behind it. */
+    let early: (Item | ItemPatch)[] | null = [];
     const unlisten = client.onConversation(pane, (incoming, again) => {
-      if (!again) return setThread((now) => addNewer(now, incoming));
+      if (!again) return early ? void early.push(...incoming) : setThread((now) => addNewer(now, incoming));
       outbox.dropCommands(pane);
       setSession((n) => n + 1);
     });
@@ -158,11 +179,27 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     fetchPage(null).then(
       (page) => {
         if (stale) return;
-        before.current = page.before;
-        setThread((now) => addOlder(now, page.items));
+        const behind = early ?? [];
+        early = null;
+        if (shown.current !== null && renew(talk.current, page.items)) {
+          setThread((now) => addNewer(renew(now, page.items) ?? now, behind));
+        } else {
+          if (shown.current !== null) anew();
+          before.current = page.before;
+          setThread(addNewer(addOlder(emptyThread(), page.items), behind));
+        }
+        shown.current = session;
         setStatus(page.available ? "ready" : "unavailable");
       },
-      () => !stale && setStatus("failed"),
+      () => {
+        if (stale) return;
+        const behind = early ?? [];
+        early = null;
+        if (shown.current !== null) anew();
+        shown.current = null;
+        setThread((now) => addNewer(now, behind));
+        setStatus("failed");
+      },
     );
     return () => {
       stale = true;
@@ -192,7 +229,7 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
     const height = Math.min(end.current.height, el.scrollHeight);
     const view = Math.max(end.current.view, el.clientHeight);
     if (height - el.scrollTop - view < NEAR_BOTTOM_PX) toEnd(el);
-  }, [total, items.length, working, waiting]);
+  }, [total, items.length, working, waiting, background]);
 
   // Put away, the list forgets where it was and cannot be scrolled: put there once it is seen.
   useLayoutEffect(() => {
@@ -306,6 +343,11 @@ export default function Conversation({ pane, state, onOpenTerminal }: Props) {
           <div className="chat-waiting" role="status">
             <i aria-hidden="true" />
             {t.waiting}
+          </div>
+        )}
+        {!working && !waiting && background > 0 && (
+          <div className="chat-background" role="status">
+            {t.background(background)}
           </div>
         )}
       </div>

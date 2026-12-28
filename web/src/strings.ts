@@ -249,6 +249,7 @@ export const strings = {
     sending: "보내는 중",
     working: "Claude가 작업 중",
     waiting: "사용자 응답 대기 중",
+    background: (n: number) => `백그라운드 작업 ${n}개 실행 중`,
     unconfirmed: "보냈는지 확인하지 못한 글을 입력창에 되돌렸습니다.",
     latest: "최신으로",
     empty: "아직 대화가 없습니다",

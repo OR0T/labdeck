@@ -69,6 +69,8 @@ pub struct Agent {
     pub summary: String,
     /// When its transcript was last written to.
     pub since: i64,
+    /// How many commands it left running when its turn ended.
+    pub background: usize,
 }
 
 // A separator that cannot appear in a tmux name; tmux prints it unchanged.

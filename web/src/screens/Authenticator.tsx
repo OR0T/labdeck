@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "../api";
+import { copyText } from "../session/copy";
 import { strings } from "../strings";
 
 const t = strings.settings.totp;
@@ -139,7 +140,7 @@ export function Outside() {
       setError(e instanceof ApiError ? e.message : String(e));
     }
   };
-  const copy = () => navigator.clipboard.writeText(door?.address ?? "").then(() => setCopied(true), () => {});
+  const copy = () => copyText(door?.address ?? "").then(setCopied);
 
   if (!door) return null;
   const open = door.state === "on" || door.state === "starting";

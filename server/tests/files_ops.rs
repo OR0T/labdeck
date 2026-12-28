@@ -507,6 +507,46 @@ async fn streamed_zip_downloads_multiple_files_and_folders() {
 }
 
 #[tokio::test]
+async fn files_whose_names_read_the_same_are_each_in_the_zip() {
+    let (app, home, client) = app_with_home().await;
+    let work = std::fs::canonicalize(home.path()).unwrap().join("old");
+    std::fs::create_dir(&work).unwrap();
+    // Two names in CP949, which are both four unreadable letters in UTF-8.
+    for (name, text) in [(&b"\xba\xb8\xb0\xed.txt"[..], "report"), (&b"\xbb\xe7\xc1\xf8.txt"[..], "data")] {
+        std::fs::write(work.join(OsString::from_vec(name.to_vec())), text).unwrap();
+    }
+    let ticket: Value = client.post(app.url("/api/files/zip-ticket")).json(&json!({"paths": [work]})).send().await.unwrap().json().await.unwrap();
+    let zip_url = app.url(&format!("/api/files/zip?ticket={}", ticket["ticket"].as_str().unwrap()));
+    let bytes = client.get(&zip_url).send().await.unwrap().bytes().await.unwrap();
+    let packed = home.path().join("old.zip");
+    std::fs::write(&packed, &bytes).unwrap();
+    let out = home.path().join("out");
+    let script = "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])";
+    assert!(std::process::Command::new("python3").args(["-c", script]).args([&packed, &out]).status().unwrap().success());
+    let mut texts: Vec<String> = std::fs::read_dir(out.join("old")).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+    texts.sort();
+    assert_eq!(texts, ["data", "report"]);
+}
+
+#[tokio::test]
+async fn a_file_with_the_longest_name_is_duplicated() {
+    let (app, home, client) = app_with_home().await;
+    let work = std::fs::canonicalize(home.path()).unwrap();
+    let file = work.join(format!("{}.txt", "가".repeat(83)));
+    std::fs::write(&file, "text").unwrap();
+    let resp = client.post(app.url("/api/files/duplicate")).json(&json!({"items": [file]})).send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+    let to = resp.json::<Value>().await.unwrap()["copied"][0]["to"].as_str().unwrap().to_string();
+    assert!(to.ends_with("가 copy.txt"), "{to}");
+    assert_eq!(std::fs::read_to_string(to).unwrap(), "text");
+    // Nearly all of it after its only dot.
+    let file = work.join(format!("a.{}", "b".repeat(253)));
+    std::fs::write(&file, "text").unwrap();
+    let resp = client.post(app.url("/api/files/duplicate")).json(&json!({"items": [file]})).send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+}
+
+#[tokio::test]
 async fn search_streams_hits_and_matches_nfd_korean() {
     let (app, home, client) = app_with_home().await;
     let work = std::fs::canonicalize(home.path()).unwrap().join("find");

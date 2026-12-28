@@ -537,9 +537,9 @@ impl Reader<'_> {
                     bullet = json!({"text": text, "color": look.bullet_color, "size": look.bullet_size.unwrap_or(1.0) * size});
                 }
             }
-            if !matches!(look.bullet, Some(Some(Bullet::Auto(..)))) {
-                numbers.iter_mut().skip(level).for_each(|n| *n = 0);
-            }
+            // A list under this paragraph starts again, and so does its own when it has no number.
+            let kept = if matches!(look.bullet, Some(Some(Bullet::Auto(..)))) { level + 1 } else { level };
+            numbers.iter_mut().skip(kept).for_each(|n| *n = 0);
             // The runs are paid for; what holds them goes in even when it spends the last.
             let para = json!({
                 "align": look.align, "ml": look.ml, "indent": look.indent, "line": look.line, "linePt": look.line_pt,
@@ -1143,8 +1143,9 @@ fn autonumber(n: u64, kind: &str) -> String {
 }
 
 pub fn read(package: &mut Package) -> Result<Value, Refused> {
-    let presentation = package.need("ppt/presentation.xml")?;
-    let rels = package.rels("ppt/presentation.xml")?;
+    let main = package.main("ppt/presentation.xml")?;
+    let presentation = package.need(&main)?;
+    let rels = package.rels(&main)?;
     let table_styles = package.xml("ppt/tableStyles.xml")?;
     let size = presentation.child("sldSz");
     let dimension = |key: &str, other: f64| px(size.and_then(|s| s.num(key)).filter(|v| (914_400.0..51_206_400.0).contains(v)).unwrap_or(other));

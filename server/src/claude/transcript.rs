@@ -138,9 +138,13 @@ fn user_text(text: &str) -> Option<String> {
         let args = between(trimmed, "<command-args>", "</command-args>").unwrap_or("").trim();
         return Some(if args.is_empty() { name.trim().to_string() } else { format!("{} {args}", name.trim()) });
     }
-    const HARNESS: [&str; 6] = [
+    // Typed after `!`, which runs it in a shell.
+    if let Some(command) = trimmed.strip_prefix("<bash-input>").and_then(|rest| rest.strip_suffix("</bash-input>")) {
+        return Some(format!("!{command}"));
+    }
+    const HARNESS: [&str; 8] = [
         "<system-reminder>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>",
-        "<task-notification>", "<command-message>",
+        "<task-notification>", "<command-message>", "<bash-stdout>", "<bash-stderr>",
     ];
     if HARNESS.iter().any(|tag| trimmed.starts_with(tag)) {
         return None;
@@ -220,7 +224,12 @@ fn queued(record: &Map<String, Value>) -> Vec<Part> {
     if field("type") != "queued_command" || field("commandMode") != "prompt" || !human || meta {
         return Vec::new();
     }
-    let Some(text) = user_text(field("prompt")) else { return Vec::new() };
+    // With a picture in it the prompt is in blocks.
+    let prompt = match sent.get("prompt") {
+        Some(Value::Array(blocks)) => blocks.iter().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => field("prompt").to_string(),
+    };
+    let Some(text) = user_text(&prompt) else { return Vec::new() };
     let uuid = record.get("uuid").and_then(Value::as_str).unwrap_or("");
     let ts = record.get("timestamp").cloned().unwrap_or(Value::Null);
     vec![Part::Item(json!({"id": format!("{uuid}:0"), "ts": ts, "kind": "user", "text": text}))]
@@ -499,6 +508,14 @@ pub fn read_tail(path: &Path, before: Option<u64>, limit: usize) -> io::Result<P
         }
     }
     Ok(Page { items, before: if reached_start { None } else { Some(lines.cursor()) }, end })
+}
+
+/// Whether the file still has a line end where reading stopped: one that was cut short or written
+/// anew does not go on from there. One that cannot be read says nothing.
+pub fn goes_on(path: &Path, offset: u64) -> bool {
+    let Ok(mut file) = File::open(path) else { return true };
+    let mut last = [0u8; 1];
+    offset == 0 || (file.seek(SeekFrom::Start(offset - 1)).and_then(|_| file.read_exact(&mut last)).is_ok() && last[0] == b'\n')
 }
 
 /// Items in complete lines appended after `offset`, and the offset to continue from.
