@@ -198,3 +198,19 @@ it("opens the box for a path only when asked, not in every folder after", async 
   await tick();
   expect(screen.queryByRole("textbox", { name: t.pathInput })).toBeNull();
 });
+
+it("leaves the files picked in the folder alone while search results are shown", async () => {
+  const server = fakeServer({ "/w": [file("a.txt")] });
+  const hit = { name: "found.txt", path: "/w/x/found.txt", rel: "x/found.txt", parent: "/w/x", kind: "file", symlink: false, size: 1, modified: 1, mode: 0o644, hidden: false };
+  server.instead = (url) => (url.startsWith("/api/files/search") ? new Response(`event: hit\ndata: ${JSON.stringify(hit)}\n\nevent: done\ndata: {"count":1,"truncated":false}\n\n`) : undefined);
+  openFiles("/w");
+  fireEvent.click(await row("a.txt"));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "found" } });
+  const found = (await screen.findByText("found.txt")).closest("button")!;
+  // Enter on a result is the result's own.
+  expect(fireEvent.keyDown(found, { key: "Enter" })).toBe(true);
+  press("Delete");
+  await tick();
+  expect(screen.queryByText("opened")).toBeNull();
+  expect(server.asked.filter((one) => one.url === "/api/files/trash" && one.method === "POST")).toEqual([]);
+});
