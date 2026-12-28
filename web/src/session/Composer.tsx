@@ -76,7 +76,10 @@ export function Composer({ pane, state, onSend, onOpenTerminal }: Props) {
   function suggest(value: string, caret: number) {
     const token = slashToken(value, caret);
     if (!token) return setOffer(null);
-    commands.current ??= api.get<SlashCommand[]>(`/api/panes/${idPath(pane)}/commands`).catch(() => []);
+    commands.current ??= api.get<SlashCommand[]>(`/api/panes/${idPath(pane)}/commands`).catch(() => {
+      commands.current = null; // asked again at the next key
+      return [];
+    });
     void commands.current.then((all) => {
       // The box may have changed while the list was on its way.
       const el = box.current;
