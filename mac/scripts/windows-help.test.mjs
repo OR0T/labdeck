@@ -58,7 +58,7 @@ test("first-use searches lead to the SSH, port and login instructions, including
   const { search, visible } = guide();
   for (const [query, expected] of [
     ["SSH 별칭 -p", /Host my-lab[\s\S]*Port 2222[\s\S]*새로고침/],
-    ["실제 포트", /8770[\s\S]*9012[\s\S]*이 PC의 포트/],
+    ["실제 포트", /내 계정[\s\S]*8770[\s\S]*9012[\s\S]*직접 입력[\s\S]*이 PC의 포트/],
     ["인증 실패 BatchMode", /ssh -o BatchMode=yes my-lab exit/],
     ["첫로그인 설정코드", /Linux 터미널[\s\S]*~\/\.local\/bin\/labdeck setup-code[\s\S]*10분[\s\S]*10자/],
     ["안내 다시보기", /처음 연결 안내[\s\S]*로그인 후 설정 → 사용 안내[\s\S]*이전 버전[\s\S]*도움말 → Windows 사용법/],
