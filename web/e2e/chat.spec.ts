@@ -197,6 +197,30 @@ for (const taken of [true, false]) {
   });
 }
 
+test("a jump to the end still holds when an earlier page arrives", async ({ lab, signedIn: page }) => {
+  idle(lab, 80);
+  await open(lab, page);
+  const last = page.getByText("답변 79 입니다.");
+  await expect(last).toBeInViewport();
+
+  const held: Route[] = [];
+  await page.route("**/conversation?before=*", (route) => void held.push(route), { times: 1 });
+  const size = await list(page).evaluate((el) => {
+    el.scrollTop = 0;
+    return el.scrollHeight;
+  });
+  await expect.poll(() => held.length).toBe(1);
+  const jump = page.getByRole("button", { name: "최신으로" });
+  await jump.click();
+  await held[0].continue();
+
+  // Wait for the page of 50 rows to land before checking where we ended up.
+  await expect.poll(() => list(page).evaluate((el) => el.scrollHeight)).toBeGreaterThan(size + 1000);
+  await expect(last).toBeInViewport();
+  await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+  await expect(jump).toBeHidden();
+});
+
 /** What can be scrolled around the list: the page, or anything between it and the list. */
 const scrollsAround = (page: Page) =>
   list(page).evaluate((el) => {
