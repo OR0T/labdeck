@@ -93,6 +93,10 @@ fn words(line: &str) -> Vec<String> {
 
 /// The command a `confirm-before` runs after a yes.
 fn confirmed(command: &str) -> Option<String> {
+    // Bound in braces, it is printed as tmux reads it, quotes and all.
+    if let Some((_, block)) = command.strip_suffix('}').and_then(|command| command.split_once(" { ")) {
+        return Some(block.trim().to_string());
+    }
     let mut words = words(command).into_iter().skip(1).peekable();
     while let Some(flag) = words.next_if(|word| word.starts_with('-')) {
         if matches!(flag.as_str(), "-p" | "-c" | "-t") {
