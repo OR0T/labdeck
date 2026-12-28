@@ -6,6 +6,54 @@ const script = readFileSync(join(process.cwd(), "public/xpra-bridge.js"), "utf8"
 
 // A frame with just the packet interface of the installed HTML client.
 for (const modern of [false, true]) {
+  test(`clipboard packets for ${modern ? "Xpra 7" : "older Xpra"} stay between the keys typed before and after a composition`, async ({ page }) => {
+    await page.setContent("<iframe></iframe>");
+    const iframe = page.locator("iframe");
+    await iframe.evaluate((node, { modern, script }) => {
+      (node as HTMLIFrameElement).srcdoc = `<body><output></output><script>
+        ${modern ? 'const PACKET_TYPES = {keyboard_event: "keyboard-event", clipboard_data: "clipboard-data"};' : ""}
+        const out = document.querySelector("output");
+        class XpraClient {
+          connected = true;
+          focused_wid = 5;
+          id_to_window = {5: {metadata: {title: "xterm"}}};
+          key_packets = [];
+          ${modern ? "send_key_packets() { drain(); }" : ""}
+          send(packet) {
+            if (packet[1] === 5 && packet[3]) {
+              out.textContent += packet[2] === "Insert" ? this.clipboard_buffer : packet[2];
+            }
+          }
+        }
+        window.client = new XpraClient();
+        function drain() {
+          while (client.key_packets.length) client.send(client.key_packets.shift());
+        }
+      </script><script>${script}</script>
+      <script>document.addEventListener("DOMContentLoaded", () => {
+        const ime = document.getElementById("labdeck-ime");
+        function type(text) {
+          for (const ch of text) {
+            for (const down of [true, false]) client.key_packets.push(["${modern ? "keyboard-event" : "key-action"}", 5, ch, down]);
+          }
+        }
+        function compose(text) {
+          ime.dispatchEvent(new CompositionEvent("compositionstart"));
+          ime.value = text;
+          ime.dispatchEvent(new CompositionEvent("compositionend"));
+          ime.dispatchEvent(new KeyboardEvent("keydown", {key: " "}));
+        }
+        // Xpra's timer has not sent the first two keys yet. The next keys also
+        // arrive before the timer runs. No wall clock timing decides this order.
+        type("a ");
+        compose("한글");
+        type(" c");
+        drain();
+      });</script>`;
+    }, { modern, script });
+    await expect(iframe.contentFrame().locator("output")).toHaveJSProperty("textContent", "a 한글 c");
+  });
+
   test(`clipboard packets for ${modern ? "Xpra 7" : "older Xpra"} preserve Korean text and stop on failure`, async ({ page }) => {
     await page.setContent("<iframe></iframe>");
     const iframe = page.locator("iframe");

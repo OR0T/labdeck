@@ -303,6 +303,21 @@
     var wid = client && client.connected && (client.focused_wid || client.topwindow);
     if (!text) return;
     if (!wid) return pasteFailed();
+    // Xpra sends ordinary keys on a timer. Drain only the keys already typed,
+    // before this paste joins the queue. Later keys must stay behind the paste.
+    try {
+      if (typeof client.send_key_packets === "function") {
+        client.send_key_packets();
+      } else if (Array.isArray(client.key_packets)) {
+        // Older HTML clients drain the same queue inline in the timer.
+        while (client.key_packets.length) {
+          client.last_key_packet = client.key_packets.shift();
+          client.send(client.last_key_packet);
+        }
+      }
+    } catch (e) {
+      return pasteFailed();
+    }
     waiting.push({ text: text, wid: wid });
     sendWaiting();
   }
