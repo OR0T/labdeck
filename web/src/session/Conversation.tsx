@@ -55,6 +55,8 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
   const list = useRef<HTMLDivElement>(null);
   const before = useRef<number | null>(null);
   const fetching = useRef(false);
+  /** Counts the times the talk was begun anew: a page asked for before that is not of it. */
+  const begun = useRef(0);
   const stick = useRef(true);
   /** How tall the list and its view were when its end was last known to be in view. */
   const end = useRef({ height: 0, view: 0 });
@@ -121,9 +123,11 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
   const loadOlder = useCallback(async () => {
     if (fetching.current || before.current === null) return;
     fetching.current = true;
+    const mine = begun.current;
     try {
       while (before.current !== null) {
         const page = await fetchPage(before.current);
+        if (mine !== begun.current) return;
         before.current = page.before;
         if (page.items.length === 0) continue;
         const el = list.current;
@@ -135,7 +139,7 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     } catch {
       // Left as it is; the next scroll to the top tries again.
     } finally {
-      fetching.current = false;
+      if (mine === begun.current) fetching.current = false;
     }
   }, [fetchPage, virtualizer]);
 
@@ -143,6 +147,8 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
   useEffect(() => {
     if (!connected) return;
     let stale = false;
+    begun.current += 1;
+    fetching.current = false;
     folds.clear();
     keys.current.clear();
     looked.current = 0;
