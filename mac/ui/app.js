@@ -28,6 +28,7 @@
   }
 
   let currentState = null;
+  let shownPort = null;
   let sshHosts = [];
 
   const STATUS_LABELS = {
@@ -74,7 +75,9 @@
     if (state.config.host && !el.hostInput.value) {
       el.hostInput.value = state.config.host;
     }
-    if (state.config.remote_port) {
+    // Only a port that is new here: this runs at every try to connect, while another may be typed.
+    if (state.config.remote_port && state.config.remote_port !== shownPort) {
+      shownPort = state.config.remote_port;
       el.portInput.value = String(state.config.remote_port);
     }
 
