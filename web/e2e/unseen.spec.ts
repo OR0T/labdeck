@@ -385,6 +385,31 @@ for (const [where, leave] of [["put away", minimise], ["covered", cover]] as con
   }
 }
 
+test("a chat put away can still show the latest reply when the look back fails", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, ...talk(40));
+  await desktop(lab, page, "/s/main");
+  await expect(page.getByText("답변 39 입니다.")).toBeInViewport();
+  await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+  await list(page).evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+  await expect(page.getByRole("button", { name: "최신으로" })).toBeVisible();
+  await minimise(page);
+  await expect(list(page)).toBeHidden();
+  let attempts = 0;
+  await page.route((url) => url.pathname.endsWith("/conversation") && url.searchParams.has("before"), (route) => {
+    attempts++;
+    return route.fulfill({ status: 500, json: { message: "earlier page unavailable" } });
+  });
+  append(transcript, ...talk(30, 40));
+  await back(page);
+  await expect.poll(() => attempts).toBe(1);
+  await expect(page.getByText("답변 69 입니다.")).toBeInViewport();
+  await expect.poll(() => fromBottom(page)).toBeLessThan(4);
+  await page.getByLabel("메시지", { exact: true }).fill("계속");
+  await expect(page.getByRole("button", { name: "보내기", exact: true })).toBeEnabled();
+  expect(attempts).toBe(1);
+});
+
 test("a followed file is not read while its window is covered, and is read at once when seen", async ({ lab, signedIn: page }) => {
   lab.inHome("run.log", "first line\n");
   await desktop(lab, page, `/files/view?path=${encodeURIComponent(`${lab.home}/run.log`)}`);
