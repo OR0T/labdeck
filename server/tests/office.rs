@@ -525,6 +525,18 @@ fn a_group_of_drawings_in_word_shows_every_text_box_and_picture_in_it() {
 }
 
 #[test]
+fn a_field_inside_the_instruction_of_another_is_not_shown() {
+    let mark = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    let (begin, separate, end) = (mark("begin"), mark("separate"), mark("end"));
+    let body = format!(
+        "<w:p>{begin}<w:r><w:instrText>IF </w:instrText></w:r>{begin}<w:r><w:instrText>PAGE</w:instrText></w:r>{separate}<w:r><w:t>inner</w:t></w:r>{end}<w:r><w:instrText> = 1 a b</w:instrText></w:r>{separate}<w:r><w:t>result</w:t></w:r>{end}</w:p>"
+    );
+    let value = doc(Kind::Docx, &[("word/document.xml", &docx_body(&body))]);
+    let text = value["sections"][0]["blocks"].to_string();
+    assert!(text.contains("result") && !text.contains("inner"), "{text}");
+}
+
+#[test]
 fn hwpx_shows_captions_with_their_numbers_and_every_shape_of_a_group() {
     let caption = |side: &str, kind: &str, what: &str, n: u32, t: &str| {
         format!(r#"<hp:caption side="{side}"><hp:subList><hp:p><hp:run><hp:t>{what} </hp:t><hp:ctrl><hp:autoNum num="{n}" numType="{kind}"><hp:autoNumFormat type="DIGIT"/></hp:autoNum></hp:ctrl><hp:t> {t}</hp:t></hp:run></hp:p></hp:subList></hp:caption>"#)
