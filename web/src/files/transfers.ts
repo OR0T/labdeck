@@ -2,7 +2,7 @@
 
 import { withKey } from "../api";
 import { strings } from "../strings";
-import { baseName, contentUrl, folderOf, join } from "./format";
+import { baseName, folderOf, join } from "./format";
 
 export interface DroppedFile {
   file: File;
@@ -105,13 +105,16 @@ export function uploadOne(
       const now = performance.now();
       const dt = (now - lastTime) / 1000;
       const dBytes = ev.loaded - lastLoaded;
-      if (dt >= 0.08 && dBytes >= 0) {
+      const total = ev.lengthComputable ? ev.total : file.size;
+      // Coalesce progress bursts before waking the file browser. Always show the last byte.
+      if (dt < 0.125 && ev.loaded < total) return;
+      if (dt > 0 && dBytes >= 0) {
         const inst = dBytes / dt;
         smoothBps = smoothBps > 0 ? smoothBps * 0.65 + inst * 0.35 : inst;
         lastTime = now;
         lastLoaded = ev.loaded;
       }
-      onProgress(ev.loaded, ev.lengthComputable ? ev.total : file.size, smoothBps);
+      onProgress(ev.loaded, total, smoothBps);
     };
 
     xhr.onload = () => {
@@ -131,8 +134,6 @@ export function uploadOne(
     xhr.send(file);
   });
 
-  // Keep contentUrl referenced for consistency
-  void contentUrl;
   return {
     promise,
     abort: () => {
