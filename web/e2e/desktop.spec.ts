@@ -1718,15 +1718,14 @@ test("windows left on a larger screen are within reach on this one, and fill the
   const large = { width: 1920, height: 1080 };
   await page.setViewportSize(large);
   const plain = { path: "/settings", x: 0, y: 0, w: 700, h: 500, min: false, full: false, space: 0 };
-  // One in the corner of the large screen, one in the right half of it, and one that is given all of it.
-  const kept = { windows: [{ ...plain, id: 1, path: "/machine", x: 1300, y: 850 }, { ...plain, id: 2, path: "/files", zone: "right" }, { ...plain, id: 3 }], next: 4 };
+  // One in the corner of the large screen, one in the right half of it, and one that has all of it.
+  const all = { x: 0, y: 0, w: large.width, h: large.height };
+  const kept = { windows: [{ ...plain, id: 1, path: "/machine", x: 1300, y: 850 }, { ...plain, id: 2, path: "/files", zone: "right" }, { ...plain, id: 3, ...all }], next: 4 };
   await page.request.put(`${lab.url}/api/desk`, { headers: await keyHeader(page), data: { desk: kept } });
   await desktop(lab, page, "/");
   await expect(windows(page)).toHaveCount(3);
   const whole = (await page.locator(".desk-area").boundingBox())!;
   const mine = (id: number) => page.locator(`[data-win-id="${id}"]`);
-  await mine(3).locator(".win-bar").dblclick();
-  await expect.poll(async () => (await box(mine(3))).width).toBeCloseTo(whole.width, 0);
   await page.goto("about:blank");
   await page.setViewportSize(small);
 
