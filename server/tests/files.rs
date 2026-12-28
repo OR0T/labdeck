@@ -400,3 +400,25 @@ async fn put_into_a_folder_that_cannot_be_written_says_so() {
     assert_eq!(refused.status(), 403);
     assert_eq!(refused.json::<Value>().await.unwrap()["message"], "이 폴더에 쓸 권한이 없습니다.");
 }
+
+#[tokio::test]
+async fn an_edited_file_stays_in_its_group() {
+    use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared.txt");
+    std::fs::write(&path, "one").unwrap();
+    let own = std::fs::metadata(&path).unwrap().gid();
+    // Needs an account that is in two groups.
+    let mut groups = [0 as libc::gid_t; 256];
+    let count = unsafe { libc::getgroups(256, groups.as_mut_ptr()) }.max(0) as usize;
+    let Some(lab) = groups[..count].iter().copied().find(|g| *g != own) else { return };
+    chown(&path, None, Some(lab)).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
+    let url = format!("{}&overwrite=1&edit=1", content_url(&app, &path));
+    let saved = client.put(&url).body("two").send().await.unwrap();
+    assert_eq!(saved.status(), 201);
+    let meta = std::fs::metadata(&path).unwrap();
+    assert_eq!((std::fs::read_to_string(&path).unwrap().as_str(), meta.gid(), meta.mode() & 0o7777), ("two", lab, 0o660));
+}
