@@ -76,7 +76,12 @@ async function fetchPiece(path: string, range?: string, decode = false): Promise
   const eol: "lf" | "crlf" = response.headers.get("x-labdeck-eol")?.toLowerCase() === "crlf" ? "crlf" : "lf";
   const symlink = response.headers.get("x-labdeck-symlink") === "1";
 
-  let bytes = new Uint8Array(await response.arrayBuffer());
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch {
+    return { kind: "error", message: t.unreachable };
+  }
   const match = /bytes (\d+)-\d+\/(\d+)/.exec(response.headers.get("content-range") ?? "");
   let start = match ? Number(match[1]) : 0;
   const total = match ? Number(match[2]) : bytes.length;
