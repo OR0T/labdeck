@@ -103,7 +103,15 @@ async fn a_socket_that_stops_answering_is_dropped() {
     let app = app_on(&tmux, Duration::from_millis(100)).await;
     for path in paths(&tmux) {
         let mut ws = open(&app, &path, &app.session().await).await;
-        assert_eq!(pings(&mut ws, Duration::from_millis(250)).await.min(1), 1, "{path}");
+        // The first one may take a while on a busy computer.
+        let mut seen = 0;
+        for _ in 0..20 {
+            seen += pings(&mut ws, Duration::from_millis(250)).await;
+            if seen > 0 {
+                break;
+            }
+        }
+        assert!(seen > 0, "{path}: no ping in five seconds");
         // Not reading means not answering: the client library sends pongs only while it is polled.
         tokio::time::sleep(Duration::from_millis(700)).await;
         assert_eq!(ended(&mut ws, Duration::from_secs(1)).await, Some(0), "{path}");
