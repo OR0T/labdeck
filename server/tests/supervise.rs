@@ -208,13 +208,13 @@ async fn status_reports_only_this_installation() {
     let mine = run.labdeck(&["status", "--port", &port]);
     assert!(mine.status.success());
     let text = String::from_utf8_lossy(&mine.stdout).to_string();
-    assert!(text.starts_with("running"), "{text}");
-    assert!(text.contains(&port), "{text}");
+    // The Windows app reads the first line (mac/src-tauri/src/windows-server.sh).
+    assert!(text.lines().next().unwrap().starts_with(&format!("running on port {port} (pid ")), "{text}");
 
     let other = impostor("someone-else").to_string();
     let theirs = run.labdeck(&["status", "--port", &other]);
     assert!(!theirs.status.success());
-    assert!(String::from_utf8_lossy(&theirs.stdout).starts_with("not running"));
+    assert!(String::from_utf8_lossy(&theirs.stdout).starts_with("not running on port "));
 
     let nobody = run.labdeck(&["status", "--port", &free_port().to_string()]);
     assert!(!nobody.status.success());
