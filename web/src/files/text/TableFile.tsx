@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { strings } from "../../strings";
 import { ask, type Line, type Opened, type Page, type TableShape } from "./api";
 import { LineViewer } from "./LineViewer";
-import { Plot } from "./Plot";
+import { Plot } from "./TablePlot";
 import { cells, isComment, widths } from "./table";
 
 const t = strings.textFile;
