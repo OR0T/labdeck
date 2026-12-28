@@ -573,6 +573,8 @@ pub async fn upload(
             if overwrite {
                 if let Some(st) = cur_st {
                     if (st.st_mode & libc::S_IFMT) == libc::S_IFREG {
+                        // A file shared with a group stays shared with it, where the account may say so.
+                        dirfd.chgrp_nofollow(&tmp_for_place, st.st_gid);
                         dirfd.chmod_nofollow(&tmp_for_place, st.st_mode & 0o7777).map_err(write_error)?;
                     }
                 }
