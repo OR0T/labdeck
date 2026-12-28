@@ -102,9 +102,13 @@ async fn another_program_on_ipv6_does_not_keep_labdeck_down_and_the_owner_is_tol
 #[tokio::test]
 async fn where_ipv6_is_free_it_is_taken_and_where_there_is_none_labdeck_goes_on_without() {
     use labdeck::app::{listen_v6, V6};
-    let port = free_port();
-    assert!(matches!(listen_v6("::1".parse().unwrap(), port).await, V6::Bound(_)));
-    let _other = std::net::TcpListener::bind(("::1", port)).unwrap();
+    // Have the kernel choose a free port and keep it for the Held check.
+    // Closing and rebinding leaves a race with the other server tests.
+    let V6::Bound(listener) = listen_v6("::1".parse().unwrap(), 0).await else {
+        panic!("could not bind IPv6 loopback");
+    };
+    let port = listener.local_addr().unwrap().port();
+    assert_ne!(port, 0);
     assert!(matches!(listen_v6("::1".parse().unwrap(), port).await, V6::Held));
     // An address this machine does not have, as ::1 is on a machine without IPv6.
     assert!(matches!(listen_v6("2001:db8::1".parse().unwrap(), port).await, V6::Missing));
