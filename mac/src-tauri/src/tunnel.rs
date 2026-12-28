@@ -363,6 +363,8 @@ async fn run_supervisor(
 ) {
     let mut target: Option<(String, u16)> = None;
     let mut backoff_secs: u64 = 1;
+    #[cfg(windows)]
+    let mut proxy_for = None;
 
     loop {
         let Some((host, remote_port)) = target.clone() else {
@@ -503,7 +505,11 @@ async fn run_supervisor(
             }
         };
 
-        let (ssh_local_port, mut proxy) = if port_fallback {
+        #[cfg(windows)]
+        let use_proxy = port_fallback || proxy_for == target;
+        #[cfg(not(windows))]
+        let use_proxy = port_fallback;
+        let (ssh_local_port, mut proxy) = if use_proxy {
             match pick_ephemeral_port() {
                 Ok(ephemeral) => match PortProxy::start(local_port, ephemeral, remote_port).await {
                     Ok(p) => (ephemeral, Some(p)),
@@ -516,7 +522,7 @@ async fn run_supervisor(
                                 host: Some(host.clone()),
                                 remote_port,
                                 local_port: None,
-                                port_fallback: true,
+                                port_fallback,
                                 shared_tunnel: false,
                                 url: None,
                                 message: Some("로컬 프록시를 시작하지 못했습니다.".into()),
@@ -538,7 +544,7 @@ async fn run_supervisor(
                             host: Some(host.clone()),
                             remote_port,
                             local_port: None,
-                            port_fallback: true,
+                            port_fallback,
                             shared_tunnel: false,
                             url: None,
                             message: Some("임시 포트를 열지 못했습니다.".into()),
@@ -577,7 +583,7 @@ async fn run_supervisor(
         );
 
         #[cfg(windows)]
-        let mut cmd = windows_ssh::command(ssh_local_port, remote_port, port_fallback);
+        let mut cmd = windows_ssh::command(ssh_local_port, remote_port, use_proxy);
         #[cfg(not(windows))]
         let mut cmd = {
             let forward_spec = format!("{ssh_local_port}:127.0.0.1:{remote_port}");
@@ -708,6 +714,11 @@ async fn run_supervisor(
                         ProbeResult::Ready => {
                             #[cfg(windows)]
                             if !windows_ssh::owns_forward(child.id(), ssh_local_port, local_port) {
+                                // AddressFamily inet can leave ::1 unbound. Let the app own both
+                                // listeners on the next attempt, keeping the same web origin.
+                                if !use_proxy {
+                                    proxy_for = target.clone();
+                                }
                                 update_snapshot(&shared, &on_change, TunnelSnapshot {
                                     status: TunnelStatus::Reconnecting,
                                     host: Some(host.clone()),

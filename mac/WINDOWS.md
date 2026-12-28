@@ -21,9 +21,9 @@ It uses the same server and web client as the [Mac app](README.md).
 
 The app starts its own forward. If localhost port 8770 is busy on either
 loopback address, it tries another port. A different port is a different web
-origin, so another login may be necessary. For tools that require 8770, free
-that port first. Check for a conflicting `LocalForward` or a forced
-`AddressFamily` in your SSH config if the app cannot verify its listeners.
+origin, so another login may be necessary. If SSH binds IPv4 only, the app
+retries with its own dual-stack listener. Check for a conflicting
+`LocalForward` in your SSH config if the app cannot verify its listeners.
 
 ## Build from source
 
