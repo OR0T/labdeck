@@ -148,6 +148,31 @@ async fn content_serves_whole_files_and_ranges() {
 }
 
 #[tokio::test]
+async fn a_pdf_range_keeps_the_original_bytes_and_headers_without_text_detection() {
+    use std::io::Write;
+    let app = spawn_app().await;
+    let client = app.login().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("paper.PDF");
+    let mut pdf = std::fs::File::create(&file).unwrap();
+    pdf.set_len(2 * 1024 * 1024).unwrap();
+    pdf.write_all(b"%PDF-1.7\r\n").unwrap();
+    let url = format!("{}&decode=1", content_url(&app, &file));
+    let head = client.head(&url).send().await.unwrap();
+    assert_eq!(head.status(), 200);
+    assert_eq!(head.headers()["content-length"], "2097152");
+    assert!(!head.headers().contains_key("x-labdeck-encoding"));
+    let part = client.get(&url).header("range", "bytes=5-9").send().await.unwrap();
+    assert_eq!(part.status(), 206);
+    assert_eq!(part.headers()["content-range"], "bytes 5-9/2097152");
+    assert_eq!(part.headers()["content-type"], "application/pdf");
+    assert_eq!(part.headers()["content-security-policy"], "frame-ancestors 'self'");
+    assert_eq!(part.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(part.headers()["etag"], head.headers()["etag"]);
+    assert_eq!(&part.bytes().await.unwrap()[..], b"1.7\r\n");
+}
+
+#[tokio::test]
 async fn content_of_a_large_file_arrives_whole() {
     let app = spawn_app().await;
     let client = app.login().await;

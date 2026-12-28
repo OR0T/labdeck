@@ -45,17 +45,30 @@ pub struct Package {
     rels: HashMap<String, Rc<Rels>>,
 }
 
-/// A CFB file is Office's old format, or a newer file under a password.
-fn what_cfb(file: &mut File) -> Refused {
+const CFB_CHUNK: usize = 64 * 1024;
+
+/// A CFB file is Office's old format, or a newer file under a password. Both
+/// are refused, so keep only one block and the possible start of a split name.
+fn what_cfb(file: &mut (impl Read + Seek), clock: &Clock) -> Refused {
     let name: Vec<u8> = "EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let mut head = Vec::new();
-    if file.seek(SeekFrom::Start(0)).is_err() || file.take(FILE_MAX).read_to_end(&mut head).is_err() {
+    let marker = memchr::memmem::Finder::new(&name);
+    if file.rewind().is_err() {
         return Refused::Broken;
     }
-    if head.windows(name.len()).any(|w| w == name) {
-        Refused::Encrypted
-    } else {
-        Refused::OldFormat
+    let mut source = file.take(FILE_MAX);
+    let mut block = Vec::with_capacity(CFB_CHUNK + name.len());
+    loop {
+        if clock.over() {
+            return Refused::TooLarge;
+        }
+        match source.by_ref().take(CFB_CHUNK as u64).read_to_end(&mut block) {
+            Err(_) => return Refused::Broken,
+            Ok(0) => return Refused::OldFormat,
+            Ok(_) if marker.find(&block).is_some() => return Refused::Encrypted,
+            Ok(_) => {
+                block.drain(..block.len().saturating_sub(name.len() - 1));
+            }
+        }
     }
 }
 
@@ -68,7 +81,7 @@ impl Package {
         let mut magic = [0u8; 8];
         file.seek(SeekFrom::Start(0)).map_err(|_| Refused::Broken)?;
         if file.read_exact(&mut magic).is_ok() && magic == CFB {
-            return Err(what_cfb(&mut file));
+            return Err(what_cfb(&mut file, &Clock::new(limits, stop)));
         }
         file.seek(SeekFrom::Start(0)).map_err(|_| Refused::Broken)?;
         if entry_count(&mut file, len)? > ENTRIES_MAX as u64 {
@@ -243,4 +256,40 @@ pub fn media(file: File, part: &str) -> Result<(&'static str, Vec<u8>), Refused>
     }
     let kind = picture(&bytes).ok_or(Refused::Broken)?;
     Ok((kind, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn cfb_finds_the_utf16_marker_at_every_block_boundary_and_stops_early() {
+        let clock = Clock::new(&Limits::default(), Stop::default());
+        let marker: Vec<u8> = "EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        for split in 0..=marker.len() {
+            let mut bytes = CFB.to_vec();
+            bytes.resize(CFB_CHUNK - split, 0);
+            bytes.extend_from_slice(&marker);
+            bytes.resize(CFB_CHUNK * 8, 0);
+            let mut file = Cursor::new(bytes);
+            assert_eq!(what_cfb(&mut file, &clock), Refused::Encrypted);
+            let blocks = if split == marker.len() { 1 } else { 2 };
+            assert_eq!(file.position(), (blocks * CFB_CHUNK) as u64);
+        }
+    }
+
+    #[test]
+    fn cfb_does_not_match_partial_names_or_read_after_cancellation() {
+        let stop = Stop::default();
+        let clock = Clock::new(&Limits::default(), stop.clone());
+        let mut bytes = CFB.to_vec();
+        bytes.resize(CFB_CHUNK - 1, 0);
+        bytes.extend("EncryptedPackag".encode_utf16().flat_map(u16::to_le_bytes));
+        let mut file = Cursor::new(bytes);
+        assert_eq!(what_cfb(&mut file, &clock), Refused::OldFormat);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(what_cfb(&mut file, &clock), Refused::TooLarge);
+        assert_eq!(file.position(), 0);
+    }
 }

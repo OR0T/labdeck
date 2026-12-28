@@ -130,9 +130,17 @@ fn detect_eol(bytes: &[u8]) -> &'static str {
     if crlf > 0 && crlf >= lf_only { "crlf" } else { "lf" }
 }
 
-fn shown(path: &Path, sample: &[u8], is_full_file: bool) -> Shown {
+/// Only a potential text file needs a sample. A PDF byte range, for instance,
+/// can go straight to that range without reading up to 2 MiB from the front.
+async fn shown(
+    path: &Path,
+    file: &mut (impl tokio::io::AsyncRead + Unpin),
+    len: u64,
+    sniff_full: bool,
+) -> std::io::Result<(Shown, Vec<u8>)> {
     let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    match extension.as_str() {
+    let mut sample = Vec::new();
+    let detected = match extension.as_str() {
         "png" => Shown::As("image/png"),
         "jpg" | "jpeg" => Shown::As("image/jpeg"),
         "gif" => Shown::As("image/gif"),
@@ -148,11 +156,16 @@ fn shown(path: &Path, sample: &[u8], is_full_file: bool) -> Shown {
         "webm" => Shown::As("video/webm"),
         "mov" => Shown::As("video/quicktime"),
         other if BINARY.contains(&other) => Shown::Download,
-        _ => match detect_text_encoding(sample, !is_full_file) {
-            Some(enc) => Shown::Text(enc),
-            None => Shown::Download,
-        },
-    }
+        _ => {
+            // Check the whole file for editable text. A NUL after the first
+            // 8 KiB must still prevent a binary file from becoming editable.
+            let sniff_len = if sniff_full { len } else { len.min(SNIFF as u64) };
+            sample.resize(sniff_len as usize, 0);
+            file.read_exact(&mut sample).await?;
+            detect_text_encoding(&sample, !sniff_full).map_or(Shown::Download, Shown::Text)
+        }
+    };
+    Ok((detected, sample))
 }
 
 /// `filename*=UTF-8''…`, which carries any name without quoting problems.
@@ -232,15 +245,9 @@ pub async fn content(
     let download = target.download.is_some();
     let want_decode = target.decode.is_some() && !download;
 
-    // For files <= 2 MiB that are not forced downloads, inspect the entire file so binary
-    // bytes after the first 8 KiB are never mistaken for editable text.
     let sniff_full = !download && len <= FULL_SNIFF_LIMIT;
-    let sniff_len = if sniff_full { len as usize } else { SNIFF.min(len as usize) };
     let mut file = tokio::fs::File::from_std(std_file);
-    let mut sample = vec![0u8; sniff_len];
-    file.read_exact(&mut sample).await.map_err(io_error)?;
-
-    let detected = shown(&path, &sample, sniff_full);
+    let (detected, sample) = shown(&path, &mut file, len, sniff_full).await.map_err(io_error)?;
     let (kind, inline, text_enc) = match detected {
         Shown::As(kind) => (kind, true, None),
         Shown::Text(TextEnc::Utf8) => ("text/plain; charset=utf-8", true, Some(TextEnc::Utf8)),
@@ -610,6 +617,31 @@ fn _unused_io(_: &dyn Read, _: &dyn Seek, _: &dyn AsRawFd) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn fixed_types_need_no_sample_even_for_a_two_mib_file() {
+        for name in ["paper.PDF", "image.png", "figure.svg", "audio.wav", "movie.mp4", "weights.pt", "archive.zip"] {
+            // The file length is known from stat. Any attempt to read a sample would hit EOF.
+            let mut empty = tokio::io::empty();
+            let (detected, sample) = shown(Path::new(name), &mut empty, FULL_SNIFF_LIMIT, true).await.unwrap();
+            assert!(matches!(detected, Shown::As(_) | Shown::Download), "{name}");
+            assert_eq!(sample.capacity(), 0, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_types_still_check_the_whole_editable_file_or_a_bounded_prefix() {
+        let mut data = vec![b'a'; SNIFF + 1];
+        data.push(0);
+        let len = data.len() as u64;
+        let path = Path::new("run.log");
+        let (detected, sample) = shown(path, &mut data.as_slice(), len, true).await.unwrap();
+        assert!(matches!(detected, Shown::Download));
+        assert_eq!(sample.len(), data.len());
+        let (detected, sample) = shown(path, &mut data.as_slice(), len, false).await.unwrap();
+        assert!(matches!(detected, Shown::Text(TextEnc::Utf8)));
+        assert_eq!(sample.len(), SNIFF);
+    }
 
     #[test]
     fn cp949_is_written_as_it_was_read() {
