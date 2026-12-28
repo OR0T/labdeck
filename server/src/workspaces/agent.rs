@@ -122,8 +122,13 @@ fn found_on(path: &str) -> HashMap<&'static str, PathBuf> {
 /// The owner's shell, asked for the environment an interactive terminal has.
 fn login_shell(shell: &str, home: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(shell);
+    // tcsh takes -l only alone. Like every shell it is a login shell too when its name starts with -.
+    if shell.ends_with("csh") {
+        command.arg0(format!("-{shell}")).args(["-ic", "env -0"]);
+    } else {
+        command.args(["-lic", "env -0"]);
+    }
     command
-        .args(["-lic", "env -0"])
         .env("HOME", home)
         .env_remove("DISPLAY")
         .env_remove("XAUTHORITY")
@@ -205,6 +210,21 @@ mod tests {
         let ids: Vec<&str> = text.split_whitespace().collect();
         assert_eq!(ids.len(), 2, "{text}");
         assert_eq!(ids[0], ids[1]);
+    }
+
+    #[tokio::test]
+    async fn the_path_is_found_whatever_the_login_shell_is() {
+        for (shell, file, line) in [("/bin/bash", ".bash_profile", "PATH=/mine/bin:$PATH"), ("/usr/bin/zsh", ".zprofile", "PATH=/mine/bin:$PATH"), ("/usr/bin/tcsh", ".login", "setenv PATH /mine/bin:$PATH")] {
+            if !Path::new(shell).is_file() {
+                eprintln!("skipped: no {shell}");
+                continue;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(file), format!("{line}\n")).unwrap();
+            let out = login_shell(shell, dir.path()).output().await.unwrap();
+            assert!(out.status.success(), "{shell}");
+            assert!(path_in(&out.stdout).unwrap().split(':').any(|dir| dir == "/mine/bin"), "{shell}");
+        }
     }
 
     #[tokio::test]
