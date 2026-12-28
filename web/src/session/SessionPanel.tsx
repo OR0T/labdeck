@@ -233,7 +233,7 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
         {whole ? (
           <WindowTiles key={window.id} window={window} onTmux={onTmux} />
         ) : view === "chat" ? (
-          <Conversation key={pane.id} pane={pane.id} state={pane.agent?.state ?? null} onOpenTerminal={() => show({ view: "term" })} />
+          <Conversation key={pane.id} pane={pane.id} state={pane.agent?.state ?? null} background={pane.agent?.background ?? 0} onOpenTerminal={() => show({ view: "term" })} />
         ) : (
           <>
             {beside?.native && <div className="native-note">{t.nativeNote}</div>}

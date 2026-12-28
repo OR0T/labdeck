@@ -198,6 +198,7 @@ pub async fn annotate(state: &AppState, snapshot: &mut Snapshot) {
                     state: info.state.as_str(),
                     summary: info.summary.clone(),
                     since: info.since,
+                    background: info.located.background,
                 });
             }
         }
