@@ -62,6 +62,8 @@ pub type StateCallback = Arc<dyn Fn(TunnelSnapshot) + Send + Sync>;
 pub struct TunnelManager {
     tx: mpsc::UnboundedSender<ControlMsg>,
     snapshot: Arc<Mutex<TunnelSnapshot>>,
+    /// Closed once the tunnel is shut down and its ssh has ended.
+    ended: Mutex<std::sync::mpsc::Receiver<()>>,
 }
 
 impl TunnelManager {
@@ -69,12 +71,14 @@ impl TunnelManager {
         let (tx, rx) = mpsc::unbounded_channel();
         let snapshot = Arc::new(Mutex::new(TunnelSnapshot::default()));
         let snap_clone = Arc::clone(&snapshot);
+        let (running, ended) = std::sync::mpsc::channel();
 
         tauri::async_runtime::spawn(async move {
             run_supervisor(rx, snap_clone, on_change).await;
+            drop(running);
         });
 
-        Self { tx, snapshot }
+        Self { tx, snapshot, ended: Mutex::new(ended) }
     }
 
     pub fn snapshot(&self) -> TunnelSnapshot {
@@ -93,8 +97,11 @@ impl TunnelManager {
         let _ = self.tx.send(ControlMsg::Disconnect);
     }
 
+    /// Ends the tunnel and waits until its ssh is gone: the app quits or starts again right after,
+    /// and an ssh left behind would hold the port.
     pub fn shutdown(&self) {
         let _ = self.tx.send(ControlMsg::Shutdown);
+        let _ = self.ended.lock().unwrap().recv_timeout(Duration::from_secs(2));
     }
 }
 
@@ -951,5 +958,22 @@ mod tests {
         let now = wait_for(&tunnel, |now| now.status != TunnelStatus::Idle);
         assert_eq!(now.host.as_deref(), Some("labdeck-test.invalid"));
         tunnel.shutdown();
+    }
+
+    #[test]
+    fn ssh_has_ended_when_the_app_is_told_it_may_quit() {
+        use std::io::Read;
+        // Takes ssh's connection and never answers, so ssh stays.
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let host = format!("ssh://nobody@{}", server.local_addr().unwrap());
+        let tunnel = TunnelManager::new(Arc::new(|_| {}));
+        tunnel.connect(host, free_port());
+        let (mut ssh, _) = server.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        tunnel.shutdown();
+        ssh.set_nonblocking(true).unwrap();
+        // What ssh said first, then the end of the connection rather than a wait for more.
+        let ended = ssh.read_to_end(&mut Vec::new());
+        assert!(!ended.is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock));
     }
 }
