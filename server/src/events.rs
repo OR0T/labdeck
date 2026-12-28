@@ -49,6 +49,17 @@ impl Hub {
         let _ = self.sender.send(frame);
     }
 
+    /// Sends a tmux listing to every page when it is not the last one they had. Says whether it was sent.
+    fn listed(&self, frame: Frame) -> bool {
+        let mut last = self.last_tmux.lock().unwrap_or_else(|p| p.into_inner());
+        let changed = last.as_deref() != Some(&*frame);
+        if changed {
+            *last = Some(frame.clone());
+            self.publish(frame);
+        }
+        changed
+    }
+
     /// Asks for a fresh tmux listing now instead of at the next poll.
     pub fn refresh(&self) {
         self.refresh.notify_one();
@@ -97,15 +108,8 @@ pub async fn poll(state: AppState) {
         if state.hub.listeners() == 0 {
             continue;
         }
-        let Some(frame) = tmux_frame(&state).await else { continue };
-        let changed = {
-            let mut last = state.hub.last_tmux.lock().unwrap_or_else(|p| p.into_inner());
-            let changed = last.as_deref() != Some(&*frame);
-            *last = Some(frame.clone());
-            changed
-        };
-        if changed {
-            state.hub.publish(frame);
+        if let Some(frame) = tmux_frame(&state).await {
+            state.hub.listed(frame);
         }
     }
 }
@@ -163,8 +167,8 @@ async fn serve(state: AppState, mut socket: WebSocket, device: i64) {
     let mut tick = tokio::time::interval(FOLLOW);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     if let Some(frame) = tmux_frame(&state).await {
-        *state.hub.last_tmux.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame.clone());
-        if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
+        // One that every page is sent comes to this one with the others.
+        if !state.hub.listed(frame.clone()) && socket.send(Message::Text(frame.to_string().into())).await.is_err() {
             return;
         }
     }
