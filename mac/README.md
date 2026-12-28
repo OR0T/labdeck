@@ -23,6 +23,15 @@ A lightweight macOS wrapper (Tauri 2 + system WebKit) for labdeck.
   `tauri.conf.json`, and replaces the app. The release workflow signs it with the
   `TAURI_SIGNING_PRIVATE_KEY` repository secret; local builds make no update files and need no key.
 
+## What the app expects of the server
+
+The app may be older or newer than the server. It relies on these, and `server/tests/app.rs` and the server's relay and guard tests hold them:
+
+- `GET /api/auth/state` answers 200 without signing in, with JSON that has `configured` and `authed`, not in chunks. The app knows by it that a port already in use is labdeck.
+- `HEAD /` answers below 500 once labdeck is up, and `GET /` is the page.
+- The server takes requests whose `Host` is `localhost`, `127.0.0.1` or `labdeck.localhost` with its own port. Where the app has labdeck on another port, its proxy puts the server's port in `Host`, `Origin` and `Referer`, and the app's own back in `Location`.
+- Tools opened from the page are at `p<port>-<pass>.labdeck.localhost`, with labdeck's port.
+
 ## Build locally (macOS, Apple Silicon)
 
 Prerequisites: Rust toolchain (`rustc`/`cargo`) and Node.js (`npm`). No Xcode.app required
