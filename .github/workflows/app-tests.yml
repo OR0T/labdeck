@@ -60,7 +60,9 @@ jobs:
           if (!$second.WaitForExit(10000) -or $second.ExitCode -ne 0) { throw "Second instance stayed open or failed" }
           # The first start after an install sets WebView2 up, and closing waits for that: 7 s were
           # measured here, against 0.05 s once it is ready.
+          $asked = Get-Date
           if (!$first.CloseMainWindow() -or !$first.WaitForExit(60000)) { throw "Main window did not close" }
+          Write-Host "Closed after $([int]((Get-Date) - $asked).TotalMilliseconds) ms"
       - uses: actions/upload-artifact@v4
         with:
           name: labdeck-windows-x64-test
