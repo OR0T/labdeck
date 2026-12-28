@@ -304,3 +304,40 @@ async fn what_tmux_just_copied_is_told_and_what_is_old_is_not() {
     assert_eq!(copied().await, json!({"text": null}));
     assert_eq!(app.client.get(app.url("/api/tmux/copied")).send().await.unwrap().status(), 401);
 }
+
+/// tmux takes `#` in a name or a folder for a format, and `;` at the end of a word for the end of the command.
+#[tokio::test]
+async fn names_and_folders_are_taken_as_they_are_written() {
+    let tmux = TestTmux::start();
+    let (app, client) = app_on(&tmux).await;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap().join("a#Sb");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.to_str().unwrap();
+    let r = client.post(app.url("/api/tmux/sessions")).json(&json!({"name": "c#S", "path": folder})).send().await.unwrap();
+    assert_eq!(r.status(), 201);
+    let id = r.json::<Value>().await.unwrap()["id"].as_str().unwrap().to_string();
+    let r = client.post(app.url("/api/tmux/sessions")).json(&json!({"name": "end;", "path": "/tmp"})).send().await.unwrap();
+    assert_eq!(r.status(), 201);
+    let names = tmux.run(&["list-sessions", "-F", "#{session_name}"]);
+    assert!(names.lines().any(|name| name == "c#S") && names.lines().any(|name| name == "end;"), "{names}");
+    let shown = |target: String| tmux.run(&["display-message", "-p", "-t", &target, "#{pane_current_path}"]);
+    let at = std::time::Instant::now();
+    while shown(format!("{id}:")).is_empty() && at.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(shown(format!("{id}:")), folder);
+
+    let pane = tmux.run(&["display-message", "-p", "-t", &format!("{id}:"), "#{pane_id}"]);
+    let r = client.post(app.url(&format!("/api/tmux/sessions/{id}/windows"))).json(&json!({"from_pane": pane})).send().await.unwrap();
+    let window = r.json::<Value>().await.unwrap()["id"].as_str().unwrap().to_string();
+    let at = std::time::Instant::now();
+    while shown(window.clone()).is_empty() && at.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(shown(window.clone()), folder);
+    for name in ["#S", "make;"] {
+        client.patch(app.url(&format!("/api/tmux/windows/{window}"))).json(&json!({"name": name})).send().await.unwrap();
+        assert_eq!(tmux.run(&["display-message", "-p", "-t", &window, "#{window_name}"]), name);
+    }
+}
