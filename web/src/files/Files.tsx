@@ -159,6 +159,8 @@ export default function Files() {
   const activeHandles = useRef<Map<string, UploadHandle>>(new Map());
   const cancelledIds = useRef<Set<string>>(new Set());
   const dragCounter = useRef(0);
+  /** The question on the screen about a file that is there already: two uploads ask one after the other. */
+  const conflictTurn = useRef<Promise<unknown>>(Promise.resolve());
 
   const shellRef = useRef<HTMLDivElement>(null);
   const typeAhead = useRef<{ buf: string; timer: ReturnType<typeof setTimeout> | null }>({ buf: "", timer: null });
@@ -992,16 +994,22 @@ export default function Files() {
           const alsoNames = knownRestConflicts.slice(0, 5).map((x) => x.displayName);
           const alsoMore = Math.max(0, knownRestConflicts.length - alsoNames.length);
 
-          setConflictApplyAll(false);
-          const picked = await new Promise<{ choice: ConflictChoice | "cancel"; applyAll: boolean }>((resolve) =>
-            setUploadConflict({
-              name: item.displayName,
-              alsoNames,
-              alsoMore,
-              answer: (c, applyAll) => resolve({ choice: c, applyAll }),
-            }),
-          );
-          setUploadConflict(null);
+          const ask = conflictTurn.current.then(() => {
+            setConflictApplyAll(false);
+            return new Promise<{ choice: ConflictChoice | "cancel"; applyAll: boolean }>((resolve) =>
+              setUploadConflict({
+                name: item.displayName,
+                alsoNames,
+                alsoMore,
+                answer: (c, applyAll) => {
+                  setUploadConflict(null);
+                  resolve({ choice: c, applyAll });
+                },
+              }),
+            );
+          });
+          conflictTurn.current = ask;
+          const picked = await ask;
           choice = picked.choice;
           if (picked.applyAll && choice !== "cancel") {
             batchChoice = choice;
