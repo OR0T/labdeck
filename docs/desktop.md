@@ -2,6 +2,10 @@
 
 ## Phone, tablet, and desktop layouts
 
+On a first visit, **3단계 둘러보기** lets you try the server, session and program controls on examples. This does not run commands or start a tool. **기능 찾기** explains each screen and offers to open it. To skip the invitation on this device, press **건너뛰기**. Reopen the guide from **설정 → 사용 안내** or from the desktop menu bar. Opening Papers or Pages can start their helper programs, as explained before the button to open each screen.
+
+To start a terminal, open **터미널** in the Dock (or **세션** in a menu), choose **새 세션** and give it a name. Leave **시작 폴더** empty for the server home directory, or type an existing absolute path on the server. If you have a session, the last active folder is suggested.
+
 On screens narrower than 600 px, each screen fills the display with the navigation bar along the bottom.
 
 ![Four labdeck screens on a phone: the list of tmux sessions, a conversation with Claude Code about a training run that stopped, the terminal of the same session with a row of keys under it, and the server screen with its meters.](images/phone.png)
