@@ -15,8 +15,49 @@
           <p class="subtitle" id="subtitle">SSH 터널로 서버의 labdeck에 연결합니다.</p>
         </div>
         <span class="pill pill-idle" id="status-pill">대기</span>
-        <button type="button" class="btn btn-secondary win-only" id="btn-help">Windows 사용법</button>
+        <div class="win-only guide-links">
+          <button type="button" class="btn btn-ghost" id="btn-guide" aria-controls="connection-guide">처음 연결 안내</button>
+          <button type="button" class="btn btn-secondary" id="btn-help">Windows 사용법</button>
+        </div>
+        <span id="help-error" class="win-only" role="status"></span>
       </header>
+
+      <section class="card win-only" id="connection-guide" aria-label="처음 연결 안내" hidden>
+        <ol class="guide-steps" aria-label="연결 순서">
+          <li id="step-host"><span>1</span> SSH 호스트</li>
+          <li id="step-server"><span>2</span> 서버 확인</li>
+          <li id="step-login"><span>3</span> 로그인</li>
+        </ol>
+        <div id="guide-host" hidden>
+          <h2 tabindex="-1" aria-describedby="step-host">SSH 호스트 선택하기</h2>
+          <p>평소 접속하는 서버를 고르거나 <code>사용자@서버</code>를 입력하세요. 앞의 <code>ssh</code>는 뺍니다.</p>
+          <div class="guide-example">
+            <div>PowerShell 예시<code>ssh my-lab</code></div>
+            <span aria-hidden="true">→</span>
+            <div>앱의 SSH 호스트<code>my-lab</code></div>
+          </div>
+          <p>암호 입력 없이 SSH로 접속할 수 있어야 합니다. 처음 접속할 때는 PowerShell에서 서버 키 지문을 관리자와 확인하세요.</p>
+        </div>
+        <div id="guide-server" hidden>
+          <h2 tabindex="-1" aria-describedby="step-server">서버에서 labdeck 확인하기</h2>
+          <p>포트는 따로 정한 값이 없으면 <strong>8770</strong>으로 두세요. <strong>서버 확인</strong>은 내 계정의 상태만 조회합니다.</p>
+          <ul>
+            <li>실행 중이면 <strong>연결</strong>을 누르세요. 포트가 다를 때만 먼저 <strong>확인한 포트 적용</strong>을 누르세요.</li>
+            <li>꺼져 있으면 <strong>서버 실행</strong>을, 설치 전이면 계정과 포트를 확인한 뒤 <strong>설치하고 실행</strong>을 누르세요.</li>
+          </ul>
+        </div>
+        <div id="guide-login" hidden>
+          <h2 tabindex="-1" aria-describedby="step-login">labdeck에 로그인하기</h2>
+          <p>설정 코드를 묻는 경우에만 같은 계정으로 SSH에 접속해 <strong>Linux 터미널</strong>에서 실행하세요.</p>
+          <code class="guide-command">~/.local/bin/labdeck setup-code</code>
+          <p>10분 안에 앱에 코드를 입력하고 비밀번호를 10자 이상으로 정하세요. 이미 설정했다면 기존 labdeck 비밀번호를 쓰세요.</p>
+        </div>
+        <div class="guide-actions">
+          <button type="button" class="btn btn-ghost" id="guide-skip">건너뛰기</button>
+          <button type="button" class="btn btn-secondary" id="guide-back" hidden>이전</button>
+          <button type="button" class="btn btn-secondary" id="guide-next">다음</button>
+        </div>
+      </section>
 
       <section class="card status-card hidden" id="status-card">
         <div class="status-row">
@@ -69,12 +110,13 @@
             </label>
             <button type="button" class="btn btn-secondary win-only" id="btn-default">기본값 8770</button>
           </details>
-          <p class="win-only note">Labdeck 포트입니다. SSH 포트는 SSH 설정을 따릅니다. PC 쪽 포트 충돌은 앱이 자동으로 피합니다.</p>
-          <div class="win-only check-block" id="check-block">
-            <p id="check-hint" class="note">처음이라면 <strong>서버 확인</strong>으로 시작하세요. 설치가 필요하면 먼저 알려드립니다.</p>
-            <div id="check-result" role="status" aria-live="polite"></div>
+          <p class="win-only note" id="port-note">SSH 포트는 SSH 설정을 따르며, 이 PC의 포트는 자동으로 정합니다.</p>
+          <div class="win-only check-block" id="check-block" role="group" aria-label="서버 확인" tabindex="-1">
+            <p id="check-hint" class="note">공용 서버에서는 <strong>서버 확인</strong>으로 내 계정의 포트인지 먼저 확인하세요. <strong>연결</strong>은 바로 접속합니다.</p>
+            <div id="check-result" role="status" aria-live="polite" aria-atomic="true"></div>
             <button type="button" class="btn btn-primary" id="btn-setup" hidden>설치하고 실행</button>
-            <button type="button" class="btn btn-secondary" id="btn-apply" hidden>확인한 포트 적용</button>
+            <button type="button" class="btn btn-primary" id="btn-apply" hidden>확인한 포트 적용</button>
+            <button type="button" class="btn btn-secondary" id="btn-login-guide" aria-controls="connection-guide" hidden>첫 로그인 방법</button>
           </div>
           <div class="form-actions">
             <button type="button" class="btn btn-secondary win-only" id="btn-check">서버 확인</button>
