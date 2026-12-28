@@ -1995,6 +1995,11 @@ dependencies = [
 name = "labdeck-mac"
 version = "1.6.9"
 dependencies = [
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "serde",
  "serde_json",
  "tauri",

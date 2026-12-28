@@ -1,5 +1,7 @@
 mod close;
 mod config;
+#[cfg(target_os = "macos")]
+pub mod dialogs;
 mod proxy;
 mod ssh_config;
 mod tunnel;
@@ -340,6 +342,12 @@ fn create_main_window(app: &AppHandle, state: &Arc<AppState>) -> tauri::Result<(
             }
         })
         .build()?;
+
+    #[cfg(target_os = "macos")]
+    win.with_webview(|view| {
+        // SAFETY: on macOS `inner` is the window's WKWebView, and this runs on the main thread.
+        dialogs::install(unsafe { &*view.inner().cast::<objc2_web_kit::WKWebView>() });
+    })?;
 
     // On macOS, clicking the red close button hides the main window instead of quitting.
     let win_for_close = win.clone();
