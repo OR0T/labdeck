@@ -565,6 +565,22 @@ async fn placements_send_the_size_and_never_the_picture_again() {
 }
 
 
+#[tokio::test]
+async fn a_pane_moved_to_another_session_goes_on_showing() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-window", "-d", "-t", "base:", "-n", "moving", "/bin/sh"]);
+    tmux.run(&["new-session", "-d", "-s", "other", "-n", "main", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:moving");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    tmux.run(&["move-window", "-s", "base:moving", "-t", "other:"]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    tmux.run(&["send-keys", "-t", &pane, "echo moved-$((40+2))", "Enter"]);
+    let seen = read_until(&mut ws, "moved-42", Duration::from_secs(3)).await;
+    assert!(seen.texts.iter().all(|t| t["type"] != "closed"), "{:?}", seen.texts);
+}
+
 /// A terminal attached to the session may have left the pane scrolled back, which the page does not show.
 #[tokio::test]
 async fn what_is_typed_reaches_the_program_though_the_pane_is_scrolled_back_in_a_terminal() {
