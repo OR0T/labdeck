@@ -22,7 +22,7 @@ AI usage (AI 사용량) shows 5-hour and weekly usage limits and reset times for
   ```
 
   To keep an existing status line, pass it after `--` (`labdeck claude-status -- your-command`); it receives the same input and its output is displayed.
-- Codex needs no setup. Labdeck checks the last 256 KiB of each of the five most recently modified rollouts in `~/.codex/sessions/YYYY/MM/DD`, including resumed sessions in older folders. It skips symbolic links and shows the latest recorded limits it finds. If none of those tails contains limits, Codex has no row.
+- Codex needs no setup. Labdeck checks the last 256 KiB of each of the five most recently modified rollouts in `~/.codex/sessions/YYYY/MM/DD`, including resumed sessions in older folders. It follows no symbolic links below `sessions` and shows the latest recorded limits it finds. If none of those tails contains limits, Codex has no row.
 - Antigravity limits come from `agy /usage`, polled at most every 5 minutes while the screen is open. Set `LABDECK_AGY=/path/to/agy` (or `agy` in `config.toml`), or set it to an empty value to disable polling.
 
 ## Shared cloud pods

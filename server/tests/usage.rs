@@ -123,7 +123,7 @@ fn codex_checks_only_five_recent_tails_including_resumed_sessions_in_old_folders
 }
 
 #[test]
-fn codex_usage_ignores_links_in_each_directory_and_at_the_file() {
+fn codex_usage_follows_the_accounts_own_folder_elsewhere_and_no_link_below_it() {
     use std::os::unix::fs::symlink;
     let other = tempfile::tempdir().unwrap();
     let name = ".codex/sessions/2026/01/01/rollout-foreign.jsonl";
@@ -133,7 +133,9 @@ fn codex_usage_ignores_links_in_each_directory_and_at_the_file() {
         let link = home.path().join(relative);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         symlink(other.path().join(relative), &link).unwrap();
-        assert!(labdeck::usage::codex(home.path(), 0).is_none(), "{relative:?}");
+        // The folder may be kept on another disk, by a link of the owner's own.
+        let moved = [".codex", ".codex/sessions"].map(Path::new).contains(&relative);
+        assert_eq!(labdeck::usage::codex(home.path(), 0).is_some(), moved, "{relative:?}");
     }
 }
 

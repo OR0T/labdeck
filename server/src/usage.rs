@@ -220,8 +220,8 @@ fn last_limits(file: &Rollout) -> Option<(i64, Value)> {
 }
 
 pub fn codex(home: &Path, now: i64) -> Option<Tool> {
-    let codex = directory(&home.join(".codex"))?;
-    let sessions = directory(&pinned(&codex).join("sessions"))?;
+    // The account may keep its folder on another disk, by a link. Below it none is followed.
+    let sessions = directory(&home.join(".codex/sessions").canonicalize().ok()?)?;
     let mut files = Vec::with_capacity(NEWEST + 1);
     newest(sessions, 3, &mut files);
     let (at, limits) = files.iter().filter_map(last_limits).max_by_key(|(at, _)| *at)?;
