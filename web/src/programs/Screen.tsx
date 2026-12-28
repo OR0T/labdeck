@@ -47,6 +47,7 @@ export function Screen({ workspace, on, shown, off, empty, strip, children }: Pr
   const [hidpi, setHidpi] = useState<boolean>(false);
   const [clipOpen, setClipOpen] = useState(false);
   const [clipDraft, setClipDraft] = useState("");
+  const clipSent = useRef({ text: "", at: 0 });
   const [clipFromX11, setClipFromX11] = useState("");
   const [clipCopied, setClipCopied] = useState(false);
   const [clipFailure, setClipFailure] = useState<string>();
@@ -92,8 +93,16 @@ export function Screen({ workspace, on, shown, off, empty, strip, children }: Pr
       if (type === "labdeck-xpra-windows" && Array.isArray(event.data.windows)) setWindows(event.data.windows);
       else if (type === "labdeck-xpra-state") told(String(event.data.attempt), Boolean(event.data.connected));
       else if (type === "labdeck-xpra-closed") told(String(event.data.attempt), false);
-      else if (type === "labdeck-xpra-paste-failed") setClipFailure(url);
-      else if (type === "labdeck-xpra-clipboard" && typeof event.data.text === "string") {
+      else if (type === "labdeck-xpra-paste-failed") {
+        setClipFailure(url);
+        // What was just sent from the box is there again, unless something else was written since.
+        const { text, at } = clipSent.current;
+        clipSent.current = { text: "", at: 0 };
+        if (text && Date.now() - at < 5000) {
+          setClipDraft((now) => now || text);
+          setClipOpen(true);
+        }
+      } else if (type === "labdeck-xpra-clipboard" && typeof event.data.text === "string") {
         setClipFromX11(event.data.text);
         navigator.clipboard?.writeText(event.data.text).catch(() => {});
       }
@@ -144,6 +153,7 @@ export function Screen({ workspace, on, shown, off, empty, strip, children }: Pr
     if (!clipDraft) return;
     setClipFailure(undefined);
     send({ type: "labdeck-xpra-paste", text: clipDraft, paste: andPaste });
+    clipSent.current = { text: clipDraft, at: Date.now() };
     setClipDraft("");
     if (andPaste) setClipOpen(false);
   }

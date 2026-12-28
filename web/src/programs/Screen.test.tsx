@@ -24,6 +24,21 @@ it("reports a rejected paste only from the current program frame", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("gives a text back that could not be sent to a program", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.spyOn(api, "post").mockResolvedValue({ name: "xpra-1" });
+  await act(async () => { render(<Screen workspace="w" on shown off={null} />); });
+  const frame = screen.getByTitle<HTMLIFrameElement>("프로그램 화면");
+  fireEvent.click(screen.getByRole("button", { name: "클립보드" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "report_timing" } });
+  fireEvent.submit(screen.getByRole("textbox").closest("form")!);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  act(() => void window.dispatchEvent(new MessageEvent("message", {
+    origin: new URL(frame.src).origin, source: frame.contentWindow, data: { type: "labdeck-xpra-paste-failed" },
+  })));
+  expect(screen.getByRole("textbox")).toHaveValue("report_timing");
+});
+
 it("copies what a program copied also on a page without the browser's clipboard, and says so only when it did", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.spyOn(api, "post").mockResolvedValue({ name: "xpra-1" });
