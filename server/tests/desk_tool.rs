@@ -991,6 +991,18 @@ fn a_long_output_is_whole_after_labdeck_was_started_again_while_a_line_ran() {
 }
 
 #[test]
+fn text_that_is_in_most_lines_of_a_long_output_is_found() {
+    let Some(desk) = desk() else { return };
+    desk.done(json!({"do": "run", "line": "seq 200000; sleep 4", "no_wait": true}));
+    std::thread::sleep(Duration::from_secs(2));
+    let stream = desk.send(json!({"do": "wait", "text": "[0-9]", "seconds": 5}));
+    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line).expect("an answer");
+    assert!(line.contains("found: 200000"), "{line}");
+}
+
+#[test]
 fn the_mcp_server_gives_pictures_and_ends_a_call_that_is_called_off() {
     let Some(mut desk) = desk() else { return };
     desk.logger("one", "400x230+50+60");
