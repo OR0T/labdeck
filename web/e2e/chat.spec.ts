@@ -1,3 +1,5 @@
+import { symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page, Route } from "@playwright/test";
 import { age, append, expect, say, test, type Lab } from "./fixtures";
 
@@ -253,4 +255,52 @@ test("with the keyboard up a finger on the box or the head does not slide the pa
   // A page enlarged with two fingers still has to be moved about.
   await keyboard(450, 1.5);
   expect(await moves(page, ".composer-bar")).toBe(true);
+});
+
+/** A small picture in the account's files, and Claude's handing it over in the talk. */
+function handOver(lab: Lab): string {
+  const path = join(lab.home, "그림 하나.png");
+  writeFileSync(path, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64"));
+  append(idle(lab), say.tool("toolu_handed", "SendUserFile", { files: [path], caption: "그림을 드립니다" }), say.result("toolu_handed", "1 file delivered to user."));
+  return path;
+}
+
+test("a file handed over is shown in the talk, downloaded and opened in labdeck", async ({ lab, signedIn: page, browserName }) => {
+  handOver(lab);
+  await open(lab, page);
+  await expect(page.getByText("그림을 드립니다")).toBeVisible();
+  await expect.poll(() => page.locator(".handed-picture img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+  // The WebKit made for tests shows what Safari saves.
+  if (browserName !== "webkit") {
+    const coming = page.waitForEvent("download");
+    await page.getByRole("button", { name: "내려받기" }).click();
+    expect((await coming).suggestedFilename().normalize("NFC")).toBe("그림 하나.png");
+  }
+  await page.getByRole("link", { name: "그림 하나.png" }).click();
+  await expect(page).toHaveURL(/\/files\/view\?path=/);
+});
+
+test("the line of a file handed over opens the file from the terminal", async ({ lab, signedIn: page }) => {
+  const path = handOver(lab);
+  lab.tmux("send-keys", "-t", "main:0.0", "C-c", "");
+  // A short name for the line to fit a phone's width.
+  const short = `/tmp/${process.pid}.png`;
+  symlinkSync(path, short);
+  try {
+    lab.tmux("send-keys", "-t", "main:0.0", `clear; printf '› [image] ${short} (1.6MB)\\n'`, "Enter");
+    await page.goto(`${lab.url}/s/main?view=term`);
+    const host = page.locator(".term-host");
+    const rows = () => host.evaluate((element) => (element as HTMLElement & { labdeckView(): { rows: string[] } }).labdeckView().rows);
+    await expect.poll(async () => (await rows()).some((row) => row.startsWith("› [image]"))).toBe(true);
+    const at = (await rows()).findIndex((row) => row.startsWith("› [image]"));
+    const screen = (await host.locator(".xterm-screen").boundingBox())!;
+    const cols = Number(await page.locator("[data-cols]").first().getAttribute("data-cols"));
+    const [x, y] = [screen.x + (screen.width * 14.5) / cols, screen.y + (screen.height * (at + 0.5)) / (await rows()).length];
+    await page.mouse.move(x, y - 40);
+    await page.mouse.move(x, y);
+    await page.mouse.click(x, y);
+    await expect(page).toHaveURL(new RegExp(`/files/view\\?path=%2Ftmp%2F${process.pid}\\.png`));
+  } finally {
+    unlinkSync(short);
+  }
 });

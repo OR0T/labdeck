@@ -1,5 +1,8 @@
 import { memo, useState } from "react";
-import type { Item } from "../../api";
+import { Link } from "react-router-dom";
+import { keyed, type Item } from "../../api";
+import { baseName, contentUrl, isImageName, viewUrl } from "../../files/format";
+import { download } from "../../files/open";
 import { strings } from "../../strings";
 import { DiffView } from "./DiffView";
 import { FoldButton, useFold } from "./Fold";
@@ -16,6 +19,14 @@ function published(item: Tool): string | null {
   return /https:\/\/claude\.ai\/(?:code\/)?artifact\/[\w-]+/.exec(item.result.text)?.[0] ?? null;
 }
 
+/** The files handed to the owner, by their whole paths, and what was said with them. */
+function handed(item: Tool): { files: string[]; caption: string } | null {
+  if (item.name !== "SendUserFile" || !item.result || item.result.error) return null;
+  const { files, caption } = (item.input ?? {}) as { files?: unknown; caption?: unknown };
+  const whole = Array.isArray(files) ? files.filter((path): path is string => typeof path === "string" && path.startsWith("/")) : [];
+  return { files: whole, caption: typeof caption === "string" ? caption : "" };
+}
+
 const fileName = (input: unknown) => {
   const path = (input as { file_path?: unknown } | null)?.file_path;
   return typeof path === "string" ? (path.split("/").pop() ?? "") : "";
@@ -25,6 +36,7 @@ const fileName = (input: unknown) => {
 export const ToolItem = memo(function ToolItem({ item }: { item: Tool }) {
   const [open, toggle] = useFold(item.id);
   const artifact = published(item);
+  const given = handed(item);
   return (
     <div className="item-fold">
       <FoldButton open={open} onToggle={toggle}>
@@ -43,6 +55,10 @@ export const ToolItem = memo(function ToolItem({ item }: { item: Tool }) {
           <span className="artifact-open">{t.artifactOpen}</span>
         </a>
       )}
+      {given?.caption && <p className="handed-caption">{given.caption}</p>}
+      {given?.files.map((path) => (
+        <HandedFile key={path} path={path} />
+      ))}
       {item.result?.images && (
         <div className="pictures">
           {item.result.images.map((place) => (
@@ -59,6 +75,33 @@ export const ToolItem = memo(function ToolItem({ item }: { item: Tool }) {
     </div>
   );
 });
+
+/** A file handed over: a picture is shown, and any file opens in labdeck or is downloaded. */
+function HandedFile({ path }: { path: string }) {
+  const [state, setState] = useState<"there" | "unseen" | "failed">("there");
+  return (
+    <>
+      {isImageName(path) && state === "there" && (
+        <Link className="handed-picture" to={viewUrl(path)} tabIndex={-1} aria-hidden="true">
+          <img src={keyed(contentUrl(path))} alt="" loading="lazy" onError={() => setState("unseen")} />
+        </Link>
+      )}
+      <div className="artifact">
+        <Link className="artifact-name ellipsis" to={viewUrl(path)} title={path}>
+          {baseName(path)}
+        </Link>
+        <button type="button" className="artifact-open" onClick={() => void download(path).catch(() => setState("failed"))}>
+          {t.handedDownload}
+        </button>
+      </div>
+      {state === "failed" && (
+        <p className="handed-caption" role="alert">
+          {t.handedGone}
+        </p>
+      )}
+    </>
+  );
+}
 
 function Output({ text, cut, error }: { text: string; cut: boolean; error: boolean }) {
   const [all, setAll] = useState(false);

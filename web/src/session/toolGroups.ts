@@ -11,8 +11,8 @@ export interface ToolGroup {
 
 export type Row = Item | ToolGroup;
 
-/** A tool that has nothing more to show on its row: finished, without an error, and not an artifact whose address is shown under it. */
-const quiet = (item: Item): item is Tool => item.kind === "tool" && item.result !== null && !item.result.error && item.name !== "Artifact";
+/** A tool that has nothing more to show on its row: finished, without an error, and not an artifact or a file handed over, which are shown under it. */
+const quiet = (item: Item): item is Tool => item.kind === "tool" && item.result !== null && !item.result.error && item.name !== "Artifact" && item.name !== "SendUserFile";
 
 export function groupTools(items: Item[]): Row[] {
   const rows: Row[] = [];

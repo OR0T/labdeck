@@ -15,7 +15,7 @@ describe("groupTools", () => {
     if (group.kind === "tools") expect(group.tools.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
   });
 
-  it("leaves a lone tool, a running one, a failed one and a published artifact as they are", () => {
+  it("leaves a lone tool, a running one, a failed one, a published artifact and a file handed over as they are", () => {
     const rows = groupTools([
       tool("t1", "Bash"),
       said("a"),
@@ -24,9 +24,10 @@ describe("groupTools", () => {
       tool("t4", "Read"),
       tool("t5", "Bash", { text: "no", error: true }),
       tool("t6", "Read"),
-      tool("t7", "Artifact"),
+      tool("t7", "SendUserFile"),
+      tool("t8", "Artifact"),
     ]);
-    expect(rows.map((row) => row.id)).toEqual(["t1", "a", "t2", "t3", "t4", "t5", "t6", "t7"]);
+    expect(rows.map((row) => row.id)).toEqual(["t1", "a", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]);
   });
 
   it("tells which row holds an item, inside a group too", () => {

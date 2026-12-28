@@ -6,11 +6,14 @@ import "@xterm/xterm/css/xterm.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/700.css";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
+import { useNavigate } from "react-router-dom";
+import { viewUrl } from "../files/format";
 import { readPref, terminalFontSize } from "../prefs";
 import { strings } from "../strings";
 import { terminalColours, terminalFont, THEME_CHANGED } from "../theme";
 import { api } from "../api";
 import { useAway, useFront, useSeen } from "../shell/seen";
+import { handedLinks } from "./handed";
 import { foldBlank } from "./fold";
 import { bytes } from "./keys";
 import { Concealer, Pictures, placements } from "./pictures";
@@ -306,6 +309,9 @@ export function PaneScreen(props: Props) {
   const handle = useRef<PaneHandle | null>(null);
   const now = useRef(props);
   now.current = props;
+  const go = useNavigate();
+  const navigate = useRef(go);
+  navigate.current = go;
   const leads = Boolean(props.fitTo);
   const current = useRef<((on: boolean) => void) | null>(null);
   const isCurrent = props.current ?? true;
@@ -375,6 +381,7 @@ export function PaneScreen(props: Props) {
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.open(element);
+    term.registerLinkProvider(handedLinks(term, (path) => navigate.current(viewUrl(path))));
     drawNow.current = selectionWaits(term);
     keepReversed(term);
     // Drawn with WebGL again, its cursor blinks again.
