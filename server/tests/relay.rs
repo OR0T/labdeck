@@ -742,3 +742,18 @@ async fn a_tool_without_a_sign_in_keeps_its_policy() {
     let csp = format!("frame-ancestors http://localhost:{}", app.port);
     assert_eq!(framing(&app, &host, &csp).await, (csp.clone(), Some("DENY".to_string())));
 }
+
+#[tokio::test]
+async fn a_tool_that_just_started_opens_while_another_is_in_use() {
+    let (first, second) = (tool().await, tool().await);
+    let app = spawn_app().await;
+    let signed = app.login().await;
+    running(&app, "sunlight", first);
+    let host = open(&app, &signed, first).await;
+    assert_eq!(bare().get(app.url("/seen")).header("host", &host).send().await.unwrap().status(), 200);
+
+    // The list of running tools was made for that request, before this one ran.
+    running(&app, "sunlight", second);
+    let host = open(&app, &signed, second).await;
+    assert_eq!(bare().get(app.url("/seen")).header("host", &host).send().await.unwrap().status(), 200);
+}

@@ -148,7 +148,10 @@ fn pass(state: &AppState, device: i64, port: u16, owner: Option<u32>) -> Option<
 
 /// The name under which this device reaches one tool through the relay.
 async fn open(State(state): State<AppState>, Authed(device): Authed, headers: axum::http::HeaderMap, JsonBody(wanted): JsonBody<Wanted>) -> Result<Response, ApiError> {
-    let mine = running(&state).await.iter().any(|(_, port)| *port == wanted.port);
+    let ports = running(&state).await;
+    let mine = ports.iter().any(|(_, port)| *port == wanted.port);
+    // The page is asked for next: a list kept from before the tool started does not know it.
+    *state.relay.ports.lock().unwrap() = Some((state.clock.now(), ports));
     let owner = match state.reviews.shared_at(wanted.port, state.clock.now()) {
         _ if mine => None,
         Some((_, owner)) => Some(owner),
