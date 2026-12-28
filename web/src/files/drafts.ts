@@ -29,12 +29,16 @@ function stored(path: string): Draft | undefined {
   }
 }
 
+/** Only looks: another window may be writing it. */
 export function draftOf(path: string): Draft | undefined {
-  const here = drafts.get(path);
-  if (here) return here;
-  const kept = stored(path);
-  if (kept) own.add(path);
-  return kept;
+  return drafts.get(path) ?? stored(path);
+}
+
+/** For an editor that goes on with it, and may then throw it away. */
+export function takeDraft(path: string): Draft | undefined {
+  const draft = draftOf(path);
+  if (draft) own.add(path);
+  return draft;
 }
 
 export function keepDraft(path: string, draft: Draft) {

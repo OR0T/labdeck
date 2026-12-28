@@ -18,7 +18,7 @@ it("a text not saved is there in the next page, until it is saved or let go", as
   first.keepDraft("/w/a.txt", { draft: "new", data });
   vi.advanceTimersByTime(500);
   const next = await page();
-  expect(next.draftOf("/w/a.txt")).toEqual({ draft: "new", data });
+  expect(next.takeDraft("/w/a.txt")).toEqual({ draft: "new", data });
   expect(next.draftOf("/w/b.txt")).toBeUndefined();
   next.forgetDraft("/w/a.txt");
   expect((await page()).draftOf("/w/a.txt")).toBeUndefined();
@@ -49,6 +49,8 @@ it("a window that only shows the file leaves the text another one is editing", a
   const edits = await page();
   edits.keepDraft("/w/a.txt", { draft: "new", data });
   vi.advanceTimersByTime(500);
+  // Drawn again meanwhile, it looks once more.
+  expect(shows.draftOf("/w/a.txt")).toBeDefined();
   shows.forgetDraft("/w/a.txt");
   expect((await page()).draftOf("/w/a.txt")).toEqual({ draft: "new", data });
 });

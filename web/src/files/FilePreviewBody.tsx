@@ -4,7 +4,7 @@ import { keyed, withKey } from "../api";
 import { strings } from "../strings";
 import { baseName, contentUrl, extensionOf, fileSize, viewAs, type ViewKind } from "./format";
 import { CsvTable } from "./CsvTable";
-import { draftOf, forgetDraft, keepDraft } from "./drafts";
+import { draftOf, forgetDraft, keepDraft, takeDraft } from "./drafts";
 import { isHighlightable, parseCsv, tokenizeCode } from "./preview";
 import { putAway } from "../shell/seen";
 import { MD_PLUGINS, SAFE_MD_COMPONENTS, sandboxHtml } from "./safeRender";
@@ -167,7 +167,7 @@ function TextAndCodePane({
   startEditing?: boolean;
   onLeaveEdit?: () => void;
 }) {
-  const [kept] = useState(() => draftOf(path));
+  const [kept] = useState(() => takeDraft(path));
   const [loaded, setLoaded] = useState<Loaded | null>(kept ? { kind: "text", data: kept.data } : null);
   const [wrap, setWrap] = useState(true);
   const [sourceMode, setSourceMode] = useState(false);
