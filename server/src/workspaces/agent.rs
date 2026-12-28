@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::OnceCell;
 
-use super::shell::quote;
+use super::shell::{front, quote};
 use crate::desk_tool::GUIDE;
 use crate::xpra::write_private_file;
 
@@ -28,6 +28,64 @@ pub enum Kind {
 
 pub const KINDS: [Kind; 3] = [Kind::Claude, Kind::Agy, Kind::Codex];
 
+/// The foreground group may outlive the CLI it launched. PID alone is
+/// reusable, so remember the start ticks of both processes (stat field 22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Running {
+    kind: Kind,
+    shell: u32,
+    group: u32,
+    leader_start: u64,
+    pid: u32,
+    start: u64,
+}
+
+impl Running {
+    pub(super) fn still_running(&self, proc: &Path, shell: u32) -> bool {
+        self.shell == shell && self.kind.foreground(proc, shell).as_ref() == Some(self)
+    }
+
+    pub(super) fn version(self) -> String {
+        format!("{}-{}-{}-{}", self.group, self.leader_start, self.pid, self.start)
+    }
+}
+
+/// /proc/<pid>/stat, only for live members of this foreground job.
+fn member(proc: &Path, pid: u32, parent: u32, group: u32) -> Option<(String, u64)> {
+    let stat = std::fs::read_to_string(proc.join(format!("{pid}/stat"))).ok()?;
+    let (name, rest) = stat.rsplit_once(')')?;
+    let (_, command) = name.split_once('(')?;
+    let mut fields = rest.split_whitespace();
+    if matches!(fields.next()?, "Z" | "X" | "T" | "t")
+        || fields.next()?.parse::<u32>().ok()? != parent
+        || fields.next()?.parse::<u32>().ok()? != group
+        || fields.nth(2)?.parse::<u32>().ok()? != group
+    {
+        return None;
+    }
+    Some((command.to_string(), fields.nth(13)?.parse().ok()?))
+}
+
+/// Skip Node options, never search arbitrary script arguments for a CLI name.
+fn node_script(dir: &Path, kind: Kind) -> Option<()> {
+    use std::io::Read;
+    let mut bytes = [0; 4096];
+    let n = std::fs::File::open(dir.join("cmdline")).ok()?.read(&mut bytes).ok()?;
+    let mut args = bytes[..n].split(|c| *c == 0).skip(1);
+    let script = loop {
+        match args.next()? {
+            b"-r" | b"--require" | b"--import" | b"--loader" => { args.next()?; }
+            b"--" => break args.next()?,
+            b"-e" | b"--eval" | b"-p" | b"--print" => return None,
+            option if option.starts_with(b"--") => continue,
+            script => break script,
+        }
+    };
+    let script = Path::new(std::str::from_utf8(script).ok()?);
+    (script.file_stem()? == kind.name()
+        || (kind == Kind::Claude && script.ends_with("@anthropic-ai/claude-code/cli.js"))).then_some(())
+}
+
 impl Kind {
     pub fn name(self) -> &'static str {
         match self {
@@ -35,6 +93,59 @@ impl Kind {
             Kind::Agy => "agy",
             Kind::Codex => "codex",
         }
+    }
+
+    /// Only the requested CLI in front of this shell. A job the owner started
+    /// after an agent exited must not be mistaken for that agent.
+    pub(super) fn foreground(self, proc: &Path, shell: u32) -> Option<Running> {
+        let group = front(proc, &shell.to_string())?.parse::<u32>().ok()?;
+        if group <= 1 || group == shell {
+            return None;
+        }
+        let (command, leader_start) = member(proc, group, shell, group)?;
+        let running = |pid, start| Running { kind: self, shell, group, leader_start, pid, start };
+        if command == self.name() {
+            return Some(running(group, leader_start));
+        }
+        let dir = proc.join(group.to_string());
+        match command.as_str() {
+            "node" | "nodejs" => {
+                node_script(&dir, self)?;
+                // Claude Code can itself be JavaScript. The Codex npm script
+                // only launches the native CLI, and can wait without one.
+                if self != Kind::Codex {
+                    return Some(running(group, leader_start));
+                }
+            }
+            "sh" | "bash" | "dash" | "zsh" => {}
+            _ => return None,
+        }
+        let children = std::fs::read_to_string(dir.join(format!("task/{group}/children"))).ok()?;
+        let mut found = None;
+        for (index, child) in children.split_whitespace().enumerate() {
+            if index >= 64 { return None; }
+            let pid = child.parse().ok()?;
+            let Some((name, start)) = member(proc, pid, group, group) else { continue };
+            if name == self.name() && found.replace(running(pid, start)).is_some() {
+                return None;
+            }
+        }
+        found
+    }
+
+    /// Enter only queues input. Allow the shell to start the CLI, then catch
+    /// launchers that immediately exit (bad options, missing runtime, etc.).
+    pub(super) async fn started(self, proc: &Path, shell: u32) -> Option<Running> {
+        let agent = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Some(agent) = self.foreground(proc, shell) {
+                    break agent;
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        }).await.ok()?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        agent.still_running(proc, shell).then_some(agent)
     }
 }
 
@@ -166,6 +277,62 @@ fn on_path(name: &str, path: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_launch_must_stay_in_the_same_live_foreground_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let proc = dir.path();
+        for pid in ["11", "22", "33"] {
+            std::fs::create_dir(proc.join(pid)).unwrap();
+        }
+        let front = |group| std::fs::write(proc.join("11/stat"), format!("11 (sh) S 1 11 11 5 {group}")).unwrap();
+        let stat = |head: &str, start: u64| format!("{head} {}{start}", "0 ".repeat(13));
+        let job = |name, state| std::fs::write(proc.join("22/stat"), stat(&format!("22 ({name}) {state} 11 22 11 5 22"), 100)).unwrap();
+        front(22);
+        job("node", "S");
+        std::fs::write(proc.join("22/cmdline"), b"node\0/bin/other.js\0codex\0").unwrap();
+        assert_eq!(Kind::Codex.foreground(proc, 11), None);
+        std::fs::write(proc.join("22/cmdline"), b"node\0/bin/codex.js\0").unwrap();
+        assert_eq!(Kind::Codex.foreground(proc, 11), None, "only the launcher");
+        std::fs::create_dir_all(proc.join("22/task/22")).unwrap();
+        std::fs::write(proc.join("22/task/22/children"), "33").unwrap();
+        let child = |start| std::fs::write(proc.join("33/stat"), stat("33 (codex) S 22 22 11 5 22", start)).unwrap();
+        child(101);
+        let wrapped = Kind::Codex.started(proc, 11).await.unwrap();
+        std::fs::write(proc.join("22/cmdline"), b"node\0--enable-source-maps\0/bin/codex.js\0").unwrap();
+        assert!(wrapped.still_running(proc, 11));
+        std::fs::write(proc.join("22/cmdline"), b"node\0/bin/other.js\0codex\0").unwrap();
+        assert!(!wrapped.still_running(proc, 11));
+        std::fs::write(proc.join("22/cmdline"), b"node\0/bin/codex.js\0").unwrap();
+        child(102);
+        assert!(!wrapped.still_running(proc, 11), "same pid, different child");
+        std::fs::write(proc.join("33/stat"), stat("33 (codex) S 22 33 11 5 22", 101)).unwrap();
+        assert_eq!(Kind::Codex.foreground(proc, 11), None, "background child");
+        std::fs::write(proc.join("22/cmdline"), b"node\0-r\0init\0/lib/@anthropic-ai/claude-code/cli.js\0").unwrap();
+        assert!(Kind::Claude.foreground(proc, 11).is_some());
+        // A wrapper which execs the CLI must also work.
+        std::fs::write(proc.join("22/cmdline"), b"node\0/bin/codex.js\0").unwrap();
+        let (running, ()) = tokio::join!(biased; Kind::Codex.started(proc, 11), async { job("codex", "S") });
+        let running = running.unwrap();
+        assert!(running.still_running(proc, 11));
+        assert!(!running.still_running(proc, 12));
+        std::fs::write(proc.join("22/stat"), stat("22 (codex) S 11 22 11 5 22", 200)).unwrap();
+        assert!(!running.still_running(proc, 11), "reused group id");
+        for state in ["Z", "T"] {
+            job("codex", state);
+            assert!(!running.still_running(proc, 11));
+        }
+        job("sleep", "S");
+        assert!(!running.still_running(proc, 11));
+        std::fs::write(proc.join("33/stat"), stat("33 (codex) S 11 33 11 5 33", 300)).unwrap();
+        front(33);
+        assert!(!running.still_running(proc, 11));
+        // The first poll sees the CLI. Hand the terminal back to the shell
+        // immediately, before the second poll, without relying on wall time.
+        let (started, ()) = tokio::join!(biased; Kind::Codex.started(proc, 11), async { front(11) });
+        assert!(started.is_none());
+        assert_eq!(Kind::Codex.foreground(proc, 11), None);
+    }
 
     /// What the program gets when a shell runs the line.
     fn words(line: &str) -> Vec<String> {

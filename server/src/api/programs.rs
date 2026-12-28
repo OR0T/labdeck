@@ -115,7 +115,11 @@ struct EndAgent {
 }
 
 async fn end_agent(State(state): State<AppState>, Authed(_): Authed, Path(id): Path<String>, Query(query): Query<EndAgent>) -> Result<StatusCode, ApiError> {
-    workspaces::end_agent(&state, &*state.workspaces.get(&id)?, query.expected.as_deref()).await?;
+    let workspace = state.workspaces.get(&id)?;
+    let expected = query.expected.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
+        ApiError::conflict("agent_changed", "종료할 AI를 확인할 수 없습니다. 페이지를 새로고침한 뒤 다시 선택해 주세요.")
+    })?;
+    workspaces::end_agent(&state, &workspace, expected).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

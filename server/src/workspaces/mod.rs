@@ -60,6 +60,14 @@ struct Record {
     folder: String,
     /// The agent started last.
     agent: Option<Kind>,
+    /// The exact pane, even while both panes have their tmux marks. Older
+    /// workspaces only have the mark.
+    #[serde(default)]
+    agent_pane: Option<PaneId>,
+    #[serde(default)]
+    agent_run: Option<agent::Running>,
+    #[serde(default)]
+    agent_prompt: Option<String>,
     /// The shell can be reused, even for the same kind of agent.
     #[serde(default)]
     generation: u64,
@@ -91,9 +99,26 @@ impl Workspace {
         let mut record = self.record();
         let mut next = record.clone();
         change(&mut next);
-        write_private_file(&self.dir.join("workspace.json"), json!(next).to_string().as_bytes()).map_err(|_| ApiError::internal("작업 공간을 저장하지 못했습니다."))?;
+        self.save(&next)?;
         *record = next;
         Ok(())
+    }
+
+    fn save(&self, record: &Record) -> Result<(), ApiError> {
+        write_private_file(&self.dir.join("workspace.json"), json!(record).to_string().as_bytes())
+            .map_err(|_| ApiError::internal("작업 공간을 저장하지 못했습니다."))
+    }
+
+    /// Pause can change concurrently. Restore only the agent, keeping the old
+    /// pane reachable in memory even if the disk also fails during rollback.
+    fn restore_agent(&self, previous: &Record) -> Result<(), ApiError> {
+        let mut record = self.record();
+        record.agent = previous.agent;
+        record.agent_pane = previous.agent_pane.clone();
+        record.agent_run = previous.agent_run;
+        record.agent_prompt = previous.agent_prompt.clone();
+        record.generation = previous.generation;
+        self.save(&record)
     }
 
     /// The workspace, for one change at a time; not when it was closed meanwhile.
@@ -454,7 +479,10 @@ async fn make(state: &AppState, folder: String, line: Option<String>) -> Result<
         let all = workspaces.all();
         (1..).map(|n| format!("작업 {n}")).find(|name| all.values().all(|other| other.record().name != *name)).expect("numbers do not end")
     };
-    let record = Record { id: id.clone(), name: name.clone(), created_at: state.clock.now(), folder: folder.clone(), agent: None, generation: 0, paused: false };
+    let record = Record {
+        id: id.clone(), name: name.clone(), created_at: state.clock.now(), folder: folder.clone(),
+        agent: None, agent_pane: None, agent_run: None, agent_prompt: None, generation: 0, paused: false,
+    };
     let workspace = Arc::new(Workspace::new(dir, record, &workspaces.hub));
 
     // Without an xpra there is no use in a number.
@@ -497,7 +525,8 @@ fn changed(state: &AppState) {
 
 async fn place(state: &AppState, workspace: &Workspace, part: &str) -> Result<Option<Place>, ApiError> {
     let snapshot = list::snapshot(&state.tmux).await.map_err(tmux_error)?;
-    Ok(shell::part_of(&snapshot, &workspace.id, part))
+    let pane = if part == "agent" { workspace.record().agent_pane.clone() } else { None };
+    Ok(shell::part_at(&snapshot, &workspace.id, part, pane.as_ref()))
 }
 
 /// Puts a line at the prompt of the workspace's terminal and leaves Enter to the owner.
@@ -537,7 +566,7 @@ pub fn display_again(state: &AppState, workspace: &Arc<Workspace>) -> Result<(),
         Some(number) if xpra::can_have(&workspace.dir, number) => number,
         Some(number) => {
             let why = format!("화면 번호 :{number}을 다른 프로그램이 쓰고 있습니다. 새 터미널을 여세요.");
-            workspace.display.failed(why.clone());
+            workspace.display.taken(why.clone());
             return Err(ApiError::conflict("display_taken", why));
         }
         None => fresh_number(state, workspace)?,
@@ -560,9 +589,10 @@ pub async fn new_terminal(state: &AppState, workspace: &Arc<Workspace>) -> Resul
     to_the_end(async move {
         let _one = workspace.take().await?;
         let had = state.workspaces.numbers().get(&workspace.id).copied();
-        let off = !matches!(workspace.display.phase(), Phase::On | Phase::Starting);
+        let phase = workspace.display.phase();
+        let off = !matches!(phase, Phase::On | Phase::Starting);
         // A number that is lost is given up here, where a new shell learns the new one.
-        let lost = off && had.is_some_and(|number| !xpra::can_have(&workspace.dir, number));
+        let lost = phase == Phase::Taken || (off && had.is_some_and(|number| !xpra::can_have(&workspace.dir, number)));
         let number = match had.filter(|_| !lost) {
             Some(number) => Some(number),
             None if availability(&state).await?.available => Some(fresh_number(&state, &workspace)?),
@@ -607,37 +637,61 @@ pub async fn new_terminal(state: &AppState, workspace: &Arc<Workspace>) -> Resul
 }
 
 /// A confirmation is for this launch in this pane, also when another device uses the workspace.
-fn agent_status(state: &AppState, place: &Place, generation: u64) -> (bool, String) {
+fn agent_status(state: &AppState, place: &Place, record: &Record) -> (bool, String) {
     let shell = place.pid.to_string();
     let front = shell::front(&state.config.proc_dir, &shell).unwrap_or_default();
     let alive = !front.is_empty() && front != shell;
-    (alive, format!("{generation}-{}-{shell}-{front}", place.pane.as_str().trim_start_matches('%')))
+    let job = record.agent.filter(|_| alive).and_then(|kind| kind.foreground(&state.config.proc_dir, place.pid));
+    let identity = job.map(agent::Running::version).unwrap_or(front);
+    (alive, format!("{}-{}-{shell}-{identity}", record.generation, place.pane.as_str().trim_start_matches('%')))
 }
 
-/// A job started by the owner after an AI exits is not the AI they agreed to replace.
-fn check_replacement(state: &AppState, place: &Place, kind: Option<Kind>) -> Result<(), ApiError> {
-    let Some(kind) = kind else { return Err(agent_changed()) };
-    let proc = &state.config.proc_dir;
-    let group = shell::front(proc, &place.pid.to_string()).ok_or_else(agent_changed)?;
-    let dir = proc.join(group);
-    let command = std::fs::read_to_string(dir.join("comm")).unwrap_or_default();
-    let program = command.trim();
-    if program == kind.name() { return Ok(()); }
-    // The npm launcher can own the foreground process group.
-    if matches!(program, "node" | "nodejs") {
-        use std::io::Read;
-        if let Ok(mut file) = std::fs::File::open(dir.join("cmdline")) {
-            let mut args = [0; 4096];
-            let n = file.read(&mut args).unwrap_or_default();
-            let script = args[..n].split(|c| *c == 0).nth(1).and_then(|s| std::str::from_utf8(s).ok()).unwrap_or_default();
-            if Path::new(script).file_stem().is_some_and(|s| s == kind.name()) { return Ok(()); }
-        }
+/// Check the process again after any wait, including the new agent's startup.
+fn check_running(state: &AppState, place: &Place, record: &Record, expected: &str) -> Result<(), ApiError> {
+    let job = record.agent.and_then(|kind| kind.foreground(&state.config.proc_dir, place.pid));
+    // Older records have neither a prompt nor a saved job. A new launch
+    // which could not be verified must never adopt a later, same-named job.
+    if job.is_none() || (record.agent_prompt.is_some() && record.agent_run != job) {
+        return Err(ApiError::conflict("agent_changed", "AI 창에서 실행 중인 작업을 확인할 수 없습니다. 터미널에서 먼저 확인하세요."));
     }
-    Err(ApiError::conflict("agent_changed", "AI 창에서 다른 프로그램이 실행 중입니다. 터미널에서 먼저 확인하세요."))
+    if agent_status(state, place, record).1 != expected {
+        return Err(agent_changed());
+    }
+    Ok(())
 }
 
 fn agent_changed() -> ApiError {
     ApiError::conflict("agent_changed", "연결된 AI가 바뀌었습니다. 현재 상태를 확인하고 다시 선택해 주세요.")
+}
+
+fn start_failed() -> ApiError {
+    ApiError::conflict("agent_start_failed", "새 AI가 실행 중인지 확인하지 못해 변경을 취소했습니다. 터미널에서 해당 AI의 설치와 실행을 확인해 주세요.")
+}
+
+fn input_pending() -> ApiError {
+    ApiError::conflict("agent_input_pending", "AI 터미널의 빈 프롬프트를 확인하지 못했습니다. 입력을 복사하거나 직접 정리한 뒤 다시 시도하세요. 계속되면 셸에서 exit로 닫고 새로 시작하세요.")
+}
+
+/// Retiring the confirmed pane is the last fallible step. Check both ends
+/// again after tmux setup and the disk write.
+async fn retire(
+    state: &AppState, previous: &Record, old: &Place, expected: &str, pane: &PaneId, running: agent::Running,
+) -> Result<(), ApiError> {
+    let snapshot = list::snapshot(&state.tmux).await.map_err(tmux_error)?;
+    let current = |id| shell::part_at(&snapshot, &previous.id, "agent", Some(id));
+    if current(pane).is_none_or(|new| !running.still_running(&state.config.proc_dir, new.pid)) {
+        return Err(start_failed());
+    }
+    let old = current(&old.pane).ok_or_else(agent_changed)?;
+    check_running(state, &old, previous, expected)?;
+    close_agent_pane(state, &old, None).await
+}
+
+async fn close_agent_pane(state: &AppState, place: &Place, prompt: Option<&shell::Prompt>) -> Result<(), ApiError> {
+    if !shell::close_agent(&state.tmux, place, prompt).await.map_err(tmux_error)? {
+        return Err(agent_changed());
+    }
+    Ok(())
 }
 
 /// Starts an agent in the workspace, in a window of its own beside the terminal.
@@ -653,82 +707,148 @@ pub async fn start_agent(
         let _one = workspace.take().await?;
         let snapshot = list::snapshot(&state.tmux).await.map_err(tmux_error)?;
         let session = shell::session_of(&snapshot, &workspace.id).ok_or_else(closed_terminal)?;
-        let last = shell::part_of(&snapshot, &workspace.id, "agent");
-        let generation = workspace.record().generation;
-        let (alive, version) = last.as_ref().map(|pane| agent_status(&state, pane, generation)).unwrap_or((false, "none".into()));
+        let previous = workspace.record().clone();
+        let last = shell::part_at(&snapshot, &workspace.id, "agent", previous.agent_pane.as_ref());
+        let (alive, version) = last.as_ref().map(|pane| agent_status(&state, pane, &previous)).unwrap_or((false, "none".into()));
         if expected.as_ref().is_some_and(|seen| seen != &version) || (replace && (!alive || expected.is_none())) {
             return Err(agent_changed());
         }
         if alive && !replace {
             return Err(ApiError::conflict("agent_running", "이 작업 공간에서 에이전트가 이미 돌고 있습니다."));
         }
+        let replacing = last.as_ref().filter(|_| replace);
+        if let Some(old) = replacing {
+            check_running(&state, old, &previous, &version)?;
+        }
         let terminal = shell::part_of(&snapshot, &workspace.id, "terminal").ok_or_else(closed_terminal)?;
         let folder = folder.unwrap_or_else(|| there(terminal.path, &state.config));
         let command = agent::command(kind, &agent::labdeck(), &workspace.dir).map_err(|_| ApiError::internal("에이전트의 설정을 저장하지 못했습니다."))?;
         let line = format!("cd {} && {command}", shell::quote(&folder));
         check_line(&line)?;
-        // The shell an agent ended in is used again; what is half typed there is dropped.
-        let pane = match last.as_ref().filter(|_| !replace) {
-            Some(last) => {
-                if !shell::prompt_within(&state.tmux, &state.config.proc_dir, &last.pane, Duration::from_secs(1)).await {
-                    return Err(agent_changed());
-                }
-                ops::send_key(&state.tmux, &last.pane, "C-c").await.map_err(tmux_error)?;
-                last.pane.clone()
-            }
+        let fresh = replace || last.is_none();
+        let (pane, pid) = match last.as_ref().filter(|_| !replace) {
+            Some(last) => (last.pane.clone(), last.pid),
             None => {
                 let number = state.workspaces.numbers().get(&workspace.id).copied();
                 shell::new_window(&state.tmux, &session, "starting", &folder, &workspace.env(number).0).await.map_err(tmux_error)?
             }
         };
-        let prepared = async {
-            if !shell::prompt_within(&state.tmux, &state.config.proc_dir, &pane, SHELL_WAIT).await {
+        let mut discard = fresh;
+        let started = async {
+            let wait = if fresh { SHELL_WAIT } else { Duration::from_secs(1) };
+            if !shell::prompt_within(&state.tmux, &state.config.proc_dir, &pane, wait).await {
                 return Err(ApiError::conflict("not_at_prompt", "에이전트 창의 셸이 준비되지 않았습니다. 잠시 뒤에 다시 해 보세요."));
             }
-            ops::paste(&state.tmux, &pane, &line).await.map_err(tmux_error)?;
-            // Finish preparing the new shell before ending the old AI. The main terminal,
-            // display and any other panes in the old window stay where they were.
-            if replace {
-                let old = place(&state, &workspace, "agent").await?.ok_or_else(agent_changed)?;
-                if agent_status(&state, &old, generation).1 != version {
-                    return Err(agent_changed());
-                }
-                check_replacement(&state, &old, workspace.record().agent)?;
-                ops::kill_pane(&state.tmux, &old.pane).await.map_err(tmux_error)?;
+            // A prompt in a respawned pane or nested shell is not ours to type into.
+            let ready = list::snapshot(&state.tmux).await.map_err(tmux_error)?;
+            let part = if fresh { "starting" } else { "agent" };
+            let target = shell::part_at(&ready, &workspace.id, part, Some(&pane)).ok_or_else(agent_changed)?;
+            let shell_pid = pid.to_string();
+            if target.pid != pid || shell::front(&state.config.proc_dir, &shell_pid).as_ref() != Some(&shell_pid) {
+                return Err(agent_changed());
             }
-            if replace || last.is_none() {
+            if shell::part_of(&ready, &workspace.id, "terminal").is_none() {
+                return Err(closed_terminal());
+            }
+            let prompt = shell::agent_prompt(&state.tmux, &target, part).await.map_err(tmux_error)?.ok_or_else(input_pending)?;
+            if !fresh && !prompt.matches(previous.agent_prompt.as_deref()) {
+                return Err(input_pending());
+            }
+            if let Some(old) = replacing {
+                check_running(&state, old, &previous, &version)?;
+            }
+            let save = |run| workspace.note(|record| {
+                record.agent = Some(kind);
+                record.agent_pane = Some(pane.clone());
+                record.agent_prompt = Some(prompt.fingerprint.clone());
+                record.agent_run = run;
+                record.generation = previous.generation.wrapping_add(1);
+            });
+            // A reused shell is the owner's. Reserve its new kind and generation
+            // before sending anything: it cannot be discarded on a write error.
+            if !fresh {
+                save(None)?;
+            }
+            let sent = shell::launch(&state.tmux, &state.config.proc_dir, &target, &prompt, &line).await.map_err(tmux_error);
+            if !matches!(sent, Ok(true)) {
+                if !fresh && (sent.is_ok() || !target.busy(&state.config.proc_dir)) {
+                    workspace.restore_agent(&previous)?;
+                }
+                return Err(sent.err().unwrap_or_else(input_pending));
+            }
+            // Keep the output of a short-lived ordinary launch. Only a switch
+            // requires a verified replacement before committing the change.
+            let running = kind.started(&state.config.proc_dir, pid).await;
+            if replace && running.is_none() {
+                return Err(start_failed());
+            }
+            if fresh {
                 state.tmux.run(&["set-option", "-p", "-t", pane.as_str(), "@labdeck_part", "agent"]).await.map_err(tmux_error)?;
+            }
+            if let Err(error) = save(running) {
+                if !fresh {
+                    // The kind and generation are already durable. Keep this
+                    // exact job manageable even if persisting its PID failed.
+                    workspace.record().agent_run = running;
+                }
+                return Err(error);
+            }
+            if let (Some(old), Some(agent)) = (replacing, running) {
+                if let Err(error) = retire(&state, &previous, old, &version, &pane, agent).await {
+                    // The client can report an error *after* kill-pane took
+                    // effect. Never remove our only survivor on an uncertain result.
+                    discard = false;
+                    let after = list::snapshot(&state.tmux).await.map_err(tmux_error)?;
+                    let current = |id| shell::part_at(&after, &workspace.id, "agent", Some(id));
+                    let new_alive = current(&pane).is_some_and(|p| agent.still_running(&state.config.proc_dir, p.pid));
+                    if current(&old.pane).is_some_and(|p| p.pid == old.pid) {
+                        workspace.restore_agent(&previous)?;
+                        // The provisional shell may itself now contain a
+                        // different job or owner input. Leave it alone then.
+                        discard = new_alive;
+                    } else if new_alive {
+                        return Ok(());
+                    }
+                    return Err(error);
+                }
             }
             Ok(())
         }.await;
-        if let Err(error) = prepared {
-            if replace || last.is_none() {
-                let _ = ops::kill_pane(&state.tmux, &pane).await;
-            }
-            return Err(error);
+        if started.is_err() && discard {
+            shell::discard(&state.tmux, &pane, pid).await;
         }
-        ops::send_key(&state.tmux, &pane, "Enter").await.map_err(tmux_error)?;
-        workspace.note(|record| {
-            record.agent = Some(kind);
-            record.generation = generation.wrapping_add(1);
-        })?;
         changed(&state);
-        Ok(())
+        started
     })
     .await
 }
 
 /// Ends the agent with its pane. What else was opened in its window stays.
-pub async fn end_agent(state: &AppState, workspace: &Workspace, expected: Option<&str>) -> Result<(), ApiError> {
+pub async fn end_agent(state: &AppState, workspace: &Workspace, expected: &str) -> Result<(), ApiError> {
     let _one = workspace.take().await?;
     let agent = place(state, workspace, "agent").await?.ok_or_else(|| ApiError::not_found("이 작업 공간에는 에이전트가 없습니다."))?;
-    if expected.is_some_and(|seen| seen != agent_status(state, &agent, workspace.record().generation).1) {
+    let record = workspace.record().clone();
+    let (alive, version) = agent_status(state, &agent, &record);
+    if version != expected {
         return Err(agent_changed());
     }
-    if expected.is_some() && agent.busy(&state.config.proc_dir) {
-        check_replacement(state, &agent, workspace.record().agent)?;
-    }
-    ops::kill_pane(&state.tmux, &agent.pane).await.map_err(tmux_error)?;
+    let prompt = if alive {
+        check_running(state, &agent, &record, expected)?;
+        None
+    } else {
+        if !shell::prompt_within(&state.tmux, &state.config.proc_dir, &agent.pane, Duration::from_secs(1)).await {
+            return Err(agent_changed());
+        }
+        let prompt = shell::agent_prompt(&state.tmux, &agent, "agent").await.map_err(tmux_error)?.ok_or_else(input_pending)?;
+        if !prompt.matches(record.agent_prompt.as_deref()) {
+            return Err(input_pending());
+        }
+        if agent_status(state, &agent, &record).1 != expected {
+            return Err(agent_changed());
+        }
+        Some(prompt)
+    };
+    close_agent_pane(state, &agent, prompt.as_ref()).await?;
     changed(state);
     Ok(())
 }
@@ -897,7 +1017,7 @@ fn describe(state: &AppState, workspace: &Workspace, snapshot: &Snapshot, proces
     let record = workspace.record().clone();
     let number = state.workspaces.numbers().get(id).copied();
     let terminal = shell::part_of(snapshot, id, "terminal");
-    let agent = shell::part_of(snapshot, id, "agent").zip(record.agent);
+    let agent = shell::part_at(snapshot, id, "agent", record.agent_pane.as_ref()).zip(record.agent);
     let stale = terminal.as_ref().is_some_and(|terminal| terminal.display != workspace.env(number).0);
 
     let mut roots: Vec<u32> = workspace.display.windows().iter().filter_map(|window| window.pid).collect();
@@ -912,7 +1032,7 @@ fn describe(state: &AppState, workspace: &Workspace, snapshot: &Snapshot, proces
         "folder": terminal.as_ref().map_or(&record.folder, |terminal| &terminal.path),
         "terminal": terminal.as_ref().map(|place| json!({"session": place.session, "window": place.window, "pane": place.pane})),
         "agent": agent.map(|(place, kind)| {
-            let (alive, version) = agent_status(state, &place, record.generation);
+            let (alive, version) = agent_status(state, &place, &record);
             json!({"kind": kind, "session": place.session, "window": place.window, "pane": place.pane, "alive": alive, "version": version})
         }),
         "display": workspace.display.report(number, stale),
