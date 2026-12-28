@@ -55,7 +55,7 @@ esac
 EOF
 chmod +x "$dir/tools/"*
 sha=$(sha256sum "$dir/server" | awk '{print $1}')
-sed "s/^    sha=.*/    sha=$sha/" windows-server.sh > "$dir/request"
+sed -e "s/^    sha=.*/    sha=$sha/" -e 's|/proc/\$pid|$FIXTURE/proc/$pid|g' windows-server.sh > "$dir/request"
 bin="$HOME/.local/bin/labdeck"
 expect() {
     expected=$1
@@ -86,9 +86,49 @@ rm "$dir/running-9010"
 touch "$dir/running-8770"
 expect 'running 8770' check 9010 0
 rm "$dir/running-8770"
+
+# The app started a server at a custom port. A second device only knows its own default.
+# Use our live pid for kill -0 and a fixture for its executable and arguments.
+state="$HOME/.local/share/labdeck"
+proc="$dir/proc/$$"
+mkdir -p "$state" "$proc"
+for bad in 0 1 -2 99999999999 malformed; do
+    echo "$bad" > "$state/serve.pid"
+    expect UNKNOWN check 9010 0
+done
+echo "$$" > "$state/saved"
+ln -sfn "$state/saved" "$state/serve.pid"
+expect UNKNOWN check 9010 0
+mv "$state/saved" "$state/serve.pid"
+ln -s "$bin" "$proc/exe"
+expect ACTIVE check 9010 0
+printf 'labdeck\000serve\000--port\0009008\000' > "$proc/cmdline"
+expect ACTIVE check 9010 0
+touch "$dir/running-9008"
+expect 'running 9008' check 9010 0
+expect 'running 9008' start 9010 1010
+
+# A mismatched pid, program or port is not permission to connect or start another server.
+printf 'labdeck\000stop\000--port\0009008\000' > "$proc/cmdline"
+expect ACTIVE check 9010 0
+printf 'labdeck\000serve\000--port\0009008x\000' > "$proc/cmdline"
+expect ACTIVE check 9010 0
+printf 'labdeck\000serve\000--port\0000\000' > "$proc/cmdline"
+touch "$dir/running-0"
+expect ACTIVE check 9010 0
+printf 'labdeck\000serve\000--port\00065536\000' > "$proc/cmdline"
+touch "$dir/running-65536"
+expect ACTIVE check 9010 0
+mv "$state/serve.pid" "$state/supervise.pid"
+printf 'labdeck\000supervise\000--port=9008\000' > "$proc/cmdline"
+expect 'running 9008' check 9010 0
+ln -sfn "$dir/server" "$proc/exe"
+expect ACTIVE check 9010 0
+rm "$state/supervise.pid" "$dir/running-9008"
+
 expect 'start 1010 reader' check 9010 0
 expect CHANGED install 9010 1010
 expect 'running 9010' start 9010 1010
 test "$(cat "$dir/log")" = "$(printf 'fetch\nfetch\nstart\nstart')"
 test "$(grep -c '^0*22$' "$dir/masks")" = 2
-echo "Verified download checks, start, reuse, user mask and no unexpected writes"
+echo "Verified download checks, start, port discovery, reuse, user mask and no unexpected writes"
