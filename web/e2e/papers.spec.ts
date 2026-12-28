@@ -389,6 +389,21 @@ test("what was just written is saved when the page is left", async ({ lab, signe
   await expect.poll(() => existsSync(notesOf(pdf)), { timeout: 600, intervals: [50] }).toBe(true);
 });
 
+test("what was written while the server was away is there when the paper is opened again", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.route(/\/api\/papers\/notes/, (route) => (route.request().method() === "PUT" ? route.abort() : route.continue()));
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  await drag(page, [0.2, 0.2], [0.6, 0.3]);
+  await expect(page.locator(".reader-status .danger")).toBeVisible();
+  expect(existsSync(notesOf(pdf))).toBe(false);
+  await page.unroute(/\/api\/papers\/notes/);
+  await page.evaluate(() => window.stop());
+  await openPaper(page, lab, "paper.pdf");
+  await expect.poll(() => existsSync(notesOf(pdf))).toBe(true);
+  expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"]).toHaveLength(1);
+});
+
 test("the library is walked by folder and searched by name", async ({ lab, signedIn: page }) => {
   shelve(lab, "top.pdf");
   shelve(lab, "eda/placement.pdf");

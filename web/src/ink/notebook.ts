@@ -10,6 +10,16 @@ export interface NotesIo {
   save(notes: Notes, leaving: boolean): Promise<{ rev: number }>;
   /** Whether a failed save means another device wrote first. */
   stale(error: unknown): boolean;
+  /** Keeps on this device what the server may not have, or nothing any more, for a page that ends
+   *  before it could be saved. */
+  keep?(change: Change | null): void;
+  kept?(): Change | null;
+}
+
+/** The pages changed here, as they were on the server and as they are now. */
+export interface Change {
+  base: Notes["pages"];
+  pages: Notes["pages"];
 }
 
 export type Status = "loading" | "saved" | "saving" | "failed";
@@ -26,10 +36,14 @@ interface Step {
 const SAVE_AT_LATEST_MS = 3000;
 const RETRY_AFTER_MS = 5000;
 
+/** Alike for a stroke made here and the same one come back from the server, which writes its parts in
+ *  another order. */
+const same = (stroke: Stroke) => JSON.stringify(Object.entries(stroke).sort(([a], [b]) => (a < b ? -1 : 1)));
+
 /**
  * What was changed here since `base`, done again on `theirs`: strokes added here are put
- * after theirs, strokes rubbed out here are taken out of theirs. Tells whether anything
- * was done at all.
+ * after theirs unless they have them already, strokes rubbed out here are taken out of
+ * theirs. Tells whether anything was done at all.
  */
 function merged(base: Notes["pages"], mine: Notes["pages"], theirs: Notes["pages"]): { pages: Notes["pages"]; changed: boolean } {
   const pages = { ...theirs };
@@ -38,10 +52,12 @@ function merged(base: Notes["pages"], mine: Notes["pages"], theirs: Notes["pages
     const before = base[page] ?? EMPTY;
     const now = mine[page] ?? EMPTY;
     if (before === now) continue;
-    const added = now.filter((stroke) => !before.includes(stroke));
-    const gone = new Set(before.filter((stroke) => !now.includes(stroke)).map((stroke) => JSON.stringify(stroke)));
-    if (added.length === 0 && gone.size === 0) continue;
-    const next = [...(theirs[page] ?? EMPTY).filter((stroke) => !gone.has(JSON.stringify(stroke))), ...added];
+    const there = theirs[page] ?? EMPTY;
+    const [was, is, has] = [before, now, there].map((strokes) => new Set(strokes.map(same)));
+    const added = now.filter((stroke) => !was.has(same(stroke)) && !has.has(same(stroke)));
+    const left = there.filter((stroke) => !was.has(same(stroke)) || is.has(same(stroke)));
+    if (added.length === 0 && left.length === there.length) continue;
+    const next = [...left, ...added];
     if (next.length > 0) pages[page] = next;
     else delete pages[page];
     changed = true;
@@ -73,7 +89,27 @@ export class Notebook {
   async load(): Promise<void> {
     this.take(await this.io.load());
     this.status = "saved";
+    // Written here before, and not known to be saved when the page ended.
+    const kept = this.io.kept?.();
+    const mine = kept && merged(kept.base, kept.pages, this.pages);
+    if (mine?.changed) {
+      this.pages = mine.pages;
+      this.dirty = true;
+      this.status = "saving";
+      this.timer = setTimeout(() => void this.flush(), 0);
+    } else if (kept) this.io.keep?.(null);
     this.tell();
+  }
+
+  private keep() {
+    if (!this.io.keep) return;
+    const change: Change = { base: {}, pages: {} };
+    for (const page of new Set([...Object.keys(this.base), ...Object.keys(this.pages)])) {
+      if (this.base[page] === this.pages[page]) continue;
+      if (this.base[page]) change.base[page] = this.base[page];
+      if (this.pages[page]) change.pages[page] = this.pages[page];
+    }
+    this.io.keep(change);
   }
 
   /** The server's notes in place of what is here. Steps back into the old pages go with them. */
@@ -138,6 +174,7 @@ export class Notebook {
   async flush(leaving = false): Promise<void> {
     clearTimeout(this.timer);
     if (leaving) this.leaving = true;
+    if (leaving && (this.saving || this.dirty)) this.keep();
     if (this.saving || !this.dirty) return;
     this.saving = true;
     this.dirty = false;
@@ -149,11 +186,13 @@ export class Notebook {
       const stored = await this.io.save({ version: 1, rev: this.rev, pages: sent }, this.leaving);
       this.rev = stored.rev;
       this.base = sent;
+      this.io.keep?.(null);
       this.say(this.dirty ? "saving" : "saved");
     } catch (error) {
       if (!this.io.stale(error)) {
         this.dirty = true;
         this.saving = false;
+        this.keep();
         this.say("failed");
         this.later();
         return;
@@ -172,6 +211,7 @@ export class Notebook {
       } catch {
         this.dirty = true;
         this.saving = false;
+        this.keep();
         this.say("failed");
         this.later();
         return;

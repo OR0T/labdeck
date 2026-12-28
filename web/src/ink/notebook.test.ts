@@ -22,7 +22,9 @@ beforeEach(async () => {
       if (fail) throw fail;
       if (notes.rev !== stored.rev) throw new Stale();
       saves.push(structuredClone(notes));
-      stored = { ...structuredClone(notes), rev: notes.rev + 1 };
+      // As the server does, which keeps the parts of a stroke in the order of their names.
+      const kept = Object.entries(notes.pages).map(([page, strokes]) => [page, strokes.map((one) => Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : 1))))]);
+      stored = { version: 1, pages: structuredClone(Object.fromEntries(kept)), rev: notes.rev + 1 };
       return { rev: stored.rev };
     },
     stale: (error) => error instanceof Stale,
@@ -179,6 +181,58 @@ it("saves at once when the page is being left", async () => {
   await book.flush(true);
   expect(saves).toHaveLength(1);
   expect(kept).toEqual([true]);
+});
+
+it("brings what could not be saved back in the next notebook, once, with what others wrote meanwhile", async () => {
+  let left: string | null = null;
+  io.keep = (change) => void (left = change && JSON.stringify(change));
+  io.kept = () => (left ? JSON.parse(left) : null);
+  fail = new Error("away");
+  book.add("1", stroke(0.5));
+  book.replace("1", book.page("1").slice(1));
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(book.status).toBe("failed");
+  expect(left).not.toBeNull();
+  // The page is gone with its notebook; another device writes.
+  fail = null;
+  stored = { ...stored, rev: 4, pages: { "1": [stroke(0.1), stroke(0.9)] } };
+  const next = new Notebook(io);
+  await next.load();
+  expect(next.page("1")).toEqual([stroke(0.9), stroke(0.5)]);
+  await vi.advanceTimersByTimeAsync(10);
+  expect(stored.pages["1"]).toEqual([stroke(0.9), stroke(0.5)]);
+  expect(left).toBeNull();
+  next.dispose();
+});
+
+it("does not put twice what was saved though the page ended before it heard so", async () => {
+  let left: string | null = null;
+  io.keep = (change) => void (left = change && JSON.stringify(change));
+  io.kept = () => (left ? JSON.parse(left) : null);
+  book.add("1", stroke(0.5));
+  const saving = book.flush(true);
+  const heard = left;
+  await saving;
+  expect(left).toBeNull();
+  left = heard;
+  const saved = saves.length;
+  const next = new Notebook(io);
+  await next.load();
+  await vi.advanceTimersByTimeAsync(10);
+  expect(next.page("1")).toEqual([stroke(0.1), stroke(0.5)]);
+  expect(saves.length).toBe(saved);
+  expect(left).toBeNull();
+  next.dispose();
+});
+
+it("rubs out a stroke of its own also when another device wrote since", async () => {
+  book.add("1", stroke(0.5));
+  await book.flush();
+  stored = { ...stored, rev: stored.rev + 1, pages: { "1": [...stored.pages["1"], stroke(0.9)] } };
+  book.replace("1", [stroke(0.1)]);
+  await book.flush();
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(stored.pages["1"]).toEqual([stroke(0.1), stroke(0.9)]);
 });
 
 it("goes on trying to save after it was closed while the server was away", async () => {
