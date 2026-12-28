@@ -224,7 +224,8 @@ export default function Files() {
         },
         (e) => {
           if (mine !== question.current) return;
-          setListing(null);
+          // Out of reach for a moment: what is on the screen stays.
+          if (!(keepError && e instanceof ApiError && e.status === 0)) setListing(null);
           setError(e instanceof ApiError ? e.message : String(e));
         },
       );
