@@ -6,8 +6,7 @@ import "@xterm/xterm/css/xterm.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/700.css";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
-import { useNavigate } from "react-router-dom";
-import { viewUrl } from "../files/format";
+import { useLook } from "../files/look";
 import { readPref, terminalFontSize } from "../prefs";
 import { strings } from "../strings";
 import { terminalColours, terminalFont, THEME_CHANGED } from "../theme";
@@ -309,9 +308,7 @@ export function PaneScreen(props: Props) {
   const handle = useRef<PaneHandle | null>(null);
   const now = useRef(props);
   now.current = props;
-  const go = useNavigate();
-  const navigate = useRef(go);
-  navigate.current = go;
+  const [lookAt, looking] = useLook();
   const leads = Boolean(props.fitTo);
   const current = useRef<((on: boolean) => void) | null>(null);
   const isCurrent = props.current ?? true;
@@ -381,7 +378,7 @@ export function PaneScreen(props: Props) {
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.open(element);
-    term.registerLinkProvider(handedLinks(term, (path) => navigate.current(viewUrl(path))));
+    term.registerLinkProvider(handedLinks(term, lookAt));
     drawNow.current = selectionWaits(term);
     keepReversed(term);
     // Drawn with WebGL again, its cursor blinks again.
@@ -788,5 +785,10 @@ export function PaneScreen(props: Props) {
     };
   }
 
-  return <div className="term-host" ref={host} />;
+  return (
+    <>
+      <div className="term-host" ref={host} />
+      {looking}
+    </>
+  );
 }

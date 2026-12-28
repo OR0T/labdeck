@@ -933,8 +933,10 @@ button.artifact-open {
   font-weight: 600;
   cursor: pointer;
 }
-a.artifact-name {
+button.artifact-name {
+  min-height: var(--tap);
   color: inherit;
+  text-align: start;
 }
 /* Files handed over */
 .handed-caption {
@@ -943,6 +945,8 @@ a.artifact-name {
 }
 .handed-picture {
   display: block;
+  max-width: 100%;
+  text-align: start;
   padding: 2px 0 8px 24px;
 }
 .handed-picture img {

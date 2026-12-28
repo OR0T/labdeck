@@ -265,7 +265,7 @@ function handOver(lab: Lab): string {
   return path;
 }
 
-test("a file handed over is shown in the talk, downloaded and opened in labdeck", async ({ lab, signedIn: page, browserName }) => {
+test("a file handed over is shown in the talk, downloaded, and looked at over it", async ({ lab, signedIn: page, browserName }) => {
   handOver(lab);
   await open(lab, page);
   await expect(page.getByText("그림을 드립니다")).toBeVisible();
@@ -276,11 +276,17 @@ test("a file handed over is shown in the talk, downloaded and opened in labdeck"
     await page.getByRole("button", { name: "내려받기" }).click();
     expect((await coming).suggestedFilename().normalize("NFC")).toBe("그림 하나.png");
   }
-  await page.getByRole("link", { name: "그림 하나.png" }).click();
-  await expect(page).toHaveURL(/\/files\/view\?path=/);
+  const at = page.url();
+  await page.getByRole("button", { name: "그림 하나.png" }).click();
+  const look = page.getByRole("dialog", { name: /그림 하나\.png/ });
+  await expect(look.locator("img")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(look).toHaveCount(0);
+  expect(page.url()).toBe(at);
+  await expect(page.getByText("그림을 드립니다")).toBeVisible();
 });
 
-test("the line of a file handed over opens the file from the terminal", async ({ lab, signedIn: page }) => {
+test("the line of a file handed over shows the file over the terminal, which goes on", async ({ lab, signedIn: page }) => {
   const path = handOver(lab);
   lab.tmux("send-keys", "-t", "main:0.0", "C-c", "");
   // A short name for the line to fit a phone's width.
@@ -289,7 +295,8 @@ test("the line of a file handed over opens the file from the terminal", async ({
   try {
     lab.tmux("send-keys", "-t", "main:0.0", `clear; printf '› [image] ${short} (1.6MB)\\n'`, "Enter");
     await page.goto(`${lab.url}/s/main?view=term`);
-    const host = page.locator(".term-host");
+    const host = page.locator(".term-host[data-renderer]");
+    await expect(host).toBeVisible();
     const rows = () => host.evaluate((element) => (element as HTMLElement & { labdeckView(): { rows: string[] } }).labdeckView().rows);
     await expect.poll(async () => (await rows()).some((row) => row.startsWith("› [image]"))).toBe(true);
     const at = (await rows()).findIndex((row) => row.startsWith("› [image]"));
@@ -298,8 +305,22 @@ test("the line of a file handed over opens the file from the terminal", async ({
     const [x, y] = [screen.x + (screen.width * 14.5) / cols, screen.y + (screen.height * (at + 0.5)) / (await rows()).length];
     await page.mouse.move(x, y - 40);
     await page.mouse.move(x, y);
+    const url = page.url();
     await page.mouse.click(x, y);
-    await expect(page).toHaveURL(new RegExp(`/files/view\\?path=%2Ftmp%2F${process.pid}\\.png`));
+    const look = page.getByRole("dialog", { name: new RegExp(`${process.pid}\\.png`) });
+    await expect(look.locator("img")).toBeVisible();
+    await expect(look.getByRole("button", { name: "내려받기" })).toBeVisible();
+    // What is typed meanwhile is not for the terminal behind it.
+    await page.keyboard.type("behind");
+    await look.getByRole("button", { name: "빠른 보기 닫기" }).click();
+    await expect(look).toHaveCount(0);
+    expect(page.url()).toBe(url);
+    await expect(host).toBeVisible();
+    if (await page.evaluate(() => matchMedia("(pointer: fine)").matches)) {
+      await page.keyboard.type("echo again");
+      await expect.poll(() => lab.screen("main:0.0")).toContain("echo again");
+    }
+    expect(lab.screen("main:0.0")).not.toContain("behind");
   } finally {
     unlinkSync(short);
   }
