@@ -1712,3 +1712,18 @@ test.describe("a terminal in the Mac's own look", () => {
       else await expect.poll(() => own(".xterm-viewport")).toBe("rgb(255, 255, 255)");
     });
 });
+
+test("a window that fills the screen is whole among all windows, and covers no other", async ({ lab, signedIn: page }) => {
+  const win = { path: "/settings", x: 0, y: 0, w: 700, h: 500, min: false, space: 0 };
+  const kept = { windows: [{ ...win, id: 1, full: true }, { ...win, id: 2, full: false }, { ...win, id: 3, full: true }], next: 4 };
+  await page.request.put(`${lab.url}/api/desk`, { headers: await keyHeader(page), data: { desk: kept } });
+  await desktop(lab, page, "/");
+  await expect(windows(page)).toHaveCount(3);
+  await bar(page).getByRole("button", { name: "모든 창" }).click();
+  await page.waitForTimeout(600);
+  const boxes = await windows(page).evaluateAll((found) => found.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
+  const [first, second, third] = boxes;
+  for (const one of boxes) expect(one.bottom).toBeLessThanOrEqual(page.viewportSize()!.height);
+  expect(first.right).toBeLessThanOrEqual(second.left);
+  expect(first.bottom).toBeLessThanOrEqual(third.top);
+});
