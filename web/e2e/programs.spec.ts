@@ -381,6 +381,33 @@ test.describe("on a wide screen with a mouse", () => {
     });
   });
 
+  test("real xpra: a drag begun beside a window, or on the bar, marks no words", async ({ page }, testInfo) => {
+    await real(page, testInfo, 2, async (lab) => {
+      const workspace = await make(lab, page);
+      const typed = join(lab.home, "typed.txt");
+      sendLine(lab, workspace, "/usr/bin/xterm -geometry 50x12+60+60 -title first-one -e /bin/sh &");
+      await expect(pills(page)).toHaveText(["first-one"], { timeout: 60_000 });
+      await expect(canvas(page)).toBeVisible();
+      const ground = (await page.getByTitle("프로그램 화면").boundingBox())!;
+      const win = (await canvas(page).boundingBox())!;
+      const into = [win.x + win.width / 2, win.y + win.height / 2];
+      for (const [x, y] of [[ground.x + 20, ground.y + 8], [ground.x + ground.width - 5, ground.y - 20]]) {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(into[0], into[1], { steps: 8 });
+        const marked = [await screenFrame(page)!.evaluate(() => String(getSelection())), await page.evaluate(() => String(getSelection()))];
+        await page.mouse.up();
+        // WebKit counts the end of a line between two boxes, of which nothing shows.
+        expect(marked.map((words) => words.trim())).toEqual(["", ""]);
+      }
+      // The field that takes the keys is not part of it.
+      await canvas(page).click();
+      await page.waitForTimeout(500);
+      await page.keyboard.type(`echo typed > ${typed}\n`, { delay: 20 });
+      await expect.poll(() => said(typed), { timeout: 30_000 }).toBe("typed");
+    });
+  });
+
   test("real xpra: a program shows in a window of labdeck, and where the Mac has labdeck on another port", async ({ page }, testInfo) => {
     let proxy: net.Server | undefined;
     await real(page, testInfo, 5, async (lab) => {

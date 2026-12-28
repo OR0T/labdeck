@@ -64,7 +64,11 @@
     "  overflow: hidden !important;",
     "  background: var(--labdeck-xpra-bg, #131c35) !important;",
     "  touch-action: none;",
+    // A drag is the programs'. One begun beside a window marked the windows' titles and pictures blue.
+    "  -webkit-user-select: none;",
+    "  user-select: none;",
     "}",
+    "input, textarea { -webkit-user-select: text; user-select: text; }",
     "#float_menu, .Menu, #open_windows_list, #progress, #login-overlay { display: none !important; }",
     // xpra's icon is as tall as the title bar and its title is at the top of it.
     ".windowtitle { line-height: 30px; font-size: 13px; padding: 0 48px 0 0; margin-left: 4px; }",
