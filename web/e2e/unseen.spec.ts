@@ -409,3 +409,24 @@ test("a drag begun at the foot of the screen, where the Dock comes out, marks no
   expect(await page.evaluate(() => String(getSelection()))).toBe("");
   await expect(page.locator(".term-capture")).toBeFocused();
 });
+
+test("a terminal has the size of its window also when that changed while the connection was being made", async ({ lab, signedIn: page }) => {
+  let making = 0;
+  await page.routeWebSocket(/\/ws\/term/, async (socket) => {
+    making += 1;
+    await new Promise((done) => setTimeout(done, 1500));
+    socket.connectToServer();
+  });
+  await desktop(lab, page, "/s/main?view=term");
+  await expect.poll(() => making).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-cols", /\d+/);
+  await page.waitForTimeout(1000);
+  const [{ cols, rows }, screen] = await Promise.all([
+    host(page).evaluate((element) => ({ cols: element.clientWidth, rows: element.clientHeight })),
+    page.locator(".xterm-screen").evaluate((element) => ({ w: element.clientWidth, h: element.clientHeight })),
+  ]);
+  // The screen ends within a cell or so of its place, and does not go past it.
+  expect(screen.w).toBeLessThanOrEqual(cols);
+  expect(screen.h).toBeLessThanOrEqual(rows);
+});
