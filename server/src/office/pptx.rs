@@ -537,9 +537,9 @@ impl Reader<'_> {
                     bullet = json!({"text": text, "color": look.bullet_color, "size": look.bullet_size.unwrap_or(1.0) * size});
                 }
             }
-            if !matches!(look.bullet, Some(Some(Bullet::Auto(..)))) {
-                numbers.iter_mut().skip(level).for_each(|n| *n = 0);
-            }
+            // A list under this paragraph starts again, and so does its own when it has no number.
+            let kept = if matches!(look.bullet, Some(Some(Bullet::Auto(..)))) { level + 1 } else { level };
+            numbers.iter_mut().skip(kept).for_each(|n| *n = 0);
             // The runs are paid for; what holds them goes in even when it spends the last.
             let para = json!({
                 "align": look.align, "ml": look.ml, "indent": look.indent, "line": look.line, "linePt": look.line_pt,

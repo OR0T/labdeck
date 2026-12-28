@@ -585,3 +585,24 @@ fn hwpx_shows_captions_with_their_numbers_and_every_shape_of_a_group() {
         .collect();
     assert_eq!(texts, ["표 3 결과", "table", "BinData/a.png", "그림 4 구조", "BinData/a.png", "하나", "둘"]);
 }
+
+fn one_slide(shapes: &str, more: &[(&str, &[u8])]) -> serde_json::Value {
+    let pres = format!(r#"<p:presentation {P}><p:sldIdLst><p:sldId id="256" r:id="s"/></p:sldIdLst></p:presentation>"#);
+    let slide = format!(r#"<p:sld {P}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>"#);
+    let mut parts: Vec<(&str, &[u8])> = vec![
+        ("ppt/presentation.xml", pres.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", br#"<Relationships><Relationship Id="s" Type="x/slide" Target="slides/s.xml"/></Relationships>"#),
+        ("ppt/slides/s.xml", slide.as_bytes()),
+    ];
+    parts.extend(more);
+    doc(Kind::Pptx, &parts)["slides"][0].clone()
+}
+
+#[test]
+fn a_numbered_list_under_the_next_item_of_a_slide_starts_again() {
+    let item = |level: u32, kind: &str| format!(r#"<a:p><a:pPr lvl="{level}"><a:buAutoNum type="{kind}"/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>"#);
+    let paras: String = [(0, "arabicPeriod"), (1, "alphaLcPeriod"), (1, "alphaLcPeriod"), (0, "arabicPeriod"), (1, "alphaLcPeriod")].iter().map(|(l, k)| item(*l, k)).collect();
+    let slide = one_slide(&format!(r#"<p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9525" cy="9525"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/>{paras}</p:txBody></p:sp>"#), &[]);
+    let labels: Vec<&str> = slide["shapes"][0]["text"]["paras"].as_array().unwrap().iter().map(|p| p["bullet"]["text"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["1.", "a.", "b.", "2.", "a."]);
+}
