@@ -33,7 +33,9 @@ export const theme = () => readPref<Theme>("theme", "system");
 export const terminalTheme = () => readPref<TerminalTheme>("terminal-theme", "app");
 export const design = () => shownDesign(readPref<Design>("design", "labdeck"));
 
-const device = () => (typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null);
+const asks = (query: string) => (typeof matchMedia === "function" ? matchMedia(query) : null);
+const device = () => asks("(prefers-color-scheme: dark)");
+const plain = () => asks("(prefers-reduced-transparency: reduce)");
 
 /** Puts the chosen themes on the page; the style sheets and open terminals follow. */
 export function applyTheme() {
@@ -42,6 +44,7 @@ export function applyTheme() {
   root.dataset.theme = app;
   root.dataset.term = shownTerminal(terminalTheme(), app);
   root.dataset.design = design();
+  root.toggleAttribute("data-glass", design() === "raw" && !plain()?.matches);
   // The browser's own bars (and the home-screen app's status bar) take the page's colour.
   const bg = getComputedStyle(root).getPropertyValue("--bg").trim();
   if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
@@ -53,10 +56,11 @@ export function chooseTheme(key: "theme" | "terminal-theme" | "design", value: s
   applyTheme();
 }
 
-/** Applies the themes now and whenever the device switches between light and dark. */
+/** Applies the themes now and whenever the device switches between light and dark, or asks for less transparency. */
 export function followDevice() {
   applyTheme();
   device()?.addEventListener("change", applyTheme);
+  plain()?.addEventListener("change", applyTheme);
 }
 
 // The 16 colours programs print with. The dark ones are xterm's own; on a light

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
-import { isDarkTheme, NIGHT_COLOURS, shown, shownDesign, shownTerminal, terminalColours } from "./theme";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyTheme, isDarkTheme, NIGHT_COLOURS, shown, shownDesign, shownTerminal, terminalColours } from "./theme";
 
 const tokensCss = readFileSync(resolve(__dirname, "tokens.css"), "utf8");
 
@@ -72,6 +72,24 @@ describe("shownDesign", () => {
     expect(shownDesign("raw")).toBe("raw");
     expect(shownDesign("labdeck")).toBe("labdeck");
     expect(shownDesign("glass" as never)).toBe("labdeck");
+  });
+});
+
+describe("glass", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+  const worn = (design: string, less: boolean) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: less && query.includes("transparency") }));
+    localStorage.setItem("labdeck.design", JSON.stringify(design));
+    applyTheme();
+    return document.documentElement.hasAttribute("data-glass");
+  };
+  it("comes with the Mac's own look, unless the device asks for less transparency", () => {
+    expect(worn("raw", false)).toBe(true);
+    expect(worn("raw", true)).toBe(false);
+    expect(worn("labdeck", false)).toBe(false);
   });
 });
 
