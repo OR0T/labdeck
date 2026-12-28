@@ -446,6 +446,7 @@ async fn commands_lists_project_user_plugin_and_builtin_entries() {
     write(claude.join("commands/cc-restart.md"), "---\ndescription: Restart\n---\n");
     write(claude.join("commands/deploy.md"), "---\ndescription: the user's own deploy, hidden by the project's\n---\n");
     write(claude.join("skills/paper-review/SKILL.md"), "---\ndescription: Review a paper\n---\n");
+    write(claude.join("skills/folded/SKILL.md"), "---\nname: folded\ndescription: >-\n  Look at the logs\n  and say what broke\nmodel: m\n---\n");
     write(claude.join("skills/not-a-skill/notes.md"), "x");
     write(claude.join("plugins/cache/market/superpowers/7.0.0/skills/brainstorming/SKILL.md"), "---\ndescription: old\n---\n");
     write(claude.join("plugins/cache/market/superpowers/7.0.2/skills/brainstorming/SKILL.md"), "---\ndescription: new\n---\n");
@@ -464,6 +465,7 @@ async fn commands_lists_project_user_plugin_and_builtin_entries() {
     assert_eq!(get("review")["source"], "project");
     assert_eq!(get("cc-restart")["source"], "user");
     assert_eq!(get("paper-review")["description"], "Review a paper");
+    assert_eq!(get("folded")["description"], "Look at the logs and say what broke");
     assert_eq!(get("superpowers:brainstorming"), &json!({"name": "superpowers:brainstorming", "description": "new", "source": "plugin"}));
     assert_eq!(get("superpowers:plan")["source"], "plugin");
     assert_eq!(get("clear")["source"], "builtin");
