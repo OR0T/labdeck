@@ -220,7 +220,8 @@ impl Registry {
             self.forget_server();
         }
         let now = Instant::now();
-        let mut wait: Option<Duration> = None;
+        // A server may go on without a session, and then has no reader to tell of the next one.
+        let mut wait = listed_ids.is_empty().then_some(NO_SERVER);
         let mut sooner = |d: Duration| wait = Some(wait.map_or(d, |cur| cur.min(d)));
         {
             let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
