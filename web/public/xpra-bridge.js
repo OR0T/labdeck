@@ -131,10 +131,18 @@
   function sendKeyPair(client, wid, keyname, keyval, str, modifiers) {
     if (!client || !client.connected) return;
     var mods = modifiers || [];
-    client.send(["key-action", wid, keyname, true, mods, keyval, str, 0, 0]);
-    client.send(["key-action", wid, keyname, false, mods, keyval, str, 0, 0]);
+    // Follow the installed HTML client's wire format, including when it is packaged separately.
+    function send(pressed, keys) {
+      if (typeof PACKET_TYPES !== "undefined" && PACKET_TYPES.keyboard_event === "keyboard-event") {
+        client.send(["keyboard-event", wid, keyname, pressed, { modifiers: keys, keyval: keyval, string: str, keycode: 0, group: 0 }]);
+      } else {
+        client.send(["key-action", wid, keyname, pressed, keys, keyval, str, 0, 0]);
+      }
+    }
+    send(true, mods);
+    send(false, mods);
     // xpra keeps the modifiers of the last packet down until the next one: this one, of a key that is up, lets go of them.
-    if (mods.length) client.send(["key-action", wid, keyname, false, [], keyval, str, 0, 0]);
+    if (mods.length) send(false, []);
   }
 
   // Text that no key types is pasted, which takes the program a moment. What is typed or clicked
@@ -202,45 +210,65 @@
       var act = function () {
         return send.apply(client, args);
       };
-      if (!pasting || !packet || !/^(key|button)-action$/.test(packet[0])) return act();
+      if (!pasting || !packet || !/^(key-action|button-action|keyboard-event|pointer-button)$/.test(packet[0])) return act();
       waiting.push({ packet: true, send: act });
     };
   }
 
+  function pasteFailed() {
+    // In particular, do not replay Return after a failed paste into a terminal.
+    waiting.length = 0;
+    post({ type: "labdeck-xpra-paste-failed" });
+  }
+
   /** Puts text on the programs' clipboard, and with `wid` pastes it into that window. */
   function pushClipboardToX11(client, text, wid) {
-    if (!client || !client.connected || typeof text !== "string") return;
-    // It is the owner's own text: their clipboard is left as it is.
-    lastClipText = text;
+    if (!client || !client.connected || typeof text !== "string") return pasteFailed();
     try {
-      client.clipboard_buffer = text;
-      client.clipboard_datatype = "text/plain";
       // CLIPBOARD for Ctrl+V, and PRIMARY for X11 terminals (Shift+Insert).
       var data = new TextEncoder().encode(text);
       ["CLIPBOARD", "PRIMARY"].forEach(function (selection) {
+        if (typeof PACKET_TYPES !== "undefined" && PACKET_TYPES.clipboard_data === "clipboard-data") {
+          client.send(["clipboard-data", selection, {
+            targets: ["UTF8_STRING", "text/plain"],
+            data: { UTF8_STRING: ["UTF8_STRING", 8, "bytes", data], "text/plain": ["text/plain", 8, "bytes", data] },
+            claim: true, greedy: selection === "CLIPBOARD", synchronous: true
+          }]);
+          return;
+        }
         var targets = ["UTF8_STRING", "TEXT", "STRING", "text/plain"];
         client.send(["clipboard-token", selection, targets, "UTF8_STRING", "UTF8_STRING", 8, "bytes", data, true, selection === "CLIPBOARD", true]);
       });
+      // Only mirror a paste we actually handed to the client.
+      client.clipboard_buffer = lastClipText = text;
+      client.clipboard_datatype = "text/plain";
     } catch (e) {
-      // fallback silently
+      return pasteFailed();
     }
     if (wid) {
       setTimeout(function () {
         var own = pasting;
         pasting = false;
-        if (isTerminalWindow(client, wid)) {
-          sendKeyPair(client, wid, "Insert", 0xff63, "", ["shift"]);
-        } else {
-          sendKeyPair(client, wid, "v", 118, "v", ["control"]);
+        try {
+          if (!client.connected || !client.id_to_window[wid]) return pasteFailed();
+          if (isTerminalWindow(client, wid)) {
+            sendKeyPair(client, wid, "Insert", 0xff63, "", ["shift"]);
+          } else {
+            sendKeyPair(client, wid, "v", 118, "v", ["control"]);
+          }
+        } catch (e) {
+          pasteFailed();
+        } finally {
+          pasting = own;
         }
-        pasting = own;
       }, PASTE_MS);
     }
   }
 
   function pasteText(client, text) {
     var wid = client && client.connected && (client.focused_wid || client.topwindow);
-    if (!wid || !text) return;
+    if (!text) return;
+    if (!wid) return pasteFailed();
     waiting.push({ text: text, wid: wid });
     sendWaiting();
   }
@@ -296,13 +324,18 @@
     }
   }
 
+  // Xpra 7 can reuse a low X id. Keep open tabs in place and append each new one.
+  var tabOrder = new Set();
   function snapshotWindows(client) {
     if (!client || !client.id_to_window) return [];
     var out = [];
-    var keys = Object.keys(client.id_to_window);
-    for (var i = 0; i < keys.length; i++) {
-      var w = client.id_to_window[keys[i]];
-      if (!w || w.override_redirect) continue;
+    Object.keys(client.id_to_window).forEach(function (id) { tabOrder.add(id); });
+    tabOrder.forEach(function (id) {
+      var w = client.id_to_window[id];
+      if (!w || w.override_redirect) {
+        tabOrder.delete(id);
+        return;
+      }
       var meta = w.metadata || {};
       var cls = Array.isArray(meta["class-instance"]) ? meta["class-instance"][0] : String(meta["class-instance"] || "");
       out.push({
@@ -312,7 +345,7 @@
         className: String(cls || ""),
         focused: Number(client.focused_wid) === Number(w.wid) || Number(client.topwindow) === Number(w.wid)
       });
-    }
+    });
     return out;
   }
 

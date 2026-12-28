@@ -494,7 +494,10 @@ async fn a_page_counts_until_it_goes_and_its_keys_and_clicks_are_the_owners_hand
     mac.send(packet("clipboard-contents")).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(control.last_used(), None, "what the page sends by itself is not the owner");
-    for name in ["clipboard-token", "key-action", "button-action", "wheel-motion"] {
+    for name in [
+        "clipboard-token", "key-action", "button-action", "wheel-motion",
+        "clipboard-data", "keyboard-event", "pointer-button", "pointer-wheel",
+    ] {
         let began = Instant::now();
         mac.send(packet(name)).await.unwrap();
         wait_until(name, || control.last_used().is_some_and(|ago| ago < began.elapsed())).await;
@@ -882,8 +885,26 @@ async fn real_programs_open_in_their_own_workspace_and_outlive_labdeck_and_xpra(
     let session = p.session(id(&one));
     let looks = |xauthority: &Path| std::process::Command::new("xdpyinfo").env("DISPLAY", &session.display).env("XAUTHORITY", xauthority).output().unwrap().status.success();
     assert!(looks(&session.xauthority) && !looks(&p.session(id(&two)).xauthority) && !looks(Path::new("/dev/null")));
-    let open = std::fs::read_dir(format!("/proc/{}/fd", session.pid)).unwrap().flatten().filter_map(|fd| std::fs::read_link(fd.path()).ok());
-    assert!(!open.into_iter().any(|file| file.to_string_lossy().contains("nvidia")));
+    match std::fs::read_dir(format!("/proc/{}/fd", session.pid)) {
+        Ok(fds) => for fd in fds {
+            match std::fs::read_link(fd.unwrap().path()) {
+                Ok(file) => assert!(!file.to_string_lossy().contains("nvidia")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (), // closed meanwhile
+                Err(e) => panic!("cannot inspect xpra descriptor: {e}"),
+            }
+        },
+        // Xpra 7 protects its descriptors even from its owner. Keep that protection.
+        // Only a machine with no NVIDIA driver can prove the same fact without them.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            let devices = std::fs::read_to_string("/proc/devices").unwrap();
+            assert!(devices.contains("Character devices:") && !devices.contains("nvidia"), "cannot verify GPU isolation: {e}");
+            let args = std::fs::read(format!("/proc/{}/cmdline", session.pid)).unwrap();
+            for flag in ["--opengl=no", "--video-encoders=none", "--csc-modules=none"] {
+                assert!(args.split(|b| *b == 0).any(|a| a == flag.as_bytes()), "missing {flag}");
+            }
+        }
+        Err(e) => panic!("cannot inspect xpra descriptors: {e}"),
+    }
     let page = asked(&p.opened(&p.client, id(&one)).await, p.app.port, "GET", "/index.html", "Accept: text/html\r\n").await;
     assert!(page.contains("/__labdeck/xpra-bridge.js"), "{page}");
 

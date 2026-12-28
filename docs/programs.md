@@ -71,6 +71,8 @@ On a shared multi-user server, no part of an xpra or its X display is exposed to
 
 Requires `xpra` 5.0+ (on Ubuntu 20.04, system `/usr/bin/xpra` 5.1.4 fails under Python 3.8; install xpra 6.2.2 in micromamba or conda-forge with Python 3.9+), `xpra-html5` (`/usr/share/xpra/www`), `Xvfb`, and `xauth`.
 
+When a program opens before anyone connects to its screen, the agent uses `xpra control` to show the window. On distributions that package this command separately, install `xpra-client` alongside `xpra-server`. The graphical desktop client is optional.
+
 Set the path in `~/.config/labdeck/config.toml` or via `LABDECK_XPRA` if needed:
 
 ```toml

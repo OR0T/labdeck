@@ -8,6 +8,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("reports a rejected paste only from the current program frame", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.spyOn(api, "post").mockResolvedValue({ name: "xpra-1" });
+  await act(async () => { render(<Screen workspace="w" on shown off={null} />); });
+  const frame = screen.getByTitle<HTMLIFrameElement>("프로그램 화면");
+  const failure = (origin: string) => act(() => void window.dispatchEvent(new MessageEvent("message", {
+    origin, source: frame.contentWindow, data: { type: "labdeck-xpra-paste-failed" },
+  })));
+  failure("https://other.invalid");
+  expect(screen.queryByRole("alert")).toBeNull();
+  failure(new URL(frame.src).origin);
+  expect(screen.getByRole("alert")).toHaveTextContent("글을 보내지 못했습니다");
+  fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("copies what a program copied also on a page without the browser's clipboard, and says so only when it did", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.spyOn(api, "post").mockResolvedValue({ name: "xpra-1" });
