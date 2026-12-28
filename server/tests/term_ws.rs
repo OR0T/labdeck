@@ -1,9 +1,13 @@
 mod common;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use common::tmux::TestTmux;
 use common::{spawn_app_with, TestApp, Ws};
 use futures_util::{SinkExt, StreamExt};
+use labdeck::tmux::control::{Event, Session};
+use labdeck::tmux::ids::PaneId;
+use labdeck::tmux::Tmux;
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -558,4 +562,34 @@ async fn placements_send_the_size_and_never_the_picture_again() {
     assert!(places.iter().all(|p| p.to_string().len() < 100 && p["cols"] == 4 && p["rows"] == 3));
     let text: usize = seen.texts.iter().map(|t| t.to_string().len()).sum();
     assert!(text < 100_000, "{text} bytes of frames");
+}
+
+/// tmux may read more of the pane between two commands, so the cursor and the screen have to be
+/// asked for in one go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_cursor_belongs_to_the_screen_it_comes_with() {
+    let tmux = TestTmux::start();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("rows.py");
+    std::fs::write(&script, "import os\nn = 0\nwhile True:\n    n = n % 20 + 1\n    os.write(1, b'\\x1b[2J\\x1b[%d;1H@' % n)\n").unwrap();
+    tmux.run(&["new-window", "-d", "-t", "base:", "-n", "rows", &format!("python3 {}", script.display())]);
+    let pane: PaneId = pane_of(&tmux, "base:rows").parse().unwrap();
+    let server = Tmux { bin: common::tmux_bin(), socket: Some(tmux.socket.clone()) };
+    let reader = Session::start(&server, tmux.run(&["display-message", "-p", "-t", "base:", "#{session_id}"]).parse().unwrap(), Default::default(), Default::default()).unwrap();
+    let (mut looked, mut wrong) = (0, Vec::new());
+    for _ in 0..1500 {
+        let mut viewer = reader.subscribe(&pane);
+        let Some(Event::Screen { data, .. }) = viewer.events.recv().await else { panic!("the screen comes first") };
+        reader.unsubscribe(&pane, viewer.id);
+        let screen = String::from_utf8_lossy(&data).into_owned();
+        let lines: Vec<&str> = screen.split("\r\n").collect();
+        let Some(at) = lines[lines.len() - 24..].iter().position(|line| line.starts_with('@')) else { continue };
+        let cursor: usize = screen.rsplit("\x1b[").next().unwrap().split(';').next().unwrap().parse().unwrap();
+        looked += 1;
+        if cursor != at + 1 {
+            wrong.push((at + 1, cursor));
+        }
+    }
+    assert!(looked > 500, "{looked} screens were whole");
+    assert!(wrong.is_empty(), "of {looked} screens {} had the cursor elsewhere (row, cursor): {:?}", wrong.len(), &wrong[..wrong.len().min(9)]);
 }
