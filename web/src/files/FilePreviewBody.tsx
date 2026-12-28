@@ -408,6 +408,8 @@ function TextAndCodePane({
                 setConflict(false);
                 setSaveNote("");
                 setSaveError("");
+                // A text brought back carries the file as it was then.
+                if (kept) load();
                 onLeaveEdit?.();
               }}
             >

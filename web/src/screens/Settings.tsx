@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { api, ApiError, type Device } from "../api";
-import { FONT_MAX, FONT_MIN, readPref, terminalFontSize, writePref } from "../prefs";
+import { FONT_MAX, FONT_MIN, forgetUnsaved, readPref, terminalFontSize, writePref } from "../prefs";
 import { strings } from "../strings";
 import { useGuide } from "../guide/Welcome";
 import { chooseDockSide, DOCK_SIDES, keptDockSide, onDock, type DockSide } from "../shell/dock";
@@ -97,6 +97,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
 
   async function logout() {
     await api.post("/api/auth/logout").catch(() => {});
+    forgetUnsaved();
     onSignedOut();
   }
 

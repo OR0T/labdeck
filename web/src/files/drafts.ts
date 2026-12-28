@@ -16,6 +16,8 @@ const LARGEST = 1_000_000;
 const KEPT_MS = 14 * 24 * 60 * 60 * 1000;
 
 const drafts = new Map<string, Draft>();
+/** The stored ones that are this page's to throw away: it wrote them, or gave them back. */
+const own = new Set<string>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function stored(path: string): Draft | undefined {
@@ -28,7 +30,11 @@ function stored(path: string): Draft | undefined {
 }
 
 export function draftOf(path: string): Draft | undefined {
-  return drafts.get(path) ?? stored(path);
+  const here = drafts.get(path);
+  if (here) return here;
+  const kept = stored(path);
+  if (kept) own.add(path);
+  return kept;
 }
 
 export function keepDraft(path: string, draft: Draft) {
@@ -39,6 +45,7 @@ export function keepDraft(path: string, draft: Draft) {
 
 function write(path: string, draft: Draft) {
   timers.delete(path);
+  own.add(path);
   try {
     if (draft.draft.length + draft.data.text.length > LARGEST) localStorage.removeItem(PREFIX + path);
     else localStorage.setItem(PREFIX + path, JSON.stringify({ ...draft, at: Date.now() }));
@@ -51,6 +58,8 @@ export function forgetDraft(path: string) {
   drafts.delete(path);
   clearTimeout(timers.get(path));
   timers.delete(path);
+  // Another window may be writing in the same file.
+  if (!own.delete(path)) return;
   try {
     localStorage.removeItem(PREFIX + path);
   } catch {

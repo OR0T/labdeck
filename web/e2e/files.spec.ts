@@ -519,3 +519,32 @@ test("a text being edited is there again after the browser ended the page, and i
   await expect(next.getByText("echo new")).toBeVisible();
   await expect(next.locator("textarea")).toHaveCount(0);
 });
+
+test("a text brought back and let go shows the file as it is now", async ({ lab, signedIn: page }) => {
+  const file = join(tree(lab), "notes.md");
+  writeFileSync(file, "first\n");
+  const view = `${lab.url}/files/view?path=${encodeURIComponent(file)}`;
+  await page.goto(view);
+  await page.getByRole("button", { name: "편집", exact: true }).click();
+  await page.locator("textarea").fill("mine\n");
+  await page.waitForTimeout(800);
+  const next = await page.context().newPage();
+  await page.close({ runBeforeUnload: false });
+  writeFileSync(file, "written by another\n");
+  await next.goto(view);
+  await expect(next.locator("textarea")).toHaveValue("mine\n");
+  await next.getByRole("button", { name: "변경 취소" }).click();
+  await expect(next.getByText("written by another")).toBeVisible();
+  await expect(next.getByText("first")).toHaveCount(0);
+});
+
+test("after a button was pressed, the arrows and Enter are for the list again", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  writeFileSync(join(root, "zz-last.txt"), "opened by Enter\n");
+  await page.goto(`${lab.url}/files?path=${encodeURIComponent(root)}`);
+  await expect(page.getByText("zz-last.txt")).toBeVisible();
+  await page.locator("button:visible").last().focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("opened by Enter")).toBeVisible();
+});

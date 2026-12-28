@@ -42,3 +42,13 @@ it("one nobody came back to is thrown away, and a very long one is not stored", 
   expect((await page()).draftOf("/w/a.txt")).toBeUndefined();
   expect(localStorage.length).toBe(0);
 });
+
+it("a window that only shows the file leaves the text another one is editing", async () => {
+  const shows = await page();
+  expect(shows.draftOf("/w/a.txt")).toBeUndefined();
+  const edits = await page();
+  edits.keepDraft("/w/a.txt", { draft: "new", data });
+  vi.advanceTimersByTime(500);
+  shows.forgetDraft("/w/a.txt");
+  expect((await page()).draftOf("/w/a.txt")).toEqual({ draft: "new", data });
+});

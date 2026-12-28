@@ -775,6 +775,8 @@ export default function Files() {
         }
         return;
       }
+      // The keys go to the list from here on: Enter is for what is picked, no longer for a button pressed before.
+      const toList = () => target?.closest("button, a, select, summary") && target.blur();
       if (e.key === "ArrowDown" || e.key === "ArrowUp" || (view === "grid" && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) {
         e.preventDefault();
         const delta =
@@ -783,6 +785,7 @@ export default function Files() {
           e.key === "ArrowRight" ? 1 : -1;
         const next = moveSelectionFocus(entryKeys, curIdx, delta, e.shiftKey, selected, anchorIndex);
         if (next) {
+          toList();
           setSelected(next.selected);
           setAnchorKey(entryKeys[next.anchor]);
           setFocusedKey(next.focused);
@@ -791,6 +794,7 @@ export default function Files() {
       }
       if (e.key === "Home" && entryKeys.length > 0) {
         e.preventDefault();
+        toList();
         setSelected(new Set([entryKeys[0]]));
         setAnchorKey(entryKeys[0]);
         setFocusedKey(entryKeys[0]);
@@ -798,6 +802,7 @@ export default function Files() {
       }
       if (e.key === "End" && entryKeys.length > 0) {
         e.preventDefault();
+        toList();
         const last = entryKeys.length - 1;
         setSelected(new Set([entryKeys[last]]));
         setAnchorKey(entryKeys[last]);
@@ -819,6 +824,7 @@ export default function Files() {
         }, 700);
         const idx = findByPrefix(shownEntries, ta.buf, curIdx >= 0 ? curIdx : 0);
         if (idx >= 0) {
+          toList();
           const k = entryKeys[idx];
           setSelected(new Set([k]));
           setAnchorKey(k);
