@@ -1678,6 +1678,12 @@ test.describe("a terminal in the Mac's own look", () => {
       const term = page.locator(".win .term");
       const ground = () => term.evaluate((element) => getComputedStyle(element).backgroundColor);
       expect(await ground()).toMatch(/\/ 0\.\d+\)$/);
+      // Thin enough for the wallpaper to be seen, in a dark theme too.
+      const thickness = async () => Number(/\/ (0\.\d+)\)$/.exec(await ground())?.[1]);
+      expect(await thickness()).toBeLessThan(0.4);
+      await page.evaluate(() => (document.documentElement.dataset.theme = document.documentElement.dataset.term = "dark"));
+      expect(await thickness()).toBeLessThan(0.4);
+      await page.evaluate(() => (document.documentElement.dataset.theme = document.documentElement.dataset.term = "light"));
       /** How much of a row's first eight cells is opaque, and of the last cell of the screen. */
       const opaque = () =>
         host.evaluate((element) => {

@@ -129,16 +129,25 @@
   backdrop-filter: blur(20px);
 }
 
-/* A terminal in a window. One of the other lightness than the window's glass keeps more of its own. */
+/* A terminal in a window: the wallpaper is seen through the whole of it. A dark one would leave next
+   to nothing of it, so the glass of its window is lighter. One of the other lightness than the
+   window's glass keeps more of its own, for its words are read on the two together. */
 :root[data-glass] .term .xterm-viewport,
 :root[data-glass] .term .xterm-scrollable-element {
   background-color: transparent !important;
 }
 :root[data-glass] .desk .win .term {
-  --term-pane: 62%;
+  --term-pane: 30%;
   background: color-mix(in srgb, var(--term-bg) var(--term-pane), transparent);
+}
+:root[data-glass]:is([data-theme="dark"], [data-theme="night"]):is([data-term="dark"], [data-term="night"]) .desk .win:has(.term) {
+  --pane: color-mix(in srgb, var(--bg) 42%, transparent);
+  --pane-tone: saturate(200%) contrast(70%) brightness(68%);
+}
+:root[data-glass]:is([data-theme="dark"], [data-theme="night"]):is([data-term="dark"], [data-term="night"]) .desk .win .term {
+  --term-pane: 16%;
 }
 :root[data-glass]:is([data-theme="light"], [data-theme="warm"]):is([data-term="dark"], [data-term="night"]) .desk .win .term,
 :root[data-glass]:is([data-theme="dark"], [data-theme="night"]):is([data-term="light"], [data-term="warm"]) .desk .win .term {
-  --term-pane: 82%;
+  --term-pane: 74%;
 }
