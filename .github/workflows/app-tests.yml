@@ -58,7 +58,9 @@ jobs:
           if ($first.MainWindowHandle -eq 0) { throw "Missing labdeck window" }
           $second = Start-Process $exe -PassThru
           if (!$second.WaitForExit(10000) -or $second.ExitCode -ne 0) { throw "Second instance stayed open or failed" }
-          if (!$first.CloseMainWindow() -or !$first.WaitForExit(15000)) { throw "Main window did not close" }
+          # The first start after an install sets WebView2 up, and closing waits for that: 7 s were
+          # measured here, against 0.05 s once it is ready.
+          if (!$first.CloseMainWindow() -or !$first.WaitForExit(60000)) { throw "Main window did not close" }
       - uses: actions/upload-artifact@v4
         with:
           name: labdeck-windows-x64-test
