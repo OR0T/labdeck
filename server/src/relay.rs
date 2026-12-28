@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use axum::body::Body;
+use axum::body::{Body, HttpBody};
 use axum::extract::{Request, State};
 use axum::http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, TRANSFER_ENCODING, UPGRADE, X_FRAME_OPTIONS};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
@@ -25,6 +25,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -148,7 +149,10 @@ fn pass(state: &AppState, device: i64, port: u16, owner: Option<u32>) -> Option<
 
 /// The name under which this device reaches one tool through the relay.
 async fn open(State(state): State<AppState>, Authed(device): Authed, headers: axum::http::HeaderMap, JsonBody(wanted): JsonBody<Wanted>) -> Result<Response, ApiError> {
-    let mine = running(&state).await.iter().any(|(_, port)| *port == wanted.port);
+    let ports = running(&state).await;
+    let mine = ports.iter().any(|(_, port)| *port == wanted.port);
+    // The page is asked for next: a list kept from before the tool started does not know it.
+    *state.relay.ports.lock().unwrap() = Some((state.clock.now(), ports));
     let owner = match state.reviews.shared_at(wanted.port, state.clock.now()) {
         _ if mine => None,
         Some((_, owner)) => Some(owner),
@@ -176,7 +180,7 @@ async fn open(State(state): State<AppState>, Authed(device): Authed, headers: ax
         return Err(ApiError::new(StatusCode::CONFLICT, "no_cloudflared", "서버에 cloudflared가 없어 밖에서는 이 도구를 열 수 없습니다."));
     };
     let host = format!("{name}.labdeck.localhost:{}", state.config.port);
-    match crate::doors::Doors::open(&state, program, device.id, Behind::Port(wanted.port), &host) {
+    match crate::doors::Doors::open(&state, program, device.id, Behind::Port(wanted.port), &host, wanted.ahead) {
         crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"})).into_response()),
         crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url})).into_response()),
         crate::doors::Opened::No => Err(ApiError::new(StatusCode::CONFLICT, "no_tunnel", "도구를 밖에서 여는 터널을 시작하지 못했습니다. 열어 둔 도구를 닫고 다시 해 보세요.")),
@@ -243,7 +247,7 @@ pub fn open_screen(state: &AppState, device: i64, workspace: &str, headers: &axu
         ));
     };
     let host = format!("{name}.labdeck.localhost:{}", state.config.port);
-    match crate::doors::Doors::open(state, program, device, Behind::Screen(workspace.to_string()), &host) {
+    match crate::doors::Doors::open(state, program, device, Behind::Screen(workspace.to_string()), &host, false) {
         crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"})).into_response()),
         crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url})).into_response()),
         crate::doors::Opened::No => Err(ApiError::new(
@@ -724,6 +728,18 @@ fn head_opened(page: &[u8]) -> Option<usize> {
     None
 }
 
+/// Done once the device is signed in no more.
+async fn signed_out(state: AppState, device: i64) {
+    let mut sign_outs = state.sign_outs.subscribe();
+    let mut check = tokio::time::interval(SOCKET_CHECK);
+    while auth::device_signed_in(&state, device) {
+        tokio::select! {
+            _ = sign_outs.changed() => {}
+            _ = check.tick() => {}
+        }
+    }
+}
+
 /// Passes the request to the tool as if it had come to the tool's own port from the
 /// tool's own page, and passes the answer back as it is, but for a page, which gets the
 /// scheme script.
@@ -813,6 +829,13 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
             }
         });
     }
+    let mut response = response.map(Body::new);
+    // An answer that tells no length may go on for good (server-sent events): like the joined
+    // sockets, it ends with the device's sign-in.
+    if response.status() != StatusCode::SWITCHING_PROTOCOLS && !response.headers().contains_key(CONTENT_LENGTH) && !response.body().is_end_stream() {
+        let ended = signed_out(state.clone(), device);
+        response = response.map(|body| Body::from_stream(body.into_data_stream().take_until(ended)));
+    }
     // What the tool sets stays on its own name and cannot take labdeck's cookie names.
     let kept: Vec<HeaderValue> = response.headers().get_all(SET_COOKIE).iter().filter(|cookie| cookie.to_str().is_ok_and(own_cookie)).cloned().collect();
     response.headers_mut().remove(SET_COOKIE);
@@ -832,13 +855,20 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     let html = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|kind| kind.starts_with("text/html"));
     let length = response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|length| length.parse::<usize>().ok());
     if !(page && html && response.status() == StatusCode::OK) || response.headers().contains_key(CONTENT_ENCODING) || length.is_some_and(|length| length > PAGE_LIMIT) {
-        return response.map(Body::new);
+        return response;
     }
     let (mut head, body) = response.into_parts();
-    let Ok(body) = axum::body::to_bytes(Body::new(body), PAGE_LIMIT).await else {
-        return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.");
-    };
-    let body = added(&body);
+    let (mut read, mut rest) = (Vec::new(), body.into_data_stream());
+    while let Some(part) = rest.next().await {
+        let Ok(part) = part else { return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.") };
+        read.extend_from_slice(&part);
+        // Its length was not told, and it is larger than the script is added to: it goes on as it is.
+        if read.len() > PAGE_LIMIT {
+            let read = futures_util::stream::iter([Ok(read.into())]);
+            return Response::from_parts(head, Body::from_stream(read.chain(rest)));
+        }
+    }
+    let body = added(&read);
     // The page is whole now, whatever way it came.
     head.headers.remove(TRANSFER_ENCODING);
     head.headers.insert(CONTENT_LENGTH, HeaderValue::from(body.len()));

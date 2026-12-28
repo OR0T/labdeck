@@ -35,6 +35,8 @@ export interface Desk {
   spaces?: string[];
   /** The desktop shown, by its place in the list. */
   space?: number;
+  /** The space the windows were last fitted to: that of another screen, when it was used there. */
+  area?: Area;
 }
 
 export interface Split {
@@ -362,8 +364,9 @@ export function moved(desk: Desk, id: number, path: string): Desk {
 
 /** The space changed: every window stays within reach, one that had all of `was` has all of it
  *  again, and one in a zone has that zone of the new space. */
-export const fit = (desk: Desk, area: Area, was?: Area): Desk => ({
+export const fit = (desk: Desk, area: Area, was = desk.area): Desk => ({
   ...desk,
+  area,
   windows: desk.windows.map((win) =>
     win.zone ? { ...win, ...zoneRect(win.zone, area, desk.split) } : reachable(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area),
   ),
@@ -377,14 +380,15 @@ export interface Spot {
 /** Room left around each window when all are shown at once. */
 const AROUND = 28;
 
-/** Where each window goes when all are shown at once: a grid, every window whole and no larger than it is. */
-export function spread(windows: Win[], area: Area): Map<number, Spot> {
+/** Where each window goes when all are shown at once: a grid, every window whole and no larger than it is.
+ *  A window that fills the screen has all of `whole`, of which `area` may be a part. */
+export function spread(windows: Win[], area: Area, whole = area): Map<number, Spot> {
   const cols = Math.ceil(Math.sqrt(windows.length));
   const rows = Math.ceil(windows.length / Math.max(cols, 1));
   const [cw, ch] = [area.w / cols, area.h / rows];
   return new Map(
     windows.map((win, index) => {
-      const [w, h] = win.full ? [area.w, area.h] : [win.w, win.h];
+      const [w, h] = win.full ? [whole.w, whole.h] : [win.w, win.h];
       const scale = Math.min(1, (cw - 2 * AROUND) / w, (ch - 2 * AROUND) / h);
       const x = (index % cols) * cw + (cw - w * scale) / 2;
       const y = Math.floor(index / cols) * ch + (ch - h * scale) / 2;

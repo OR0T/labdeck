@@ -46,6 +46,8 @@ struct Door {
     group: i32,
     run: u64,
     used: Instant,
+    /// The tool was only listed so far, never opened: its place goes to one that is.
+    ahead: bool,
 }
 
 #[derive(Default)]
@@ -97,17 +99,21 @@ impl Doors {
     }
 
     /// The tunnel of this device's tool, started if there is none. `host` is the relay name
-    /// it hands on.
-    pub fn open(state: &AppState, program: &Path, device: i64, behind: Behind, host: &str) -> Opened {
+    /// it hands on, and `ahead` says that the tool is only listed.
+    pub fn open(state: &AppState, program: &Path, device: i64, behind: Behind, host: &str, ahead: bool) -> Opened {
         let doors = &state.doors;
         let key = (device, behind);
         let mut open = doors.lock();
         if let Some(door) = open.get_mut(&key) {
             door.used = Instant::now();
+            door.ahead &= ahead;
             return door.name.as_ref().map_or(Opened::Starting, |name| Opened::On(format!("https://{name}")));
         }
         if open.len() >= MOST {
-            return Opened::No;
+            let spare = open.iter().filter(|(_, door)| door.ahead && !ahead).min_by_key(|(_, door)| door.used).map(|(key, _)| key.clone());
+            let Some(door) = spare.and_then(|key| open.remove(&key)) else { return Opened::No };
+            // Its keeper finds it ended.
+            unsafe { libc::kill(-door.group, libc::SIGTERM) };
         }
         let run = {
             let mut runs = doors.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -145,7 +151,7 @@ impl Doors {
             let _ = std::fs::remove_file(&settings);
             return Opened::No;
         };
-        open.insert(key.clone(), Door { name: None, group, run, used: Instant::now() });
+        open.insert(key.clone(), Door { name: None, group, run, used: Instant::now(), ahead });
         drop(open);
         tracing::info!("tool tunnel started");
 

@@ -43,6 +43,7 @@
   }
 
   let currentState = null;
+  let shownPort = null;
   let sshHosts = [];
   let editing = false;
   let revision = 0;
@@ -241,7 +242,9 @@
     if (!editing && state.config.host && (windows || !el.hostInput.value)) {
       el.hostInput.value = state.config.host;
     }
-    if (!editing && state.config.remote_port) {
+    // Only a port that is new here: this runs at every try to connect, while another may be typed.
+    if (!editing && state.config.remote_port && state.config.remote_port !== shownPort) {
+      shownPort = state.config.remote_port;
       el.portInput.value = String(state.config.remote_port);
     }
 

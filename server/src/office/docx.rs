@@ -458,7 +458,8 @@ impl Reader {
                 }
                 continue;
             }
-            if self.field.last() == Some(&true) {
+            // Of a field in the instruction of another, not even the result is part of the text.
+            if self.field.contains(&true) {
                 continue;
             }
             let run = match piece.name.as_str() {
@@ -491,11 +492,22 @@ impl Reader {
         }
     }
 
-    /// The run a drawing leaves; a text box leaves none and gives its blocks to `after`.
+    /// The run a drawing leaves; a text box or a group leaves none and gives its blocks to `after`.
     fn drawing(&mut self, node: &Node, after: &mut Vec<Value>, depth: usize) -> Option<Value> {
-        if let Some(content) = node.find("txbxContent") {
-            if depth < 4 {
-                self.blocks(content, after, depth + 1);
+        let mut pieces = Vec::new();
+        drawn(node, &mut pieces);
+        if pieces.len() > 1 || pieces.iter().any(|p| p.name == "txbxContent") {
+            for piece in pieces {
+                if !self.budget.goes_on() {
+                    break;
+                }
+                if piece.name != "txbxContent" {
+                    // Its size is in the measure of the group, so it is shown in its own.
+                    let run = self.picture(piece, None, None, "");
+                    self.budget.put(after, json!({"t": "p", "runs": [run]}));
+                } else if depth < 4 {
+                    self.blocks(piece, after, depth + 1);
+                }
             }
             return None;
         }
@@ -514,6 +526,11 @@ impl Reader {
                 }
             }
         }
+        Some(self.picture(node, width, height, &alt))
+    }
+
+    /// The picture in a drawing, or the mark of what is not drawn.
+    fn picture(&self, node: &Node, width: Option<f64>, height: Option<f64>, alt: &str) -> Value {
         let picture = node
             .find("blip")
             .and_then(|b| b.attr("r:embed").or_else(|| b.attr("r:link")))
@@ -521,7 +538,7 @@ impl Reader {
         let label = match picture.map(|id| self.rels.get(id)) {
             Some(Some(rel)) if rel.external => "linked",
             Some(Some(rel)) if drawable(&rel.target) => {
-                return Some(json!({"k": "img", "part": rel.target, "w": width, "h": height, "alt": alt}));
+                return json!({"k": "img", "part": rel.target, "w": width, "h": height, "alt": alt});
             }
             Some(_) => "picture",
             None if node.find("chart").is_some() => "chart",
@@ -529,7 +546,7 @@ impl Reader {
             None if node.name == "object" => "object",
             None => "drawing",
         };
-        Some(json!({"k": "mark", "label": label, "w": width, "h": height, "alt": alt}))
+        json!({"k": "mark", "label": label, "w": width, "h": height, "alt": alt})
     }
 
     /// The number a note reference shows, reading the note the first time.
@@ -644,6 +661,17 @@ fn flatten<'a>(holder: &'a Node, name: &str, out: &mut Vec<&'a Node>, depth: usi
             out.push(node);
         } else if depth < 8 && matches!(node.name.as_str(), "sdt" | "sdtContent" | "customXml" | "ins") {
             flatten(node, name, out, depth + 1);
+        }
+    }
+}
+
+/// The text boxes and the pictures of a drawing, in order: a group has several.
+fn drawn<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
+    for kid in node.elements() {
+        if kid.name == "txbxContent" || kid.child("blip").is_some() || kid.child("imagedata").is_some() {
+            out.push(kid);
+        } else {
+            drawn(kid, out);
         }
     }
 }
@@ -802,22 +830,23 @@ fn is_page_break(run: &Value) -> bool {
 }
 
 pub fn read(package: &mut Package) -> Result<Value, Refused> {
-    let document = package.need("word/document.xml")?;
+    let main = package.main("word/document.xml")?;
+    let document = package.need(&main)?;
     let body = document.child("body").ok_or(Refused::Broken)?;
-    let main_rels = package.rels("word/document.xml")?;
+    let main_rels = package.rels(&main)?;
+    let part = |kind: &str, usual: &str| main_rels.values().find(|r| r.kind == kind && !r.external).map_or_else(|| usual.to_string(), |r| r.target.clone());
     let mut reader = Reader::new(main_rels.clone(), package.budget());
-    let theme = reader.rels.values().find(|r| r.kind == "theme" && !r.external).map(|r| r.target.clone());
-    if let Some(theme) = package.xml(theme.as_deref().unwrap_or("word/theme/theme1.xml"))? {
+    if let Some(theme) = package.xml(&part("theme", "word/theme/theme1.xml"))? {
         reader.theme = Theme::read(&theme);
     }
-    if let Some(styles) = package.xml("word/styles.xml")? {
+    if let Some(styles) = package.xml(&part("styles", "word/styles.xml"))? {
         reader.read_styles(&styles);
     }
-    if let Some(numbering) = package.xml("word/numbering.xml")? {
+    if let Some(numbering) = package.xml(&part("numbering", "word/numbering.xml"))? {
         reader.read_numbering(&numbering);
     }
     for (kind, name) in [("footnote", "word/footnotes.xml"), ("endnote", "word/endnotes.xml")] {
-        if let Some(root) = package.xml(name)? {
+        if let Some(root) = package.xml(&part(&format!("{kind}s"), name))? {
             let mut places = HashMap::new();
             for (at, id) in root.kids.iter().enumerate().filter(|(_, n)| n.name == kind).filter_map(|(at, n)| Some((at, n.attr("id")?))) {
                 places.entry(id.to_string()).or_insert(at);

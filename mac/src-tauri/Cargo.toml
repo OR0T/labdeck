@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "labdeck-mac"
-version = "1.6.12"
+version = "1.6.13"
 description = "labdeck for macOS"
 edition = "2021"
 license = "AGPL-3.0-only"
@@ -38,6 +38,9 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 
 # The versions wry uses, for the boxes a page asks with (src/dialogs.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

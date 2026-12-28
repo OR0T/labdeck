@@ -867,14 +867,18 @@ fn split_stem_ext(name: &OsStr, is_dir: bool) -> (Vec<u8>, Vec<u8>) {
 }
 
 pub fn unique_copy_path(folder: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
-    let (stem, ext) = split_stem_ext(name, is_dir);
+    let (mut stem, mut ext) = split_stem_ext(name, is_dir);
+    if ext.len() > 100 {
+        stem.append(&mut ext);
+    }
     for n in 1..10_000usize {
+        let mark = if n == 1 { " copy".to_string() } else { format!(" copy {n}") };
         let mut candidate = stem.clone();
-        if n == 1 {
-            candidate.extend_from_slice(b" copy");
-        } else {
-            candidate.extend_from_slice(format!(" copy {n}").as_bytes());
+        // A name holds 255 bytes: a long one gives up its last letters, whole ones.
+        while candidate.len() + mark.len() + ext.len() > 255 {
+            while candidate.pop().is_some_and(|b| b & 0xC0 == 0x80) {}
         }
+        candidate.extend_from_slice(mark.as_bytes());
         candidate.extend_from_slice(&ext);
         let path = folder.join(OsString::from_vec(candidate));
         if std::fs::symlink_metadata(&path).is_err() {

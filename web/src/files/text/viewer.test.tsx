@@ -74,6 +74,26 @@ describe("the line viewer", () => {
     expect(asked.length).toBeGreaterThan(loaded);
   });
 
+  it("takes the word of a lost connection away once it follows again", async () => {
+    laidOut();
+    vi.spyOn(HTMLElement.prototype, "offsetParent" as "offsetTop", "get").mockReturnValue(document.body as unknown as number);
+    vi.useFakeTimers();
+    let away = false;
+    server((query) => {
+      if (away) throw new TypeError("no connection");
+      return { id: "1-1", size: 10, lines: [line(0, "one")], next: query.has("back") ? 0 : 10, done: true };
+    });
+    render(<LineViewer path="/a.log" opened={opened("log", 10)} start="end" />);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.queryByRole("alert")).toBeNull();
+    away = true;
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+    expect(screen.queryByRole("alert")).not.toBeNull();
+    away = false;
+    await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("reads once for a drag of the position slider, and gives up the read before", async () => {
     vi.useFakeTimers();
     const asked = server((query, signal) => {

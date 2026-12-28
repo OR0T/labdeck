@@ -137,7 +137,9 @@ export function FileList(props: FileListProps) {
       const dot = entry.kind === "file" ? entry.name.lastIndexOf(".") : -1;
       input.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
     });
-  }, [renamingKey, entries]);
+    // Not at a change of the list: the name being typed would be lost.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renamingKey]);
 
   // Column visibility based on available width
   const showPerms = !isPhone && containerWidth >= 760;
@@ -168,7 +170,9 @@ export function FileList(props: FileListProps) {
     if (idx < 0) return;
     const rowIdx = view === "list" ? idx : Math.floor(idx / gridCols);
     rowVirtualizer.scrollToIndex(rowIdx, { align: "auto" });
-  }, [focusedKey, entries, view, gridCols, rowVirtualizer]);
+    // Not at a change of the list: the reader may have scrolled on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedKey, view, gridCols, sortField, sortDir, rowVirtualizer]);
 
   // Column resize drag handler
   function startResize(col: keyof ColumnWidths, e: ReactPointerEvent) {

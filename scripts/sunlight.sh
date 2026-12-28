@@ -32,7 +32,7 @@ command -v sha256sum >/dev/null || { echo "sha256sum is needed to check the down
 
 # The site's list: its version, file name and SHA-256.
 INFO="$(curl -q -fsS --proto '=https,file' --max-time 30 "$SITE/linux.json")" || { echo "cannot read $SITE/linux.json" >&2; exit 1; }
-field() { printf '%s' "$INFO" | grep -o "\"$1\": *\"[^\"]*\"" | head -n1 | sed 's/.*: *"\(.*\)"/\1/'; }
+field() { printf '%s' "$INFO" | grep -o "\"$1\": *\"[^\"]*\"" | head -n1 | sed 's/.*: *"\(.*\)"/\1/' || true; }
 VERSION="$(field version)"
 FILE="$(field file)"
 SHA="$(field sha256)"

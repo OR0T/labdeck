@@ -59,10 +59,11 @@ export default function ReviewFrame() {
     const straight = () =>
       fetch(direct, { mode: "no-cors", cache: "no-store" }).then(
         () => {
+          if (mine !== round.current) return;
           setShown({ frame: framed(direct, embedded), url: direct });
           setReach("yes");
         },
-        () => setReach("no"),
+        () => mine === round.current && setReach("no"),
       );
     // The row of this window's own account: a window of the user's own never opens another account's page by port.
     const listed = () => api.get<Review[]>("/api/reviews").then((reviews) => reviews.some((review) => review.port === port && (review.owner ?? null) === owner));

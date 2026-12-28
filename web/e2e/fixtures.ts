@@ -269,6 +269,19 @@ export class Lab {
     rmSync(join(this.procDir, String(pid)), { recursive: true, force: true });
   }
 
+  /** What a process runs in the background: a shell for each of the commands, as Claude Code begins one. */
+  shells(pid: number, commands: string[]) {
+    const children = commands.map((command, at) => {
+      const child = join(this.procDir, String(9001 + at));
+      mkdirSync(child, { recursive: true });
+      writeFileSync(join(child, "comm"), "bash\n");
+      writeFileSync(join(child, "cmdline"), `/bin/bash\0-c\0eval '${command}' < /dev/null\0`);
+      return 9001 + at;
+    });
+    mkdirSync(join(this.procDir, String(pid), "task", String(pid)), { recursive: true });
+    writeFileSync(join(this.procDir, String(pid), "task", String(pid), "children"), children.join(" "));
+  }
+
   /** Pretends Claude Code runs in a pane; returns the transcript path to append to. */
   claude(target: string, options: { pid?: number; status?: string; waitingFor?: string; session?: string } = {}): string {
     const pid = options.pid ?? 4242;

@@ -148,3 +148,18 @@ async fn the_line_between_two_panes_is_moved_by_giving_one_a_size() {
     assert_eq!(width(), "30");
     assert_eq!(size("%999", json!({"height": 5})).await.unwrap().status(), 404);
 }
+
+/// tmux prints a command that was bound in braces with them, and with its own quotes.
+#[tokio::test]
+async fn a_command_in_braces_runs_after_a_yes() {
+    let tmux = TestTmux::start();
+    let conf = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(conf.path(), "bind V confirm-before -p 'sure?' { set-option -g @one 'a  b' ; set-option -g @two 2 }\n").unwrap();
+    tmux.run(&["source-file", conf.path().to_str().unwrap()]);
+    let (app, client) = app_on(&tmux).await;
+    let pane = panes(&tmux, "base")[0].clone();
+    assert_eq!(press(&app, &client, &pane, json!({"key": "V"})).await["did"], "confirm");
+    assert_eq!(press(&app, &client, &pane, json!({"key": "V", "confirmed": true})).await["did"], "ran");
+    assert_eq!(tmux.run(&["show-options", "-gv", "@one"]), "a  b");
+    assert_eq!(tmux.run(&["show-options", "-gv", "@two"]), "2");
+}
