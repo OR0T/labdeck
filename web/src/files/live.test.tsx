@@ -214,3 +214,15 @@ it("leaves the files picked in the folder alone while search results are shown",
   expect(screen.queryByText("opened")).toBeNull();
   expect(server.asked.filter((one) => one.url === "/api/files/trash" && one.method === "POST")).toEqual([]);
 });
+
+it("asks before the page is closed with text typed in the quick look", async () => {
+  fakeServer({ "/w": [file("a.txt")] });
+  openFiles("/w");
+  fireEvent.click(await row("a.txt"));
+  press(" ");
+  fireEvent.click(await screen.findByRole("button", { name: t.edit }));
+  fireEvent.change(await screen.findByLabelText(t.editing), { target: { value: "typed" } });
+  const leaving = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+});
