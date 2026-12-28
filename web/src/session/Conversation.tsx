@@ -1,6 +1,6 @@
 import { useVirtualizer, measureElement } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, idPath, type AgentState, type Conversation as Page } from "../api";
+import { api, idPath, type AgentState, type Conversation as Page, type Item, type ItemPatch } from "../api";
 import { useEvents, useEventsClient } from "../events-context";
 import { useSeen } from "../shell/seen";
 import { strings } from "../strings";
@@ -15,7 +15,7 @@ import { ToolItem } from "./items/ToolItem";
 import { match, outbox, useSendError, useSent } from "./outbox";
 import { groupTools, rowHolds, type Row as RowItem } from "./toolGroups";
 import { UserItem } from "./items/UserItem";
-import { addNewer, addOlder, emptyThread, type Thread } from "./thread";
+import { addNewer, addOlder, emptyThread, renew, type Thread } from "./thread";
 import { measured } from "../ui/measured";
 import "./conversation.css";
 
@@ -57,6 +57,8 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
   const fetching = useRef(false);
   /** Counts the times the talk was begun anew: a page asked for before that is not of it. */
   const begun = useRef(0);
+  /** The session whose talk is shown, once it is there. */
+  const shown = useRef<number | null>(null);
   const stick = useRef(true);
   /** How tall the list and its view were when its end was last known to be in view. */
   const end = useRef({ height: 0, view: 0 });
@@ -108,6 +110,8 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     getItemKey: (index) => keys.current.get(items[index].id) ?? items[index].id,
   });
 
+  const talk = useRef(thread);
+  talk.current = thread;
   const rows = useRef(items);
   rows.current = items;
 
@@ -147,18 +151,27 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
   useEffect(() => {
     if (!connected) return;
     let stale = false;
-    begun.current += 1;
-    fetching.current = false;
-    folds.clear();
-    keys.current.clear();
-    looked.current = 0;
-    setThread(emptyThread());
+    const anew = () => {
+      begun.current += 1;
+      fetching.current = false;
+      folds.clear();
+      keys.current.clear();
+      looked.current = 0;
+      setThread(emptyThread());
+      before.current = null;
+      stick.current = true;
+      end.current = { height: 0, view: 0 };
+    };
+    // After a break in the connection the same talk goes on where the reader is.
+    if (shown.current !== session) {
+      shown.current = null;
+      anew();
+    }
     setStatus("loading");
-    before.current = null;
-    stick.current = true;
-    end.current = { height: 0, view: 0 };
+    /** What comes before the page does: it goes behind it. */
+    let early: (Item | ItemPatch)[] | null = [];
     const unlisten = client.onConversation(pane, (incoming, again) => {
-      if (!again) return setThread((now) => addNewer(now, incoming));
+      if (!again) return early ? void early.push(...incoming) : setThread((now) => addNewer(now, incoming));
       outbox.dropCommands(pane);
       setSession((n) => n + 1);
     });
@@ -166,11 +179,27 @@ export default function Conversation({ pane, state, background, onOpenTerminal }
     fetchPage(null).then(
       (page) => {
         if (stale) return;
-        before.current = page.before;
-        setThread((now) => addOlder(now, page.items));
+        const behind = early ?? [];
+        early = null;
+        if (shown.current !== null && renew(talk.current, page.items)) {
+          setThread((now) => addNewer(renew(now, page.items) ?? now, behind));
+        } else {
+          if (shown.current !== null) anew();
+          before.current = page.before;
+          setThread(addNewer(addOlder(emptyThread(), page.items), behind));
+        }
+        shown.current = session;
         setStatus(page.available ? "ready" : "unavailable");
       },
-      () => !stale && setStatus("failed"),
+      () => {
+        if (stale) return;
+        const behind = early ?? [];
+        early = null;
+        if (shown.current !== null) anew();
+        shown.current = null;
+        setThread((now) => addNewer(now, behind));
+        setStatus("failed");
+      },
     );
     return () => {
       stale = true;
