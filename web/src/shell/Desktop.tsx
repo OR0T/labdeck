@@ -568,13 +568,6 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       cancelAnimationFrame(settled);
     };
   }, []);
-  const areaWas = useRef<Area | undefined>(undefined);
-  useEffect(() => {
-    if (!area) return;
-    const was = areaWas.current;
-    areaWas.current = area;
-    change((now) => desk.fit(now, area, was));
-  }, [area, change]);
 
   // The windows are the account's: what the server has replaces what this browser remembers,
   // and every change goes back to it. Without the server the browser's own copy carries on.
@@ -593,6 +586,10 @@ export function Desktop({ onSignedOut }: { onSignedOut: () => void }) {
       over = true;
     };
   }, []);
+  // What comes from the server may have been left on a screen of another size.
+  useEffect(() => {
+    if (area) change((now) => desk.fit(now, area));
+  }, [area, loaded, change]);
   const unsaved = useRef<Desk | null>(null);
   useEffect(() => {
     writePref("desk", state);

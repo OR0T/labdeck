@@ -35,6 +35,8 @@ export interface Desk {
   spaces?: string[];
   /** The desktop shown, by its place in the list. */
   space?: number;
+  /** The space the windows were last fitted to: that of another screen, when it was used there. */
+  area?: Area;
 }
 
 export interface Split {
@@ -362,8 +364,9 @@ export function moved(desk: Desk, id: number, path: string): Desk {
 
 /** The space changed: every window stays within reach, one that had all of `was` has all of it
  *  again, and one in a zone has that zone of the new space. */
-export const fit = (desk: Desk, area: Area, was?: Area): Desk => ({
+export const fit = (desk: Desk, area: Area, was = desk.area): Desk => ({
   ...desk,
+  area,
   windows: desk.windows.map((win) =>
     win.zone ? { ...win, ...zoneRect(win.zone, area, desk.split) } : reachable(was && win.x === 0 && win.y === 0 && win.w === was.w && win.h === was.h ? { ...win, w: area.w, h: area.h } : win, area),
   ),
