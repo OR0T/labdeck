@@ -8,6 +8,7 @@
 //! black over its main window. What the programs asked for last is followed on a second connection,
 //! and such a window is taken away.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::io::{Error, Read};
 use std::os::fd::AsRawFd;
@@ -67,6 +68,8 @@ struct Screen {
     connection: RustConnection,
     root: Id,
     atoms: Atoms,
+    /// The server was seen not to number its windows: their X ids are their numbers.
+    by_id: Cell<bool>,
 }
 
 /// The cookie in an Xauthority file, whose fields each have their length before them.
@@ -96,7 +99,7 @@ impl Screen {
         let connection = RustConnection::connect_to_stream_with_auth_info(stream, 0, b"MIT-MAGIC-COOKIE-1".to_vec(), cookie(&session.xauthority)?)?;
         let root = connection.setup().roots[0].root;
         let atoms = Atoms::new(&connection)?.reply()?;
-        Ok(Screen { connection, root, atoms })
+        Ok(Screen { connection, root, atoms, by_id: Cell::new(false) })
     }
 
     fn property(&self, window: Id, name: u32) -> Answer<Vec<u8>> {
@@ -108,7 +111,18 @@ impl Screen {
     }
 
     fn window(&self, id: Id) -> Answer<Window> {
-        let wid = window_number(&self.numbers(id, self.atoms._XPRA_WID)?, Some(id));
+        let mut number = self.numbers(id, self.atoms._XPRA_WID)?;
+        // Older servers list a window a moment before they number it. Its X id must not be told
+        // as its number meanwhile.
+        for _ in 0..10 {
+            if !number.is_empty() || self.by_id.get() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            number = self.numbers(id, self.atoms._XPRA_WID)?;
+        }
+        self.by_id.set(number.is_empty());
+        let wid = window_number(&number, Some(id));
         let mut title = self.property(id, self.atoms._NET_WM_NAME)?;
         if title.is_empty() {
             title = self.property(id, AtomEnum::WM_NAME.into())?;
