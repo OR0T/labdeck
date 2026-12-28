@@ -117,11 +117,11 @@ impl Target {
     }
 }
 
-/// Whether the pane's screen shows something that waits for a choice.
-async fn asks(state: &AppState, pane: &PaneId, info: &Info) -> Result<bool, ApiError> {
+/// Whether the pane's screen shows something that waits for a choice; `pasted` is the message just put there.
+async fn asks(state: &AppState, pane: &PaneId, info: &Info, pasted: &str) -> Result<bool, ApiError> {
     let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
     if info.kind() == "codex" {
-        return Ok(!claude::codex::composer(&screen));
+        return Ok(!claude::codex::composer(&screen) && !claude::codex::holds(&screen, pasted));
     }
     let screen = claude::menu::under_box(&screen);
     Ok(claude::status::has_menu(&screen) || claude::menu::has_dialog(&screen))
@@ -142,7 +142,7 @@ async fn typeable(state: &AppState, pane: &PaneId, target: &Target) -> Result<In
         }
         return Ok(info);
     }
-    if info.state.needs_terminal() || asks(state, pane, &info).await? {
+    if info.state.needs_terminal() || asks(state, pane, &info, "").await? {
         return Err(ApiError::conflict("needs_terminal", "지금은 채팅을 보낼 수 없습니다. 터미널에서 선택지나 입력 상태를 확인하세요."));
     }
     Ok(info)
@@ -191,7 +191,7 @@ async fn submit(state: &AppState, pane: &PaneId, body: &Message) -> Result<(), A
         body.target.check(&current)?;
         replaced = current.located.process_id != original.located.process_id;
     }
-    if replaced || asks(state, pane, &original).await? {
+    if replaced || asks(state, pane, &original, &body.text).await? {
         return Err(ApiError::conflict("needs_terminal", "보내는 사이에 화면이 바뀌어 중단했습니다. 글이 터미널의 입력칸에 남아 있을 수 있습니다."));
     }
     ops::send_key(&state.tmux, pane, "Enter").await.map_err(tmux_error)

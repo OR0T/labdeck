@@ -276,6 +276,18 @@ pub fn composer(screen: &str) -> bool {
     false
 }
 
+/// Whether the composer holds the message just pasted, which may be taller than `composer` looks.
+pub fn holds(screen: &str, text: &str) -> bool {
+    let last = screen.lines().rev().find(|s| !s.trim().is_empty()).unwrap_or_default().to_ascii_lowercase();
+    if approval(&last) || submission(&last) {
+        return false;
+    }
+    let first = text.lines().next().unwrap_or_default().trim();
+    let shown = screen.lines().rev().find_map(|line| line.trim_start().strip_prefix('›')).unwrap_or_default().trim();
+    // A long line is shown as far as it fits.
+    !shown.is_empty() && first.starts_with(shown)
+}
+
 /// Codex shows the question or command above a numbered list, and the usable
 /// keys underneath. Keep every context line when comparing a stale answer.
 /// Custom bindings, text fields and clipped lists stay in the terminal.
@@ -419,6 +431,21 @@ mod tests {
         assert!(empty_input("──\n› Ask Codex\n──", "2 1"));
         assert!(!empty_input("──\n› unanswered draft\n──", "16 1"));
         assert!(!empty_input("──\n› text\n──", "2 0"));
+    }
+
+    #[test]
+    fn a_long_message_just_pasted_is_still_in_the_composer() {
+        let text = (1..=20).map(|n| format!("{n}. step")).collect::<Vec<_>>().join("\n");
+        let screen = format!("• Output\n──\n› {}\n──\n  gpt-5 · ~\n\n", text.replace('\n', "\n  "));
+        assert!(holds(&screen, &text));
+        // Wrapped after its first words, as on a narrow pane.
+        assert!(holds("› look at\n  the results\n  gpt-5 · ~", "look at the results"));
+        assert!(!holds(&screen, "another message"));
+        assert!(!holds(&screen, ""));
+        assert!(!holds("$ ", &text));
+        let prompt = "› 1. Yes\n  2. No\nPress enter to confirm or esc to cancel";
+        assert!(!holds(prompt, "1. Yes"));
+        assert!(!holds(&format!("› {text}\n• Ran it\n{prompt}"), &text));
     }
 
     #[test]
