@@ -508,6 +508,23 @@ fn damaged_files_never_panic() {
 }
 
 #[test]
+fn a_group_of_drawings_in_word_shows_every_text_box_and_picture_in_it() {
+    let rels = br#"<Relationships><Relationship Id="p1" Type="x/image" Target="media/a.png"/><Relationship Id="p2" Type="x/image" Target="media/b.png"/></Relationships>"#;
+    let boxed = |t: &str| format!("<v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape>");
+    let picture = |id: &str| format!(r#"<v:shape><v:imagedata r:id="{id}"/></v:shape>"#);
+    let shown = |inside: &str| {
+        let body = format!(r#"<w:p><w:r><w:pict xmlns:v="v"><v:group>{inside}</v:group></w:pict></w:r></w:p>"#);
+        doc(Kind::Docx, &[("word/document.xml", &docx_body(&body)), ("word/_rels/document.xml.rels", rels)])["sections"][0]["blocks"].to_string()
+    };
+    let text = shown(&format!("{}{}{}", picture("p1"), boxed("Figure 1"), boxed("Figure 2")));
+    for part in ["media/a.png", "Figure 1", "Figure 2"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let text = shown(&format!("{}{}", picture("p1"), picture("p2")));
+    assert!(text.contains("media/a.png") && text.contains("media/b.png"), "{text}");
+}
+
+#[test]
 fn hwpx_shows_captions_with_their_numbers_and_every_shape_of_a_group() {
     let caption = |side: &str, kind: &str, what: &str, n: u32, t: &str| {
         format!(r#"<hp:caption side="{side}"><hp:subList><hp:p><hp:run><hp:t>{what} </hp:t><hp:ctrl><hp:autoNum num="{n}" numType="{kind}"><hp:autoNumFormat type="DIGIT"/></hp:autoNum></hp:ctrl><hp:t> {t}</hp:t></hp:run></hp:p></hp:subList></hp:caption>"#)
