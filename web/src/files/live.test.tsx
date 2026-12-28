@@ -49,3 +49,24 @@ it("keeps a name being typed when the folder changes", async () => {
   expect(names()).toHaveLength(2);
   expect((screen.getByRole("textbox", { name: t.rename }) as HTMLInputElement).value).toBe("half typ");
 });
+
+it("does not scroll back to the file picked when the folder changes", async () => {
+  const many = Array.from({ length: 200 }, (_, n) => file(`f${String(n).padStart(3, "0")}`));
+  const server = fakeServer({ "/w": many });
+  const scrollTo = vi.fn();
+  vi.stubGlobal("scrollTo", scrollTo);
+  HTMLElement.prototype.scrollTo = scrollTo;
+  openFiles("/w");
+  fireEvent.click(await row("f000"));
+  press("End");
+  await tick();
+  expect(scrollTo).toHaveBeenCalled();
+  const list = screen.getByRole("grid");
+  list.scrollTop = 0;
+  fireEvent.scroll(list);
+  await tick(200);
+  scrollTo.mockClear();
+  server.folders["/w"] = [...many, file("new")];
+  await server.changed();
+  expect(scrollTo).not.toHaveBeenCalled();
+});
