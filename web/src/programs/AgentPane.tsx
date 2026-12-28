@@ -87,7 +87,7 @@ export function AgentPane({ workspace, agents, change, onEnd }: { workspace: Wor
         {chat ? (
           <Conversation key={agent.pane} pane={agent.pane} state={pane?.agent?.state ?? null} onOpenTerminal={() => setInTerminal(true)} />
         ) : (
-          <Terminal key={agent.pane} pane={agent.pane} />
+          <Terminal key={agent.pane} pane={agent.pane} agent={Boolean(pane?.agent)} />
         )}
       </div>
     </div>

@@ -11,6 +11,7 @@ import { strings } from "../strings";
 import { terminalColours, terminalFont, THEME_CHANGED } from "../theme";
 import { api } from "../api";
 import { useAway, useFront, useSeen } from "../shell/seen";
+import { foldBlank } from "./fold";
 import { bytes } from "./keys";
 import { Concealer, Pictures, placements } from "./pictures";
 import { termSocket, type TermMode, type TermSocket } from "./termSocket";
@@ -76,6 +77,8 @@ interface Props {
   onActive?: () => void;
   /** In tile mode: the space the whole window is fitted to. Given to one tile only. */
   fitTo?: () => HTMLElement | null;
+  /** Claude Code runs here: blank rows it leaves at the bottom are not shown. */
+  agent?: boolean;
   /** The size of one character cell, once known. */
   onCell?: (width: number, height: number) => void;
 }
@@ -357,7 +360,7 @@ export function PaneScreen(props: Props) {
     term.element!.append(capture);
     /** What is typed goes to the prompt, so the prompt is shown: back from wherever the wheel went. */
     const say = (text: string) => {
-      term.scrollToBottom();
+      fold.end();
       link.send(bytes(text));
     };
     const typing = wireTyping(capture, {
@@ -375,10 +378,11 @@ export function PaneScreen(props: Props) {
       if (!screen || !term.cols || !term.rows) return;
       const cursor = term.buffer.active;
       capture.style.left = `${screen.offsetLeft + (cursor.cursorX * screen.clientWidth) / term.cols}px`;
-      capture.style.top = `${screen.offsetTop + (cursor.cursorY * screen.clientHeight) / term.rows}px`;
+      capture.style.top = `${screen.offsetTop + ((cursor.cursorY + fold.shift()) * screen.clientHeight) / term.rows}px`;
       capture.style.height = `${screen.clientHeight / term.rows}px`;
     };
     const moved = term.onCursorMove(place);
+    const fold = foldBlank(term, () => now.current.agent ?? false, place);
     const filled = () => capture.classList.toggle("filled", capture.value !== "");
     // The cursor is solid and blinks in the pane the keys go to, and is an outline elsewhere.
     // The emulator itself never has the keyboard, so it draws its "inactive" cursor always, and
@@ -505,6 +509,7 @@ export function PaneScreen(props: Props) {
         concealer = new Concealer();
         if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
         term.reset();
+        fold.reset();
         // The emulator draws a cursor only once its own field has had the keyboard, which
         // never happens here. Leaving the alternate screen, a no-op on the normal one, is
         // the other thing that starts it.
@@ -568,6 +573,7 @@ export function PaneScreen(props: Props) {
       const lines = Math.trunc(turned);
       turned -= lines;
       if (lines !== 0) term.scrollLines(lines);
+      fold.looked();
       wheel.preventDefault();
       wheel.stopPropagation();
     };
@@ -646,6 +652,11 @@ export function PaneScreen(props: Props) {
       const text = justCopied().then((copied) => new Blob([copied], { type: "text/plain" }));
       navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]).catch(() => undefined);
     };
+    // The scrollbar moves the view too.
+    const onHeld = (held: PointerEvent) => {
+      if (held.buttons !== 0) fold.looked();
+    };
+    element.addEventListener("pointermove", onHeld);
     element.addEventListener("pointerdown", onDown, { capture: true });
     element.addEventListener("pointerup", onUp, { capture: true });
 
@@ -691,6 +702,7 @@ export function PaneScreen(props: Props) {
       typed.dispose();
       binary.dispose();
       moved.dispose();
+      fold.dispose();
       element.removeEventListener("click", toCapture);
       element.removeEventListener("wheel", onWheel, { capture: true });
       cancelAnimationFrame(rolling);
@@ -705,6 +717,7 @@ export function PaneScreen(props: Props) {
       drawNow.current = () => undefined;
       socket.current = null;
       link.close();
+      element.removeEventListener("pointermove", onHeld);
       element.removeEventListener("pointerdown", onDown, { capture: true });
       element.removeEventListener("pointerup", onUp, { capture: true });
       term.dispose();

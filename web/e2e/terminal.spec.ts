@@ -487,6 +487,82 @@ for (const each of ["dom", "webgl"] as const) {
       await expect.poll(first).toBeGreaterThanOrEqual(before);
     });
 
+    test("the rows a closed menu of Claude Code leaves blank are not kept under its prompt", async ({ lab, signedIn: page }) => {
+      const [menu, close] = [join(lab.dir, "menu"), join(lab.dir, "close")];
+      // As Claude Code's standard renderer does it: a menu under the prompt scrolls the screen up,
+      // and closing it draws the screen again from its top, without the menu.
+      writeFileSync(menu, `printf '\\033[A\\r\\033[J> /\\n'; for n in 1 2 3 4 5 6 7 8; do echo "menu $n"; done; printf '\\033[8A\\033[A\\033[3G'\n`);
+      writeFileSync(close, `rows=$(stty size | cut -d' ' -f1); printf '\\033[H\\033[2J'; seq $((301 - rows + 9 + 1)) 300; printf '> \\n'; printf '\\033[A\\033[3G'\n`);
+      const play = (file: string) => lab.tmux("send-keys", "-t", "main:0.0", `. ${file}`, "Enter");
+      await page.goto(`${lab.url}/s/main?view=term`);
+      const term = page.getByTestId("terminal");
+      await expect(term).toHaveAttribute("data-cols", /\d+/);
+      const target = "main:0.0";
+      lab.tmux("send-keys", "-t", target, "stty -echo; PS1=; clear; seq 1 300; echo '> '", "Enter");
+      await expect.poll(() => shown(term)).toMatch(/^300\n>/m);
+      const under = async () => {
+        const rows = await rowsOf(term);
+        return rows.length - 1 - rows.map((row) => row.startsWith(">")).lastIndexOf(true);
+      };
+      const first = async () => Number((await rowsOf(term))[0].trim());
+
+      // In a shell the blank rows stay: only Claude Code's are taken away.
+      play(menu);
+      await expect.poll(() => shown(term)).toContain("menu 8");
+      play(close);
+      await expect.poll(() => shown(term)).not.toContain("menu");
+      await expect.poll(under).toBeGreaterThan(5);
+      await page.waitForTimeout(300);
+      expect(await under()).toBeGreaterThan(5);
+
+      lab.claude(target);
+      await expect(page.getByRole("tab", { name: "대화" }).or(page.getByRole("button", { name: "대화" })).first()).toBeVisible();
+      // The head of a conversation takes a row or so: what comes next is written once the pane has its size.
+      await page.waitForTimeout(300);
+      await expect.poll(() => term.getAttribute("data-rows")).toBe(lab.tmux("display-message", "-p", "-t", target, "#{pane_height}"));
+      lab.tmux("send-keys", "-t", target, "clear; seq 1 300; echo '> '", "Enter");
+      await expect.poll(under).toBeLessThanOrEqual(1);
+      play(menu);
+      await expect.poll(() => shown(term)).toContain("menu 8");
+      play(close);
+      await expect.poll(() => shown(term)).not.toContain("menu");
+      await expect.poll(under).toBeLessThanOrEqual(1);
+      // What had scrolled away is above, without a gap.
+      const numbers = (await rowsOf(term)).filter((row) => /^\d+$/.test(row.trim())).map(Number);
+      expect(numbers).toEqual(numbers.map((_, at) => numbers[0] + at));
+      expect(numbers.at(-1)).toBe(300);
+
+      // The wheel goes back from there, and output meanwhile does not pull the view down.
+      const before = await first();
+      const cell = (await term.locator(".xterm-screen").boundingBox())!.height / (await rowsOf(term)).length;
+      const wheel = (lines: number) => term.locator(".xterm-screen").evaluate((screen, by) => void screen.dispatchEvent(new WheelEvent("wheel", { deltaY: by, bubbles: true, cancelable: true })), lines * cell);
+      await wheel(-10);
+      await expect.poll(first).toBe(before - 10);
+      play(close);
+      await page.waitForTimeout(300);
+      expect(await first()).toBe(before - 10);
+      // And down again it stops where the prompt is at the bottom.
+      await wheel(40);
+      await expect.poll(under).toBeLessThanOrEqual(1);
+
+      // A menu that closes slowly, with nothing written after it, is folded whole.
+      play(menu);
+      await expect.poll(() => shown(term)).toContain("menu 8");
+      writeFileSync(close, `printf '\\033[7B\\033[2K'; sleep 0.07; printf '\\033[7A\\033[J\\033[A\\033[3G'\n`);
+      play(close);
+      await expect.poll(under).toBeLessThanOrEqual(1);
+      // Once the lines above are cleared, folded or with the user up there, the view follows what is written.
+      const again = "printf '\\033[H\\033[2J\\033[3J'; sleep 0.3; seq 1 200; echo '> '";
+      lab.tmux("send-keys", "-t", target, again, "Enter");
+      await expect.poll(() => shown(term)).toMatch(/^200\n>/m);
+      await wheel(-10);
+      lab.tmux("send-keys", "-t", target, "printf '\\033[H\\033[2J\\033[3J'; echo gone", "Enter");
+      await expect.poll(() => shown(term)).toMatch(/^gone/);
+      await wheel(40);
+      lab.tmux("send-keys", "-t", target, "seq 1 200; echo '> '", "Enter");
+      await expect.poll(() => shown(term)).toMatch(/^200\n>/m);
+    });
+
     test("the wheel goes back in every pane of a split window, not only the first", async ({ lab, signedIn: page }, info) => {
       test.skip(info.project.name !== "tablet", "panes are side by side on a wide screen");
       lab.tmux("split-window", "-h", "-d", "-t", "main:0", "/bin/sh");

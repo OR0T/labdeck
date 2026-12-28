@@ -237,7 +237,7 @@ export function SessionPanel({ target, onChange, beside, onOpenBeside, tabs }: P
         ) : (
           <>
             {beside?.native && <div className="native-note">{t.nativeNote}</div>}
-            <Terminal key={pane.id} pane={pane.id} mode={beside?.native ? "native" : undefined} onTmux={onTmux} />
+            <Terminal key={pane.id} pane={pane.id} agent={Boolean(pane.agent)} mode={beside?.native ? "native" : undefined} onTmux={onTmux} />
           </>
         )}
       </div>
