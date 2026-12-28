@@ -15,6 +15,13 @@ describe("thread", () => {
     expect(ids(thread.items)).toEqual(["a", "b", "c"]);
   });
 
+  it("does not put items from before the shown ones behind them", () => {
+    const shown = addOlder(emptyThread(), [user("c"), user("d")]);
+    const thread = addNewer(shown, [user("a"), tool("b"), patch("b"), user("c"), user("d"), user("e")]);
+    expect(ids(thread.items)).toEqual(["c", "d", "e"]);
+    expect(addOlder(thread, [user("a"), tool("b")]).items[1]).toMatchObject({ id: "b", result: { text: "out" } });
+  });
+
   it("puts an older page in front, without repeats", () => {
     let thread = addNewer(emptyThread(), [user("c"), user("d")]);
     thread = addOlder(thread, [user("a"), user("b"), user("c")]);
