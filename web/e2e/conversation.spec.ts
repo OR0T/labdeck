@@ -476,3 +476,29 @@ test("older items load in a browser whose address queries do not tell their size
     await expect(page.getByText("질문 0", { exact: true })).toBeVisible({ timeout: 500 });
   }).toPass({ timeout: 10_000 });
 });
+
+test("older items still load after the connection broke while some were on their way", async ({ lab, signedIn: page }) => {
+  append(lab.claude("main:0.0"), ...talk(120));
+  await open(lab, page);
+  await expect.poll(() => atBottom(page)).toBe(true);
+  let go = () => {};
+  const held = new Promise<void>((done) => (go = done));
+  let asked = 0;
+  await page.route("**/conversation?before=*", async (route) => {
+    asked += 1;
+    if (asked > 1) return route.continue();
+    await held;
+    await route.abort();
+  });
+  await list(page).evaluate((el) => (el.scrollTop = 0));
+  await expect.poll(() => asked).toBe(1);
+  lab.stopServer();
+  await expect(page.getByText("다시 연결하는 중")).toBeVisible();
+  go();
+  await lab.start();
+  await expect(page.getByText("다시 연결하는 중")).toBeHidden({ timeout: 8_000 });
+  await expect(async () => {
+    await list(page).evaluate((el) => (el.scrollTop = 0));
+    await expect(page.getByText("질문 0", { exact: true })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+});

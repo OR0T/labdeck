@@ -221,7 +221,6 @@ function Talk({ pane, state, background, onOpenTerminal, target, box }: Props & 
     );
     return () => {
       stale = true;
-      begun.current++;
       unlisten();
       unwatch();
     };
