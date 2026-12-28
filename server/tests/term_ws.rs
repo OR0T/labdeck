@@ -581,6 +581,21 @@ async fn a_pane_moved_to_another_session_goes_on_showing() {
     assert!(seen.texts.iter().all(|t| t["type"] != "closed"), "{:?}", seen.texts);
 }
 
+#[tokio::test]
+async fn a_pane_broken_out_into_a_window_of_its_own_is_the_one_that_is_sized() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:.1");
+    let mut ws = open(&app, &pane, "fit").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    // As prefix ! does.
+    tmux.run(&["break-pane", "-d", "-s", &pane]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    ws.send(Message::Text(json!({"type": "resize", "cols": 61, "rows": 17}).to_string().into())).await.unwrap();
+    eventually("the pane's own window has the size", Duration::from_secs(3), || window_size(&tmux, &pane) == "61x17").await;
+}
+
 /// A terminal attached to the session may have left the pane scrolled back, which the page does not show.
 #[tokio::test]
 async fn what_is_typed_reaches_the_program_though_the_pane_is_scrolled_back_in_a_terminal() {

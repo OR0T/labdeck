@@ -492,15 +492,7 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                         found_again += 1;
                         match registry.find_again(&pane).await {
                             Some((next_place, next, again)) => {
-                                if sizes && next_place.session != place.session {
-                                    registry.sizer_goes(&place.session);
-                                    registry.sizer_comes(&next_place.session);
-                                }
-                                if fit && next_place.window != place.window {
-                                    registry.leave_fit(&place.window).await;
-                                    registry.enter_fit(&next_place, &pane).await;
-                                }
-                                place = next_place;
+                                registry.moved(&mut place, next_place, &pane, params.mode).await;
                                 control = next;
                                 subscription = again;
                             }
@@ -558,6 +550,10 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                         } else if let Ok(incoming) = serde_json::from_str::<Incoming>(&text) {
                             match incoming {
                                 Incoming::Resize { cols, rows } if sizes && valid_size(cols, rows) => {
+                                    // The pane may have been moved to another window meanwhile (prefix !).
+                                    if let Some(next) = registry.locate(&pane).await.filter(|next| next.window != place.window) {
+                                        registry.moved(&mut place, next, &pane, params.mode).await;
+                                    }
                                     registry.resize(&place.session, &place.window, cols, rows).await;
                                     registry.release_viewer_only(&control, &pane, subscription.id);
                                     subscription = control.subscribe(&pane);
@@ -629,6 +625,19 @@ impl Registry {
     /// Drops one viewer, because the caller subscribes again at once.
     fn release_viewer_only(&self, control: &Arc<Session>, pane: &PaneId, viewer: u64) {
         control.unsubscribe(pane, viewer);
+    }
+
+    /// A page goes on at the place where its pane is now.
+    async fn moved(&self, place: &mut Place, next: Place, pane: &PaneId, mode: Mode) {
+        if mode != Mode::Native && next.session != place.session {
+            self.sizer_goes(&place.session);
+            self.sizer_comes(&next.session);
+        }
+        if mode == Mode::Fit && next.window != place.window {
+            self.leave_fit(&place.window).await;
+            self.enter_fit(&next, pane).await;
+        }
+        *place = next;
     }
 
     /// The reader a viewer had stopped: the viewer goes on with the session's next one, or finds
