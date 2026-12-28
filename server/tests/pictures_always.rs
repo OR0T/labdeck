@@ -1066,3 +1066,16 @@ async fn a_user_redraw_request_asks_claude_at_once_and_never_sends_ctrl_l_to_bas
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert!(std::fs::read_to_string(&log).unwrap_or_default().is_empty(), "plain bash must not get Ctrl-L on click");
 }
+
+#[tokio::test]
+async fn a_tmux_server_that_goes_on_without_sessions_has_its_next_one_read() {
+    let tmux = TestTmux::start();
+    tmux.run(&["set-option", "-s", "exit-empty", "off"]);
+    let app = app_on(&tmux).await;
+    eventually("the session has a reader", Duration::from_secs(3), || control_clients(&tmux) == 1).await;
+    tmux.run(&["kill-session", "-t", "base"]);
+    eventually("its reader is gone", Duration::from_secs(3), || app.state.terminals.readers() == 0).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    tmux.run(&["new-session", "-d", "-s", "next", "-n", "main", "/bin/sh"]);
+    eventually("the new session has a reader", Duration::from_secs(7), || control_clients(&tmux) == 1).await;
+}
