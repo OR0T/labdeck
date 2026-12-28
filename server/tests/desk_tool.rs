@@ -1014,6 +1014,34 @@ fn a_line_break_of_two_characters_is_one_enter() {
 }
 
 #[test]
+fn a_call_that_is_called_off_while_labdeck_is_away_is_not_sent_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_labdeck"));
+    command.args(["tool", "mcp"]).env("LABDECK_WORKSPACE", folder.path()).stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut server = command.spawn().unwrap();
+    let mut to = server.stdin.take().unwrap();
+    let mut from = BufReader::new(server.stdout.take().unwrap());
+    let mut say = |message: Value| to.write_all(format!("{message}\n").as_bytes()).unwrap();
+    say(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "click", "arguments": {"x": 1, "y": 1}}}));
+    std::thread::sleep(Duration::from_millis(500));
+    say(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}));
+    std::thread::sleep(Duration::from_millis(100));
+    let back = std::os::unix::net::UnixListener::bind(Workspace::socket(folder.path())).unwrap();
+    let sent = std::thread::spawn(move || {
+        let mut line = String::new();
+        BufReader::new(back.accept().unwrap().0).read_line(&mut line).unwrap();
+        line
+    });
+    let mut line = String::new();
+    from.read_line(&mut line).unwrap();
+    // Whatever was being waited for is let go.
+    let _ = UnixStream::connect(Workspace::socket(folder.path()));
+    drop(to);
+    server.wait().unwrap();
+    assert_eq!(sent.join().unwrap(), "", "{line}");
+}
+
+#[test]
 fn the_mcp_server_gives_pictures_and_ends_a_call_that_is_called_off() {
     let Some(mut desk) = desk() else { return };
     desk.logger("one", "400x230+50+60");
