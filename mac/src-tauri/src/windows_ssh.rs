@@ -284,6 +284,10 @@ mod tests {
         let ssh = upstream.local_addr().unwrap().port();
         assert!(owns_forward(Some(std::process::id()), ssh, port));
         assert!(!owns_forward(Some(0), ssh, port));
+        if _v6.is_some() {
+            drop(_v6);
+            assert!(!owns_forward(Some(std::process::id()), port, port));
+        }
     }
 
     #[tokio::test]
