@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { strings } from "../strings";
 import { fakeServer, file, openFiles, pickUploads, row } from "./testServer";
@@ -63,6 +63,9 @@ it("distinguishes bytes sent from server confirmation and identifies the file to
   expect(screen.getByText(`${t.transferDone} 0/2`)).toBeInTheDocument();
   await act(async () => uploads[0].finish(500));
   expect(screen.getByRole("button", { name: t.transferCancel })).toHaveAccessibleDescription("b.txt");
+  fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: strings.notices.close }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("progressbar", { name: "b.txt" })).toBeInTheDocument();
   const retry = screen.getByRole("button", { name: t.transferRetry });
   expect(retry).toHaveAccessibleDescription("a.txt");
   fireEvent.click(retry);
