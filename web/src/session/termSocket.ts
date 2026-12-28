@@ -44,6 +44,8 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
   let paused = false;
   /** What is typed while the first connection, or the one `resume` asked for, is on its way. */
   let held: Uint8Array[] | null = [];
+  /** The size asked for while the connection is being made, which was told the one before. */
+  let late: string | null = null;
   let silence: SilenceWatch | null = null;
 
   /** Lets go of the socket without waiting for it to report that it closed. */
@@ -59,6 +61,7 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
 
   function connect() {
     timer = null;
+    late = null;
     const query = new URLSearchParams({ pane, mode });
     const wanted = mode === "native" ? null : size();
     // A screen that is not laid out has no size to tell.
@@ -81,6 +84,7 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
       retry = FIRST_RETRY_MS;
       held?.forEach((data) => ws.send(data as Uint8Array<ArrayBuffer>));
       held = null;
+      if (late) ws.send(late);
       handlers.onConnection(true);
     };
     ws.onmessage = (event) => {
@@ -135,7 +139,9 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
       else held?.push(data);
     },
     resize(cols, rows) {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols, rows }));
+      const size = JSON.stringify({ type: "resize", cols, rows });
+      if (socket?.readyState === WebSocket.OPEN) socket.send(size);
+      else late = size;
     },
     redraw() {
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "redraw" }));
