@@ -12,11 +12,13 @@ Labdeck follows the foreground CLI and its local app server through Linux `/proc
 
 The browser saves unfinished messages on this device. Signed-in devices can see command arguments, tool outputs and patches. Keep secrets out of these. Raw model context, private reasoning and external image paths are excluded. Individual rollout records over 4 MiB are skipped. Use the CLI for items absent from the saved history.
 
+### Claude Code
+
 When a pane runs Claude Code, labdeck displays it as a conversation and sends what you type to that pane. Each tool call folds to one line, and new turns stream in as they are written. Clicking Terminal (터미널) at the top switches the same pane back to a terminal view.
 
 <img src="images/chat.gif" width="300" alt="A conversation with Claude Code on a phone. A new question appears, then the command Claude runs to answer it, then the answer.">
 
-For file attachments, `/` command suggestions, and waiting-session notices in Claude Code panes, see [Files](files.md#attachments-and-claude-messages).
+For file attachments, `/` command suggestions, and waiting-session notices, see [Files](files.md#attachments-and-messages).
 
 ### Sending messages
 
