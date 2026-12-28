@@ -611,7 +611,7 @@ async fn with_agents(bin: &Path, folder: Option<&Path>) -> (Programs, Value) {
     // A later new-window can get PATH from its tmux client, after the process
     // PATH below has been restored. Pin the fixture in every shell it opens.
     let bin = labdeck::workspaces::shell::quote(bin.to_str().unwrap());
-    let shell = format!("export PATH={bin}:\"$PATH\"; exec /bin/sh -i");
+    let shell = format!("export PATH={bin}:\"$PATH\" PS1='$PWD $ '; exec /bin/sh -i");
     p.tmux.run(&["set-option", "-g", "default-command", &shell]);
     let made = p.make_on().await;
     p.on(id(&made), "agent", json!({"kind": "claude", "folder": folder})).await;
@@ -736,6 +736,33 @@ exec {tmux} "$@"
     assert_eq!(record(), saved);
     assert_eq!(panes(), before);
     assert_eq!(p.ask(Method::DELETE, &format!("{path}?expected={idle}"), json!({})).await.0, 204);
+    p.close(id).await;
+}
+
+#[tokio::test]
+async fn an_agents_shell_is_used_again_after_a_run_in_another_folder() {
+    let bin = tempfile::tempdir().unwrap();
+    let there = tempfile::tempdir().unwrap();
+    write_exec(bin.path(), "claude", "#!/bin/sh\npwd >> \"$LABDECK_WORKSPACE/folders\"\nread -r reply\n");
+    let (p, made) = with_agents(bin.path(), None).await;
+    let id = id(&made);
+    let first = p.until(id, |w| w["agent"]["alive"] == true).await;
+    let pane = first["agent"]["pane"].as_str().unwrap();
+    let mut version = String::new();
+    for folder in [Some(there.path()), None, Some(there.path())] {
+        p.tmux.run(&["send-keys", "-t", pane, "Enter"]);
+        version = p.until(id, |w| w["agent"]["alive"] == false).await["agent"]["version"].as_str().unwrap().into();
+        p.on(id, "agent", json!({"kind": "claude", "folder": folder, "expected": version})).await;
+        let now = p.until(id, |w| w["agent"]["alive"] == true).await;
+        assert_eq!(now["agent"]["pane"], pane);
+    }
+    let folders = std::fs::read_to_string(p.folder(id).join("folders")).unwrap();
+    assert_eq!(folders.lines().filter(|line| *line == there.path().to_str().unwrap()).count(), 2, "{folders}");
+    p.tmux.run(&["send-keys", "-t", pane, "Enter"]);
+    let ended = p.until(id, |w| w["agent"]["alive"] == false).await;
+    assert_ne!(ended["agent"]["version"], version);
+    let end = format!("/workspaces/{id}/agent?expected={}", ended["agent"]["version"].as_str().unwrap());
+    assert_eq!(p.ask(Method::DELETE, &end, json!({})).await.0, 204);
     p.close(id).await;
 }
 

@@ -255,6 +255,18 @@ pub(super) async fn agent_prompt(tmux: &Tmux, place: &Place, part: &str) -> Resu
     Ok(Some(Prompt { fingerprint, plain, guard }))
 }
 
+/// A shell takes keys a moment before it has drawn its prompt.
+pub(super) async fn agent_prompt_within(tmux: &Tmux, place: &Place, part: &str, most: Duration) -> Result<Option<Prompt>> {
+    let began = Instant::now();
+    loop {
+        let prompt = agent_prompt(tmux, place, part).await?;
+        if prompt.is_some() || began.elapsed() >= most {
+            return Ok(prompt);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// Never clear a reused shell's input. Paste and Enter only if the same
 /// shell is still at the position inspected above, in a single tmux request.
 pub(super) async fn launch(tmux: &Tmux, proc: &Path, place: &Place, prompt: &Prompt, line: &str) -> Result<bool> {

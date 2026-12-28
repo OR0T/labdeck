@@ -723,7 +723,12 @@ pub async fn start_agent(
         let terminal = shell::part_of(&snapshot, &workspace.id, "terminal").ok_or_else(closed_terminal)?;
         let folder = folder.unwrap_or_else(|| there(terminal.path, &state.config));
         let command = agent::command(kind, &agent::labdeck(), &workspace.dir).map_err(|_| ApiError::internal("에이전트의 설정을 저장하지 못했습니다."))?;
-        let line = format!("cd {} && {command}", shell::quote(&folder));
+        let mut line = format!("cd {} && {command}", shell::quote(&folder));
+        // A shell that is used again goes back where it was: most prompts name the folder, and the
+        // next start or end here knows the empty prompt by how it looked before.
+        if last.as_ref().is_some_and(|last| !replace && std::fs::canonicalize(&folder).ok() != std::fs::canonicalize(&last.path).ok()) {
+            line += "; cd - >/dev/null";
+        }
         check_line(&line)?;
         let fresh = replace || last.is_none();
         let (pane, pid) = match last.as_ref().filter(|_| !replace) {
@@ -750,7 +755,7 @@ pub async fn start_agent(
             if shell::part_of(&ready, &workspace.id, "terminal").is_none() {
                 return Err(closed_terminal());
             }
-            let prompt = shell::agent_prompt(&state.tmux, &target, part).await.map_err(tmux_error)?.ok_or_else(input_pending)?;
+            let prompt = shell::agent_prompt_within(&state.tmux, &target, part, Duration::from_secs(1)).await.map_err(tmux_error)?.ok_or_else(input_pending)?;
             if !fresh && !prompt.matches(previous.agent_prompt.as_deref()) {
                 return Err(input_pending());
             }

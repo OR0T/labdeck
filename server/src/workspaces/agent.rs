@@ -135,15 +135,20 @@ impl Kind {
 
     /// Enter only queues input. Allow the shell to start the CLI, then catch
     /// launchers that immediately exit (bad options, missing runtime, etc.).
+    /// A launcher may take long to bring up its CLI on a busy server or a cold disk:
+    /// it is waited for as long as it stays in front.
     pub(super) async fn started(self, proc: &Path, shell: u32) -> Option<Running> {
-        let agent = tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                if let Some(agent) = self.foreground(proc, shell) {
-                    break agent;
-                }
-                tokio::time::sleep(Duration::from_millis(40)).await;
+        let began = tokio::time::Instant::now();
+        let agent = loop {
+            if let Some(agent) = self.foreground(proc, shell) {
+                break agent;
             }
-        }).await.ok()?;
+            let launching = front(proc, &shell.to_string()).is_some_and(|group| group != shell.to_string());
+            if began.elapsed() >= Duration::from_secs(if launching { 20 } else { 3 }) {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        };
         tokio::time::sleep(Duration::from_millis(500)).await;
         agent.still_running(proc, shell).then_some(agent)
     }
