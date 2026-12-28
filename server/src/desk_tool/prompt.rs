@@ -412,10 +412,20 @@ impl Drop for Buffers<'_> {
     }
 }
 
-fn forget(workspace: &Workspace, terminal: &mut Terminal) {
+pub fn forget(workspace: &Workspace, terminal: &mut Terminal) {
     if let Some(raw) = terminal.running.take().and_then(|run| run.raw) {
         let _ = tmux(workspace, &["pipe-pane", "-t", &workspace.pane], None);
         let _ = std::fs::remove_file(raw);
+    }
+}
+
+/// A labdeck that was killed left the terminal being written down, and that would go on for ever.
+pub fn forget_left(workspace: &Workspace) {
+    for file in std::fs::read_dir(workspace.folder.join("output")).into_iter().flatten().flatten() {
+        if file.path().extension().is_some_and(|kind| kind == "raw") {
+            let _ = tmux(workspace, &["pipe-pane", "-t", &workspace.pane], None);
+            let _ = std::fs::remove_file(file.path());
+        }
     }
 }
 
@@ -469,9 +479,13 @@ pub fn find(workspace: &Workspace, run: Option<&Run>, pattern: &str) -> R<Option
         None => tmux(workspace, &["capture-pane", "-p", "-J", "-S", "-200", "-t", &workspace.pane], None)?,
     };
     let mut grep = std::process::Command::new("grep").args(["-E", "-e", pattern]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    // grep that refuses the pattern does not read.
-    let _ = grep.stdin.take().map(|mut stdin| stdin.write_all(text.as_bytes()));
-    let out = grep.wait_with_output()?;
+    // It takes no more while nobody reads what it has found, so both are done at once. One that
+    // refuses the pattern does not read.
+    let (stdin, text) = (grep.stdin.take(), &text);
+    let out = std::thread::scope(|both| {
+        both.spawn(move || stdin.map(|mut stdin| stdin.write_all(text.as_bytes())));
+        grep.wait_with_output()
+    })?;
     if out.status.code() == Some(2) {
         return Err(Stop::new(format!("not a pattern: {}", String::from_utf8_lossy(&out.stderr).trim())));
     }

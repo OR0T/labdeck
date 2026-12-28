@@ -35,6 +35,12 @@ impl Liveness {
         self.heard = Instant::now();
     }
 
+    /// Sends a frame. False when the socket is gone, or takes nothing for as long as it may be
+    /// silent: until this ends nothing else about the socket is looked at.
+    pub async fn send(&self, socket: &mut WebSocket, frame: Message) -> bool {
+        matches!(tokio::time::timeout(self.limit, socket.send(frame)).await, Ok(Ok(())))
+    }
+
     /// Waits until the socket is due a look: a ping period passed, or a device was signed out.
     pub async fn due(&mut self) -> Due {
         tokio::select! {
@@ -52,9 +58,7 @@ impl Liveness {
             }
             // The protocol ping is answered by the browser itself; the text frame is
             // for the page, which cannot see protocol pings and needs a sign of life.
-            if socket.send(Message::Ping(Default::default())).await.is_err()
-                || socket.send(Message::Text(r#"{"type":"ping"}"#.into())).await.is_err()
-            {
+            if !self.send(socket, Message::Ping(Default::default())).await || !self.send(socket, Message::Text(r#"{"type":"ping"}"#.into())).await {
                 return false;
             }
         }

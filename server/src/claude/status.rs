@@ -129,7 +129,7 @@ pub fn decide(last: LastKind, quiet: i64, session_status: Option<&str>, screen_h
         return if screen_has_menu { State::Permission } else { State::Working };
     }
     match session_status {
-        Some("busy") | Some("shell") => State::Working,
+        Some("busy") => State::Working,
         // The session says it is idle: whatever came last, its turn is over.
         Some(_) if last != LastKind::User || quiet > 30 => State::Done,
         Some(_) => State::Working,

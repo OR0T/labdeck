@@ -40,12 +40,15 @@ fn description(file: &Path) -> String {
     if lines.next().map(str::trim) != Some("---") {
         return String::new();
     }
-    for line in lines {
+    while let Some(line) = lines.next() {
         if line.trim() == "---" {
             break;
         }
         if let Some(value) = line.strip_prefix("description:") {
-            let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+            // `>` or `|`: the text is on the lines after it, further in.
+            let folded = matches!(value.trim(), ">" | ">-" | ">+" | "|" | "|-" | "|+")
+                .then(|| lines.by_ref().take_while(|line| line.starts_with(' ')).map(str::trim).collect::<Vec<_>>().join(" "));
+            let value = folded.as_deref().unwrap_or(value).trim().trim_matches(|c| c == '"' || c == '\'');
             return value.chars().take(200).collect();
         }
     }

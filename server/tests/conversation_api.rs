@@ -446,6 +446,7 @@ async fn commands_lists_project_user_plugin_and_builtin_entries() {
     write(claude.join("commands/cc-restart.md"), "---\ndescription: Restart\n---\n");
     write(claude.join("commands/deploy.md"), "---\ndescription: the user's own deploy, hidden by the project's\n---\n");
     write(claude.join("skills/paper-review/SKILL.md"), "---\ndescription: Review a paper\n---\n");
+    write(claude.join("skills/folded/SKILL.md"), "---\nname: folded\ndescription: >-\n  Look at the logs\n  and say what broke\nmodel: m\n---\n");
     write(claude.join("skills/not-a-skill/notes.md"), "x");
     write(claude.join("plugins/cache/market/superpowers/7.0.0/skills/brainstorming/SKILL.md"), "---\ndescription: old\n---\n");
     write(claude.join("plugins/cache/market/superpowers/7.0.2/skills/brainstorming/SKILL.md"), "---\ndescription: new\n---\n");
@@ -464,6 +465,7 @@ async fn commands_lists_project_user_plugin_and_builtin_entries() {
     assert_eq!(get("review")["source"], "project");
     assert_eq!(get("cc-restart")["source"], "user");
     assert_eq!(get("paper-review")["description"], "Review a paper");
+    assert_eq!(get("folded")["description"], "Look at the logs and say what broke");
     assert_eq!(get("superpowers:brainstorming"), &json!({"name": "superpowers:brainstorming", "description": "new", "source": "plugin"}));
     assert_eq!(get("superpowers:plan")["source"], "plugin");
     assert_eq!(get("clear")["source"], "builtin");
@@ -638,4 +640,102 @@ async fn a_message_is_submitted_though_the_terminal_is_scrolled_back() {
     assert_eq!(w.send(&pane, "scrolled back").await.status(), 204);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), "scrolled back\n");
+}
+
+/// Draws its screen as Claude Code does: what was sent, the box with what is typed, a line under it.
+const BOXED: &str = r#"
+import os, sys, tty
+tty.setraw(0)
+said, typed = [], ""
+def shown(text): return "❯ " + text.replace("\n", "\r\n  ") + "\r\n"
+def draw():
+    rule = "─" * 60 + "\r\n"
+    out = "\x1b[2J\x1b[H\x1b[?2004h" + "".join(map(shown, said)) + "● Bash(make)\r\n" + rule + shown(typed) + rule + "  ⏵⏵ auto mode on\r\n"
+    os.write(1, out.encode())
+draw()
+while True:
+    got = os.read(0, 65536).decode().replace("\x1b[200~", "").replace("\x1b[201~", "")
+    for c in got.replace("\r\n", "\n"):
+        if c == "\r" and got == "\r":
+            said.append(typed); typed = ""
+            with open(sys.argv[1], "a") as out: out.write(said[-1] + "\0")
+        else: typed += "\n" if c == "\r" else c
+    draw()
+"#;
+
+#[tokio::test]
+async fn a_message_that_is_a_numbered_list_is_no_menu() {
+    let w = world().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (script, log) = (dir.path().join("boxed.py"), dir.path().join("said"));
+    std::fs::write(&script, BOXED).unwrap();
+    let (pane, pane_pid) = w.pane("c", &format!("python3 {} {}", script.display(), log.display()));
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &tool_use("a1", "toolu_1", "Bash", json!({"command": "make"})));
+    fake::age(&transcript, 60);
+    w.tmux.wait_for(&pane, "auto mode on");
+    let list = "1. 로그를 고친다\n2. 시험을 돌린다";
+    assert_eq!(w.send(&pane, list).await.status(), 204, "in the box");
+    w.tmux.wait_for(&pane, "● Bash");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(w.conversation(&pane).await["state"], "working", "in the talk above the box");
+    assert_eq!(w.send(&pane, "그리고 esc to cancel 은 무슨 뜻이야?").await.status(), 204);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), format!("{list}\0그리고 esc to cancel 은 무슨 뜻이야?\0"));
+}
+
+#[tokio::test]
+async fn what_is_written_between_reading_a_conversation_and_watching_it_is_pushed() {
+    let tmux = TestTmux::start();
+    let dir = tempfile::tempdir().unwrap();
+    // A busy machine: every question to tmux takes a while.
+    let slow = dir.path().join("tmux");
+    std::fs::write(&slow, format!("#!/bin/sh\nsleep 0.3\nexec {} \"$@\"\n", common::tmux_bin().display())).unwrap();
+    std::fs::set_permissions(&slow, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let socket = tmux.socket.clone();
+    let app = spawn_app_with(|config| {
+        config.tmux_socket = Some(socket);
+        config.tmux = slow;
+    })
+    .await;
+    let client = app.login().await;
+    let w = World { tmux, app, client };
+    let (pane, pane_pid) = w.pane("a", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &user("u0", "이미 있던 글"));
+    let device = w.app.session().await;
+    let mut ws = tokio_tungstenite::connect_async(w.app.ws_request("/ws/events", Some(&device))).await.unwrap().0;
+    // As the page does on every connection: it asks to watch, and reads the talk at the same time.
+    ws.send(Message::Text(json!({"type": "watch", "panes": [pane]}).to_string().into())).await.unwrap();
+    let read = device.on(common::client().get(w.pane_url(&pane, "conversation"))).send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(read["items"].as_array().unwrap().len(), 1);
+    append_line(&transcript, &assistant("a1", "그 사이에 쓴 답"));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while let Ok(Some(Ok(message))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        if message.to_text().is_ok_and(|text| text.contains(r#""type":"conversation""#) && text.contains("그 사이에 쓴 답")) {
+            return;
+        }
+    }
+    panic!("the answer never came");
+}
+
+#[tokio::test]
+async fn a_transcript_written_anew_is_read_again() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("a", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &user("u0", "질문"));
+    append_line(&transcript, &assistant("a0", "지워질 답"));
+    let mut ws = w.app.ws("/ws/events").await;
+    ws.send(Message::Text(json!({"type": "watch", "panes": [pane]}).to_string().into())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Without its last line, and then longer than it was, before anyone looks.
+    std::fs::write(&transcript, format!("{}\n{}\n", user("u0", "질문"), assistant("a1", &"다시 쓴 답 ".repeat(40)))).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while let Ok(Some(Ok(message))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        if message.to_text().is_ok_and(|text| text.contains("\"reset\":true")) {
+            return;
+        }
+    }
+    panic!("the app goes on showing what is no longer there");
 }

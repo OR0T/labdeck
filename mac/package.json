@@ -1,11 +1,12 @@
 {
   "name": "labdeck-mac",
   "private": true,
-  "version": "1.6.12",
+  "version": "1.6.13",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "test": "node --test tests/ui.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0"

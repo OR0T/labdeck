@@ -596,8 +596,10 @@ export function PaneScreen(props: Props) {
       },
       onClosed: () => now.current.onClosed?.(true),
       onConnection(up) {
-        // A new connection sends every picture's bytes again.
-        if (up) pictures.clear();
+        if (!up) return;
+        // A new connection sends every picture's bytes again, and is asked for with the size of now.
+        pictures.clear();
+        sent = "";
       },
     });
     socket.current = link;

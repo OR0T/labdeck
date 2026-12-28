@@ -431,6 +431,28 @@ test("the library is walked by folder and searched by name", async ({ lab, signe
   await expect(page.getByTestId("paper")).toHaveText([/placement/]);
 });
 
+test("a name is searched for in Hangul, put together letter by letter", async ({ lab, signedIn: page }) => {
+  shelve(lab, "한글 논문.pdf");
+  shelve(lab, "other.pdf");
+  await page.goto(`${lab.url}/papers`);
+  const box = page.getByRole("searchbox", { name: "논문 찾기" });
+  await box.focus();
+  const keys = await page.context().newCDPSession(page);
+  for (const text of ["ㅎ", "하", "한"]) await keys.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+  await keys.send("Input.insertText", { text: "한" });
+  for (const text of ["ㄱ", "그", "글"]) await keys.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+  await keys.send("Input.insertText", { text: "글" });
+  await expect(box).toHaveValue("한글");
+  await expect(page.getByTestId("paper")).toHaveText([/한글 논문/]);
+  // And letters typed into the middle stay there.
+  await box.fill("or");
+  await box.press("Home");
+  await box.press("ArrowRight");
+  await page.keyboard.type("the");
+  await expect(box).toHaveValue("other");
+  await expect(page.getByTestId("paper")).toHaveText([/other/]);
+});
+
 test("the papers screen starts Sunlight when none runs", async ({ lab, signedIn: page }) => {
   const mark = join(lab.home, "started");
   const script = join(lab.home, "fake-sunlight");

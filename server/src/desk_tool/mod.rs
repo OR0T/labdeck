@@ -313,6 +313,7 @@ struct Shared {
 /// first touch after a restart must come later than this.
 pub fn serve(workspace: Workspace, hands: Arc<dyn Hands>) -> std::io::Result<Running> {
     let _ = act::release(&workspace);
+    prompt::forget_left(&workspace);
     let socket = Workspace::socket(&workspace.folder);
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket)?;
@@ -386,6 +387,7 @@ impl Drop for Running {
             let _ = std::fs::remove_file(&self.socket);
         }
         drop(lock(&self.shared.turn));
+        prompt::forget(&self.shared.workspace, &mut lock(&self.shared.terminal));
         lock(&self.shared.clip).take();
     }
 }
@@ -461,7 +463,11 @@ impl Shared {
             Request::Move(at) => self.mouse("포인터 이동", &[at.x, at.y], at.with, Pointer::Move, shown, gone),
             Request::Drag { points, slow, with } => self.mouse("끌기", &points, with, Pointer::Drag { slow }, shown, gone),
             Request::Scroll { x, y, dx, dy, with } => self.mouse("스크롤", &[x, y], with, Pointer::Scroll { dx: dx.clamp(-50, 50), dy: dy.clamp(-50, 50) }, shown, gone),
-            Request::Type { text, window } => self.keyboard(&format!("입력 \"{}\"", short(&text)), window.as_deref(), &Keys::Text(&text), shown, gone),
+            Request::Type { text, window } => {
+                // Each of the two characters would be an Enter.
+                let text = text.replace("\r\n", "\n");
+                self.keyboard(&format!("입력 \"{}\"", short(&text)), window.as_deref(), &Keys::Text(&text), shown, gone)
+            }
             Request::Key { key, window } => self.keyboard(&format!("키 {}", short(&key)), window.as_deref(), &Keys::Chord(&key), shown, gone),
             Request::Shell { lines } => self.lines(lines.unwrap_or(40).clamp(1, 1000)),
             Request::Run { line, no_wait } => self.line(format!("명령 {}", short(&line)), &line, prompt::run, no_wait, shown, gone),

@@ -1,9 +1,13 @@
 mod common;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use common::tmux::TestTmux;
 use common::{spawn_app_with, TestApp, Ws};
 use futures_util::{SinkExt, StreamExt};
+use labdeck::tmux::control::{Event, Session};
+use labdeck::tmux::ids::PaneId;
+use labdeck::tmux::Tmux;
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -558,4 +562,135 @@ async fn placements_send_the_size_and_never_the_picture_again() {
     assert!(places.iter().all(|p| p.to_string().len() < 100 && p["cols"] == 4 && p["rows"] == 3));
     let text: usize = seen.texts.iter().map(|t| t.to_string().len()).sum();
     assert!(text < 100_000, "{text} bytes of frames");
+}
+
+/// tmux gives a window that two sessions share to the readers of both.
+#[tokio::test]
+async fn a_pane_shared_with_another_session_goes_on_showing() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    tokio::spawn(app.state.terminals.clone().keep_reading());
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    // As `tmux new-session -t base` in another terminal does.
+    tmux.run(&["new-session", "-d", "-t", "base", "-s", "twin"]);
+    eventually("both sessions have a reader", Duration::from_secs(3), || control_clients(&tmux) == 2).await;
+    for n in 0..3 {
+        tmux.run(&["send-keys", "-t", &pane, &format!("printf '\\033[31mred-%s\\033[0m\\n' {n}"), "Enter"]);
+        read_until(&mut ws, &format!("red-{n}"), Duration::from_secs(3)).await;
+    }
+    print_picture(&tmux, &pane, "SHARED-END");
+    let seen = read_until(&mut ws, "SHARED-END-2", Duration::from_secs(3)).await;
+    assert!(seen.texts.iter().any(|t| t["type"] == "image"), "{:?}", seen.texts);
+    assert!(!String::from_utf8_lossy(&seen.bytes).contains("\x1b_G"), "the picture's bytes are not shown as text");
+    // The other session goes: this one's reader keeps the pictures again.
+    tmux.run(&["kill-session", "-t", "twin"]);
+    eventually("one reader is left", Duration::from_secs(3), || control_clients(&tmux) == 1).await;
+    app.state.terminals.pictures().retain(|_| false);
+    print_picture(&tmux, &pane, "ALONE-END");
+    read_until(&mut ws, "ALONE-END-2", Duration::from_secs(3)).await;
+    assert_eq!(app.state.terminals.pictures().images(&pane.parse().unwrap()).len(), 1);
+}
+
+#[tokio::test]
+async fn a_pane_moved_to_another_session_goes_on_showing() {
+    let tmux = TestTmux::start();
+    tmux.run(&["new-window", "-d", "-t", "base:", "-n", "moving", "/bin/sh"]);
+    tmux.run(&["new-session", "-d", "-s", "other", "-n", "main", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:moving");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    tmux.run(&["move-window", "-s", "base:moving", "-t", "other:"]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    tmux.run(&["send-keys", "-t", &pane, "echo moved-$((40+2))", "Enter"]);
+    let seen = read_until(&mut ws, "moved-42", Duration::from_secs(3)).await;
+    assert!(seen.texts.iter().all(|t| t["type"] != "closed"), "{:?}", seen.texts);
+}
+
+#[tokio::test]
+async fn a_pane_broken_out_into_a_window_of_its_own_is_the_one_that_is_sized() {
+    let tmux = TestTmux::start();
+    tmux.run(&["split-window", "-d", "-t", "base:", "/bin/sh"]);
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:.1");
+    let mut ws = open(&app, &pane, "fit").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    // As prefix ! does.
+    tmux.run(&["break-pane", "-d", "-s", &pane]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    ws.send(Message::Text(json!({"type": "resize", "cols": 61, "rows": 17}).to_string().into())).await.unwrap();
+    eventually("the pane's own window has the size", Duration::from_secs(3), || window_size(&tmux, &pane) == "61x17").await;
+}
+
+/// A terminal attached to the session may have left the pane scrolled back, which the page does not show.
+#[tokio::test]
+async fn what_is_typed_reaches_the_program_though_the_pane_is_scrolled_back_in_a_terminal() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux).await;
+    let pane = pane_of(&tmux, "base:");
+    let mut ws = open(&app, &pane, "native").await;
+    next_text(&mut ws, "reset", Duration::from_secs(2)).await;
+    tmux.run(&["copy-mode", "-t", &pane]);
+    ws.send(Message::Binary(b"echo typed-$((40+2))\r".to_vec().into())).await.unwrap();
+    read_until(&mut ws, "typed-42", Duration::from_secs(3)).await;
+}
+
+/// tmux may read more of the pane between two commands, so the cursor and the screen have to be
+/// asked for in one go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_cursor_belongs_to_the_screen_it_comes_with() {
+    let tmux = TestTmux::start();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("rows.py");
+    std::fs::write(&script, "import os\nn = 0\nwhile True:\n    n = n % 20 + 1\n    os.write(1, b'\\x1b[2J\\x1b[%d;1H@' % n)\n").unwrap();
+    tmux.run(&["new-window", "-d", "-t", "base:", "-n", "rows", &format!("python3 {}", script.display())]);
+    let pane: PaneId = pane_of(&tmux, "base:rows").parse().unwrap();
+    let server = Tmux { bin: common::tmux_bin(), socket: Some(tmux.socket.clone()) };
+    let reader = Session::start(&server, tmux.run(&["display-message", "-p", "-t", "base:", "#{session_id}"]).parse().unwrap(), Default::default(), Default::default()).unwrap();
+    let (mut looked, mut wrong) = (0, Vec::new());
+    for _ in 0..1500 {
+        let mut viewer = reader.subscribe(&pane);
+        let Some(Event::Screen { data, .. }) = viewer.events.recv().await else { panic!("the screen comes first") };
+        reader.unsubscribe(&pane, viewer.id);
+        let screen = String::from_utf8_lossy(&data).into_owned();
+        let lines: Vec<&str> = screen.split("\r\n").collect();
+        let Some(at) = lines[lines.len() - 24..].iter().position(|line| line.starts_with('@')) else { continue };
+        let cursor: usize = screen.rsplit("\x1b[").next().unwrap().split(';').next().unwrap().parse().unwrap();
+        looked += 1;
+        if cursor != at + 1 {
+            wrong.push((at + 1, cursor));
+        }
+    }
+    assert!(looked > 500, "{looked} screens were whole");
+    assert!(wrong.is_empty(), "of {looked} screens {} had the cursor elsewhere (row, cursor): {:?}", wrong.len(), &wrong[..wrong.len().min(9)]);
+}
+
+/// The queue to a slow page may be full to the brim when the window changes size.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_viewer_with_no_room_for_a_new_screen_is_told_to_ask_again() {
+    let tmux = TestTmux::start();
+    // The terminal itself echoes here, and nothing is drawn again for another size.
+    tmux.run(&["new-window", "-t", "base:", "-n", "echo", "cat"]);
+    let pane: PaneId = pane_of(&tmux, "base:").parse().unwrap();
+    let server = Tmux { bin: common::tmux_bin(), socket: Some(tmux.socket.clone()) };
+    let reader = Session::start(&server, tmux.run(&["display-message", "-p", "-t", "base:", "#{session_id}"]).parse().unwrap(), Default::default(), Default::default()).unwrap();
+    let mut viewer = reader.subscribe(&pane);
+    let room = viewer.events.max_capacity();
+    while viewer.events.len() < room {
+        let before = viewer.events.len();
+        reader.input(&pane, b"x");
+        eventually("the letter is echoed", Duration::from_secs(3), || viewer.events.len() > before).await;
+    }
+    assert!(!viewer.flags.lagged.load(Ordering::SeqCst));
+    tmux.run(&["resize-window", "-t", "base:", "-x", "60", "-y", "20"]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut sizes = Vec::new();
+    while let Ok(event) = viewer.events.try_recv() {
+        if let Event::Screen { cols, rows, .. } = event {
+            sizes.push((cols, rows));
+        }
+    }
+    assert!(viewer.flags.lagged.load(Ordering::SeqCst) || sizes.last() == Some(&(60, 20)), "it goes on with a screen of the old size: {sizes:?}");
 }

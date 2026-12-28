@@ -81,6 +81,9 @@ export function termSocket(pane: string, mode: TermMode, size: () => { cols: num
       retry = FIRST_RETRY_MS;
       held?.forEach((data) => ws.send(data as Uint8Array<ArrayBuffer>));
       held = null;
+      // The place may have changed since the connection was asked for.
+      const now = mode === "native" ? null : size();
+      if (now && Number.isFinite(now.cols) && Number.isFinite(now.rows) && (now.cols !== wanted?.cols || now.rows !== wanted.rows)) ws.send(JSON.stringify({ type: "resize", cols: now.cols, rows: now.rows }));
       handlers.onConnection(true);
     };
     ws.onmessage = (event) => {

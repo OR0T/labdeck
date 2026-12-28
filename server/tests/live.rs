@@ -148,3 +148,29 @@ async fn a_ping_from_the_page_is_answered_at_once() {
         assert_eq!(answered, Ok(true), "{path}");
     }
 }
+
+/// A phone that went out of reach with output on its way: nothing it is sent arrives any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_socket_that_takes_nothing_more_is_dropped_in_the_middle_of_output() {
+    let tmux = TestTmux::start();
+    let app = app_on(&tmux, Duration::from_millis(300)).await;
+    let [_, path] = paths(&tmux);
+    let path = path.replace("native", "fit&cols=41&rows=13");
+    let _ws = open(&app, &path, &app.session().await).await;
+    let size = || tmux.run(&["display-message", "-p", "-t", "base:", "#{window_width}x#{window_height}"]);
+    for _ in 0..50 {
+        if size() == "41x13" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!((size().as_str(), app.state.terminals.viewers()), ("41x13", 1));
+    tmux.run(&["send-keys", "-t", "base:", "yes 0123456789012345678901234567890123456789", "Enter"]);
+    for _ in 0..100 {
+        if app.state.terminals.viewers() == 0 && tmux.run(&["list-clients", "-F", "x"]).lines().count() == 1 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("after 5 s, sixteen ping periods, the page still sizes the window");
+}

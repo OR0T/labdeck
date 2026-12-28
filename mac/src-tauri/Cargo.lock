@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "labdeck-mac"
-version = "1.6.12"
+version = "1.6.13"
 dependencies = [
  "block2",
  "objc2",
