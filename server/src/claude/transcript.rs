@@ -501,6 +501,14 @@ pub fn read_tail(path: &Path, before: Option<u64>, limit: usize) -> io::Result<P
     Ok(Page { items, before: if reached_start { None } else { Some(lines.cursor()) }, end })
 }
 
+/// Whether the file still has a line end where reading stopped: one that was cut short or written
+/// anew does not go on from there. One that cannot be read says nothing.
+pub fn goes_on(path: &Path, offset: u64) -> bool {
+    let Ok(mut file) = File::open(path) else { return true };
+    let mut last = [0u8; 1];
+    offset == 0 || (file.seek(SeekFrom::Start(offset - 1)).and_then(|_| file.read_exact(&mut last)).is_ok() && last[0] == b'\n')
+}
+
 /// Items in complete lines appended after `offset`, and the offset to continue from.
 ///
 /// A tool's result arrives on a later line than the tool call. It is reported as
