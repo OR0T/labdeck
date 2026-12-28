@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use axum::body::Body;
+use axum::body::{Body, HttpBody};
 use axum::extract::{Request, State};
 use axum::http::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, IF_MODIFIED_SINCE, IF_NONE_MATCH, ORIGIN, REFERER, REFERRER_POLICY, SET_COOKIE, TRANSFER_ENCODING, UPGRADE, X_FRAME_OPTIONS};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
@@ -728,6 +728,18 @@ fn head_opened(page: &[u8]) -> Option<usize> {
     None
 }
 
+/// Done once the device is signed in no more.
+async fn signed_out(state: AppState, device: i64) {
+    let mut sign_outs = state.sign_outs.subscribe();
+    let mut check = tokio::time::interval(SOCKET_CHECK);
+    while auth::device_signed_in(&state, device) {
+        tokio::select! {
+            _ = sign_outs.changed() => {}
+            _ = check.tick() => {}
+        }
+    }
+}
+
 /// Passes the request to the tool as if it had come to the tool's own port from the
 /// tool's own page, and passes the answer back as it is, but for a page, which gets the
 /// scheme script.
@@ -817,6 +829,13 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
             }
         });
     }
+    let mut response = response.map(Body::new);
+    // An answer that tells no length may go on for good (server-sent events): like the joined
+    // sockets, it ends with the device's sign-in.
+    if response.status() != StatusCode::SWITCHING_PROTOCOLS && !response.headers().contains_key(CONTENT_LENGTH) && !response.body().is_end_stream() {
+        let ended = signed_out(state.clone(), device);
+        response = response.map(|body| Body::from_stream(body.into_data_stream().take_until(ended)));
+    }
     // What the tool sets stays on its own name and cannot take labdeck's cookie names.
     let kept: Vec<HeaderValue> = response.headers().get_all(SET_COOKIE).iter().filter(|cookie| cookie.to_str().is_ok_and(own_cookie)).cloned().collect();
     response.headers_mut().remove(SET_COOKIE);
@@ -836,10 +855,10 @@ async fn forward(state: &AppState, port: u16, device: i64, host: &str, outside: 
     let html = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|kind| kind.starts_with("text/html"));
     let length = response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|length| length.parse::<usize>().ok());
     if !(page && html && response.status() == StatusCode::OK) || response.headers().contains_key(CONTENT_ENCODING) || length.is_some_and(|length| length > PAGE_LIMIT) {
-        return response.map(Body::new);
+        return response;
     }
     let (mut head, body) = response.into_parts();
-    let (mut read, mut rest) = (Vec::new(), Body::new(body).into_data_stream());
+    let (mut read, mut rest) = (Vec::new(), body.into_data_stream());
     while let Some(part) = rest.next().await {
         let Ok(part) = part else { return refused(StatusCode::BAD_GATEWAY, "도구가 답하지 않습니다.") };
         read.extend_from_slice(&part);
