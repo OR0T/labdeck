@@ -43,7 +43,7 @@ client with strict host-key checking. Only an explicit action in the local
 connection screen starts or installs anything. An offer expires in five minutes.
 Check and setup both verify the server state. Setup requires a non-root account,
 tmux 3.2+, setsid and nohup. A new install also needs curl, sha256sum and
-outbound HTTPS to GitHub. The script pins the official v1.6.12 asset and SHA-256.
+outbound HTTPS to GitHub. The script pins the official v1.6.13 asset and SHA-256.
 When changing the bootstrap version, update both together. The standard
 supervisor handles later updates according to the user's server settings.
 
