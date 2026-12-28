@@ -62,5 +62,12 @@ function merge(thread: Thread, incoming: (Item | ItemPatch)[], where: "older" | 
 /** Adds what the live connection pushed. An item already shown is not added twice. */
 export const addNewer = (thread: Thread, incoming: (Item | ItemPatch)[]) => merge(thread, incoming, "newer");
 
+/** Brings the talk up to date with its latest page, read again; null when the two do not meet. */
+export function renew(thread: Thread, page: (Item | ItemPatch)[]): Thread | null {
+  const again = new Map(page.flatMap((entry) => (isPatch(entry) ? [] : [[entry.id, entry] as const])));
+  if (!thread.items.some((item) => again.has(item.id))) return null;
+  return merge({ ...thread, items: thread.items.map((item) => again.get(item.id) ?? item) }, page, "newer");
+}
+
 /** Adds a page fetched from further back in the transcript. */
 export const addOlder = (thread: Thread, page: (Item | ItemPatch)[]) => merge(thread, page, "older");

@@ -412,6 +412,37 @@ test("the pill keeps room for the text with stop and the longest mode beside it"
   expect((await page.getByTestId("composer-field").boundingBox())!.height).toBeLessThanOrEqual(58);
 });
 
+test("a reader further up keeps the place when the connection comes back, and what came meanwhile is there", async ({ lab, signedIn: page }) => {
+  const transcript = lab.claude("main:0.0");
+  append(transcript, ...talk(40), say.tool("t9", "Bash", { command: "sleep 9" }));
+  await open(lab, page);
+  await expect.poll(() => atBottom(page)).toBe(true);
+  await list(page).evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+  await page.waitForTimeout(500);
+  const onTop = () =>
+    list(page).evaluate((el) => {
+      const edge = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll<HTMLElement>("[data-testid=item]")]
+        .map((one) => ({ text: one.textContent, at: Math.round(one.getBoundingClientRect().top - edge) }))
+        .filter((one) => one.at >= 0)
+        .sort((one, other) => one.at - other.at)[0];
+      return `${row?.text} at ${row?.at}`;
+    });
+  const was = await onTop();
+  lab.stopServer();
+  await expect(page.getByText("다시 연결하는 중")).toBeVisible();
+  append(transcript, say.result("t9", "done"), ...talk(3, 40));
+  await lab.start();
+  await expect(page.getByText("다시 연결하는 중")).toBeHidden({ timeout: 8_000 });
+  await page.waitForTimeout(1000);
+  expect(await onTop()).toBe(was);
+  await page.getByRole("button", { name: "최신으로" }).click();
+  await expect(page.getByText("답변 42 입니다.")).toBeVisible();
+  await expect(page.getByText("답변 41 입니다.")).toHaveCount(1);
+  await list(page).evaluate((el) => (el.scrollTop -= 700));
+  await expect(page.getByRole("img", { name: "실행 중" })).toHaveCount(0);
+});
+
 test("older talk still on its way from the session before does not come into the new one", async ({ lab, signedIn: page }) => {
   append(lab.claude("main:0.0", { session: "sess-old" }), ...talk(120));
   await open(lab, page);
