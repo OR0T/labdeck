@@ -151,6 +151,12 @@
   var PASTED_MS = 200;
   var waiting = [];
   var pasting = false;
+  var pendingPaste = null;
+
+  function samePasteTarget(client, wid, text) {
+    return client === getClient() && client.connected && client.id_to_window && client.id_to_window[wid] &&
+      wid === (client.focused_wid || client.topwindow) && text === client.clipboard_buffer;
+  }
 
   function sendWaiting() {
     while (!pasting && waiting.length) {
@@ -163,6 +169,7 @@
       pasting = true;
       pushClipboardToX11(getClient(), next.text, next.wid);
       setTimeout(function () {
+        pendingPaste = null;
         pasting = false;
         sendWaiting();
       }, PASTED_MS);
@@ -179,6 +186,7 @@
     var send = proto.send;
     var caps = proto._get_clipboard_caps;
     var token = proto._process_clipboard_token;
+    var request = proto._process_clipboard_request;
     var over = false;
     proto.connect = function () {
       // labdeck's page connects again itself: it knows whether another page took the display.
@@ -187,6 +195,7 @@
       this.callback_close = function (reason) {
         if (over) return;
         over = true;
+        pendingPaste = null;
         post({ type: "labdeck-xpra-closed", attempt: attempt, reason: String(reason || "") });
       };
       return connect.apply(this, arguments);
@@ -199,8 +208,26 @@
       return told;
     };
     proto._process_clipboard_token = function (packet) {
+      if (pendingPaste && packet[1] === pendingPaste.selection) pendingPaste = null;
       if (packet[1] === "CLIPBOARD") return token.apply(this, arguments);
     };
+    // When the agent just used the X selection, xpra can ask for the data
+    // again after Ctrl+V. An IME commit is not on the browser's clipboard.
+    if (typeof request === "function") {
+      proto._process_clipboard_request = function (packet) {
+        var paste = pendingPaste;
+        if (paste && paste.client === this && performance.now() < paste.until &&
+            packet[2] === paste.selection && (packet[3] === "UTF8_STRING" || packet[3] === "text/plain") &&
+            samePasteTarget(this, paste.wid, paste.text) && typeof this.send_clipboard_string === "function") {
+          try {
+            return this.send_clipboard_string(packet[1], packet[2], paste.text, packet[3]);
+          } catch (e) {
+            return pasteFailed();
+          }
+        }
+        return request.apply(this, arguments);
+      };
+    }
     proto._screen_resized = function () {
       if (this.container.clientWidth && this.container.clientHeight) return resized.apply(this, arguments);
     };
@@ -217,12 +244,14 @@
 
   function pasteFailed() {
     // In particular, do not replay Return after a failed paste into a terminal.
+    pendingPaste = null;
     waiting.length = 0;
     post({ type: "labdeck-xpra-paste-failed" });
   }
 
   /** Puts text on the programs' clipboard, and with `wid` pastes it into that window. */
   function pushClipboardToX11(client, text, wid) {
+    pendingPaste = null;
     if (!client || !client.connected || typeof text !== "string") return pasteFailed();
     try {
       // CLIPBOARD for Ctrl+V, and PRIMARY for X11 terminals (Shift+Insert).
@@ -250,8 +279,13 @@
         var own = pasting;
         pasting = false;
         try {
-          if (!client.connected || !client.id_to_window[wid]) return pasteFailed();
-          if (isTerminalWindow(client, wid)) {
+          if (!samePasteTarget(client, wid, text)) return pasteFailed();
+          var terminal = isTerminalWindow(client, wid);
+          pendingPaste = {
+            client: client, wid: wid, text: text, selection: terminal ? "PRIMARY" : "CLIPBOARD",
+            until: performance.now() + PASTED_MS
+          };
+          if (terminal) {
             sendKeyPair(client, wid, "Insert", 0xff63, "", ["shift"]);
           } else {
             sendKeyPair(client, wid, "v", 118, "v", ["control"]);
