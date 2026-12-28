@@ -512,17 +512,17 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                                 Err(_) => break,
                             }
                         }
-                        if socket.send(Message::Binary(data.into())).await.is_err() {
+                        if !liveness.send(&mut socket, Message::Binary(data.into())).await {
                             break None;
                         }
                         if let Some(other) = after {
-                            if !send_event(&mut socket, other, params.mode, &mut sent).await {
+                            if !send_event(&liveness, &mut socket, other, params.mode, &mut sent).await {
                                 break None;
                             }
                         }
                     }
                     Some(other) => {
-                        if !send_event(&mut socket, other, params.mode, &mut sent).await {
+                        if !send_event(&liveness, &mut socket, other, params.mode, &mut sent).await {
                             break None;
                         }
                     }
@@ -585,40 +585,40 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
 
 /// Sends one event; false once the socket is gone. A picture's bytes go only to a socket that
 /// has not had them (`sent`), whatever else is sent again.
-async fn send_event(socket: &mut WebSocket, event: Event, mode: Mode, sent: &mut HashSet<u64>) -> bool {
-    async fn text(socket: &mut WebSocket, value: serde_json::Value) -> bool {
-        socket.send(Message::Text(value.to_string().into())).await.is_ok()
+async fn send_event(live: &Liveness, socket: &mut WebSocket, event: Event, mode: Mode, sent: &mut HashSet<u64>) -> bool {
+    async fn text(live: &Liveness, socket: &mut WebSocket, value: serde_json::Value) -> bool {
+        live.send(socket, Message::Text(value.to_string().into())).await
     }
-    async fn picture(socket: &mut WebSocket, image: &Image, sent: &mut HashSet<u64>) -> bool {
+    async fn picture(live: &Liveness, socket: &mut WebSocket, image: &Image, sent: &mut HashSet<u64>) -> bool {
         if !sent.insert(image.serial) {
-            return text(socket, json!({"type": "image-place", "id": image.id, "cols": image.cols, "rows": image.rows})).await;
+            return text(live, socket, json!({"type": "image-place", "id": image.id, "cols": image.cols, "rows": image.rows})).await;
         }
         let frame = json!({"type": "image", "id": image.id, "cols": image.cols, "rows": image.rows, "width": image.width, "height": image.height, "png": &*image.png});
-        text(socket, frame).await
+        text(live, socket, frame).await
     }
     match event {
         Event::Screen { cols, rows, data, images } => {
             let reset = json!({"type": "reset", "cols": cols, "rows": rows, "mode": mode.name()});
-            if !text(socket, reset).await || socket.send(Message::Binary(data.into())).await.is_err() {
+            if !text(live, socket, reset).await || !live.send(socket, Message::Binary(data.into())).await {
                 return false;
             }
             // The pictures the pane has now; the page forgets any other it holds, and so does `sent`.
             let ids: Vec<u32> = images.iter().map(|image| image.id).collect();
             sent.retain(|serial| images.iter().any(|image| image.serial == *serial));
-            if !text(socket, json!({"type": "images", "ids": ids})).await {
+            if !text(live, socket, json!({"type": "images", "ids": ids})).await {
                 return false;
             }
             for one in images {
-                if !picture(socket, &one, sent).await {
+                if !picture(live, socket, &one, sent).await {
                     return false;
                 }
             }
             true
         }
-        Event::Output(data) => socket.send(Message::Binary(data.into())).await.is_ok(),
-        Event::Image(one) => picture(socket, &one, sent).await,
-        Event::ImagePlace { id, cols, rows } => text(socket, json!({"type": "image-place", "id": id, "cols": cols, "rows": rows})).await,
-        Event::ImageGone(id) => text(socket, json!({"type": "image-gone", "id": id})).await,
+        Event::Output(data) => live.send(socket, Message::Binary(data.into())).await,
+        Event::Image(one) => picture(live, socket, &one, sent).await,
+        Event::ImagePlace { id, cols, rows } => text(live, socket, json!({"type": "image-place", "id": id, "cols": cols, "rows": rows})).await,
+        Event::ImageGone(id) => text(live, socket, json!({"type": "image-gone", "id": id})).await,
     }
 }
 
