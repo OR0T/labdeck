@@ -548,3 +548,35 @@ test("after a button was pressed, the arrows and Enter are for the list again", 
   await page.keyboard.press("Enter");
   await expect(page.getByText("opened by Enter")).toBeVisible();
 });
+
+test("a folder dropped on a folder of the list that has one of its name is asked about first", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  await page.goto(at(lab, root));
+  await rows(page).filter({ hasText: "runs" }).first().evaluate((row) => {
+    let read = false;
+    const file = { isFile: true, isDirectory: false, name: "new.txt", file: (give: (file: File) => void) => give(new File(["new"], "new.txt")) };
+    const folder = { isFile: false, isDirectory: true, name: "exp 1", createReader: () => ({ readEntries: (give: (all: unknown[]) => void) => (give(read ? [] : [file]), (read = true)) }) };
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], files: [], items: [{ kind: "file", webkitGetAsEntry: () => folder }], getData: () => "" } });
+    row.dispatchEvent(drop);
+  });
+  await expect(page.getByRole("dialog", { name: "폴더 병합 확인" })).toBeVisible();
+  expect(existsSync(join(root, "runs", "exp 1", "new.txt"))).toBe(false);
+  await page.getByRole("button", { name: "합쳐서 올리기" }).click();
+  await expect.poll(() => existsSync(join(root, "runs", "exp 1", "new.txt"))).toBe(true);
+  expect(existsSync(join(root, "runs", "exp 1", "train.log"))).toBe(true);
+});
+
+test("what was cut can still be pasted after another file was dragged away", async ({ lab, signedIn: page }, testInfo) => {
+  test.skip(testInfo.project.name === "phone", "a mouse drags");
+  const root = tree(lab);
+  await page.goto(at(lab, root));
+  await rows(page).filter({ hasText: "notes.md" }).first().click();
+  await page.keyboard.press("Control+x");
+  await rows(page).filter({ hasText: "plot.png" }).first().dragTo(rows(page).filter({ hasText: "runs" }).first());
+  await expect.poll(() => existsSync(join(root, "runs", "plot.png"))).toBe(true);
+  await rows(page).filter({ hasText: "runs" }).first().dblclick();
+  await expect(rows(page).filter({ hasText: "plot.png" })).toBeVisible();
+  await page.keyboard.press("Control+v");
+  await expect.poll(() => existsSync(join(root, "runs", "notes.md"))).toBe(true);
+});

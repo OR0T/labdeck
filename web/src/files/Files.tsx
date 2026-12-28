@@ -489,7 +489,8 @@ export default function Files() {
           });
           showUndoBanner(t.movedNotice(res.moved.length, destName));
         }
-        setClipboard((c) => (c?.mode === "cut" ? null : c));
+        // Others that were cut still wait to be pasted.
+        setClipboard((c) => (c?.mode === "cut" && c.items.some((item) => items.includes(item)) ? null : c));
         setSelected(new Set());
         load();
       } catch (e) {
@@ -1136,11 +1137,11 @@ export default function Files() {
     const missed: string[] = [];
     void extractDroppedFiles(data, (name) => missed.push(safeDisplayName(name))).then((dropped) => {
       if (missed.length) setError(t.unreadable(missed));
-      enqueueDropped(destDir, dropped);
+      void enqueueDropped(destDir, dropped);
     });
   }
 
-  function enqueueDropped(destDir: string, dropped: DroppedFile[]) {
+  async function enqueueDropped(destDir: string, dropped: DroppedFile[]) {
     if (dropped.length === 0) return;
     // Never silently merge a dropped folder into an already-existing folder without asking.
     const topFolders = new Set<string>();
@@ -1149,8 +1150,11 @@ export default function Files() {
       const slash = cleanRel.indexOf("/");
       if (slash > 0) topFolders.add(cleanRel.slice(0, slash));
     }
-    if (topFolders.size > 0 && listing && destDir === listing.path) {
-      const existingDirs = listing.entries
+    if (topFolders.size > 0) {
+      // Also where it was dropped on a folder of the list, or on one at the side. One that cannot
+      // be read answers for itself when the files are sent.
+      const there = listing && destDir === listing.path ? listing.entries : await listFolder(destDir).then((found) => found.entries, () => []);
+      const existingDirs = there
         .filter((e) => e.kind === "dir" && topFolders.has(e.name))
         .map((e) => e.name);
       if (existingDirs.length > 0) {
@@ -1166,7 +1170,7 @@ export default function Files() {
 
   function handleUploadFiles(files: File[]) {
     if (!listing) return;
-    enqueueDropped(
+    void enqueueDropped(
       listing.path,
       files.map((file) => ({ file, relPath: file.name })),
     );
