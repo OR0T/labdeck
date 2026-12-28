@@ -1,6 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -285,12 +285,12 @@ export class Lab {
   /** Pretends Claude Code runs in a pane; returns the transcript path to append to. */
   claude(target: string, options: { pid?: number; status?: string; waitingFor?: string; session?: string } = {}): string {
     const pid = options.pid ?? 4242;
-    const panePid = this.tmux("display-message", "-p", "-t", target, "#{pane_pid}");
+    const [panePid, tty] = this.tmux("display-message", "-p", "-t", target, "#{pane_pid} #{pane_tty}").split(" ");
     const start = 700000 + pid;
     mkdirSync(join(this.procDir, String(pid)), { recursive: true });
     writeFileSync(
       join(this.procDir, String(pid), "stat"),
-      `${pid} (claude) S ${panePid} ${pid} ${pid} 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 ${start} 1000 100 0\n`,
+      `${pid} (claude) S ${panePid} ${pid} ${pid} ${statSync(tty).rdev} ${pid} 4194304 1 0 0 0 0 0 0 0 20 0 1 0 ${start} 1000 100 0\n`,
     );
     const cwd = "/work/proj";
     const session = options.session ?? `sess-${pid}`;

@@ -42,9 +42,8 @@ pub struct AppState {
     pub ports: Arc<crate::ports::Ports>,
     /// Held while a paper is on its way to the reader tool: one at a time.
     pub sending: Arc<tokio::sync::Mutex<()>>,
-    /// Held while a choice is checked against the screen and sent, or a message is pasted and
-    /// submitted: one at a time.
-    pub answering: Arc<tokio::sync::Mutex<()>>,
+    /// Keep each pane's input in order without waiting for other panes to redraw.
+    pub answering: Arc<api::panes::Answering>,
     /// The downloads devices have asked for, each good once.
     pub tickets: Arc<crate::api::files::Tickets>,
     /// The layouts that are open, so that panning does not read them again.

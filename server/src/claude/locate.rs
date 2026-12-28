@@ -15,6 +15,8 @@ pub struct Located {
     pub transcript: PathBuf,
     pub session_id: String,
     pub pid: Option<u32>,
+    /// Kernel start ticks, stable across /clear and distinct after PID reuse.
+    pub proc_start: Option<u64>,
     /// Stable through creation of the first Codex rollout, even if a PID is reused.
     pub process_id: Option<String>,
     /// What Claude Code last reported about itself, such as `busy`.
@@ -89,6 +91,7 @@ fn transcript_path(claude_dir: &Path, cwd: &str, session_id: &str) -> PathBuf {
 
 struct Running {
     pid: u32,
+    proc_start: u64,
     session_id: String,
     cwd: String,
     status: Option<String>,
@@ -105,6 +108,7 @@ impl Running {
             transcript: transcript_path(claude_dir, &self.cwd, &self.session_id),
             session_id: self.session_id,
             pid: Some(self.pid),
+            proc_start: Some(self.proc_start),
             process_id: None,
             status: self.status,
             waiting_for: self.waiting_for,
@@ -137,6 +141,7 @@ fn running_sessions(claude_dir: &Path, proc_dir: &Path) -> Vec<Running> {
         if stat(proc_dir, pid).is_none_or(|(_, actual)| actual != started) {
             continue;
         }
+        let Ok(proc_start) = started.parse() else { continue };
         let mut status = value["status"].as_str().map(str::to_string);
         let mut left = 0;
         if status.as_deref() == Some("shell") {
@@ -146,6 +151,7 @@ fn running_sessions(claude_dir: &Path, proc_dir: &Path) -> Vec<Running> {
         let seconds = |field: &str| value[field].as_i64().unwrap_or(0) / 1000;
         found.push(Running {
             pid,
+            proc_start,
             session_id: session_id.to_string(),
             cwd: value["cwd"].as_str().unwrap_or("").to_string(),
             status,
@@ -177,6 +183,7 @@ fn newest_in_project(claude_dir: &Path, cwd: &str) -> Option<Located> {
         transcript: newest,
         session_id,
         pid: None,
+        proc_start: None,
         process_id: None,
         status: None,
         waiting_for: None,

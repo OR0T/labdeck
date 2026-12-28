@@ -72,10 +72,15 @@ pub fn age(path: &Path, seconds: u64) {
 /// Returns the path of its transcript, which is created empty.
 pub fn running(claude_dir: &Path, proc_dir: &Path, parent: u32, pid: u32, cwd: &str, session: &str, status: &str) -> PathBuf {
     let start = 700_000 + pid as u64;
+    // Writers must see a foreground process on this test pane's actual tty.
+    // Tests for sessions outside tmux can have a synthetic parent and no tty.
+    let tty = std::fs::read_to_string(format!("/proc/{parent}/stat")).ok()
+        .and_then(|s| s.rsplit_once(')')?.1.split_whitespace().nth(4)?.parse::<i32>().ok())
+        .unwrap_or(0);
     std::fs::create_dir_all(proc_dir.join(pid.to_string())).unwrap();
     std::fs::write(
         proc_dir.join(pid.to_string()).join("stat"),
-        format!("{pid} (claude) S {parent} {pid} {pid} 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 {start} 1000 100 0\n"),
+        format!("{pid} (claude) S {parent} {pid} {pid} {tty} {pid} 4194304 1 0 0 0 0 0 0 0 20 0 1 0 {start} 1000 100 0\n"),
     )
     .unwrap();
     set_status(claude_dir, pid, cwd, session, status);

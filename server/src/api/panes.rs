@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -18,6 +20,44 @@ use crate::tmux::ids::PaneId;
 use crate::tmux::ops;
 
 const MAX_MESSAGE_CHARS: usize = 100_000;
+
+type Input = tokio::sync::Mutex<()>;
+
+/// A message, a key and an answer all drive the same input field. Waiting
+/// for its redraw must not delay input into an unrelated terminal.
+#[derive(Default)]
+pub struct Answering(Mutex<HashMap<u64, Weak<Input>>>);
+
+impl Answering {
+    fn for_pane(&self, pane: &PaneId) -> Arc<Input> {
+        // PaneId is '%' and at most eleven digits. %01 and %1 are one pane.
+        let id = pane.as_str()[1..].parse().expect("validated pane id");
+        let mut inputs = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(input) = inputs.get(&id).and_then(Weak::upgrade) {
+            return input;
+        }
+        inputs.retain(|_, input| input.strong_count() > 0);
+        let input = Arc::new(Input::new(()));
+        inputs.insert(id, Arc::downgrade(&input));
+        input
+    }
+}
+
+#[tokio::test]
+async fn input_only_waits_for_the_same_pane_and_forgets_unused_panes() {
+    let inputs = Answering::default();
+    let lock = |id: &str| inputs.for_pane(&id.parse().unwrap());
+    let first = lock("%1").lock_owned().await;
+    let queued = lock("%01");
+    assert!(queued.try_lock().is_err());
+    let other = lock("%2").try_lock_owned().unwrap();
+    drop(first);
+    assert!(Arc::ptr_eq(&queued, &lock("%1")));
+    assert!(queued.try_lock().is_ok());
+    drop((queued, other));
+    let _next = lock("%3");
+    assert_eq!(inputs.0.lock().unwrap().len(), 1);
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -93,9 +133,21 @@ async fn image(State(state): State<AppState>, Authed(_): Authed, Path(pane): Pat
 
 /// The session in the pane, or the reason nothing may be sent to it.
 async fn agent(state: &AppState, pane: &PaneId) -> Result<Info, ApiError> {
-    claude::inspect(state, pane)
+    let (info, tty) = claude::inspect_with_tty(state, pane)
         .await
-        .ok_or_else(|| ApiError::conflict("agent_gone", "이 터미널의 AI 연결이 끝났습니다. 터미널로 확인해 주세요."))
+        .ok_or_else(|| ApiError::conflict("agent_gone", "이 터미널의 AI 연결이 끝났습니다. 터미널로 확인해 주세요."))?;
+    // A Claude session file can outlive focus. The shell may already have the
+    // keyboard even though the conversation is still available to read.
+    if info.kind() == "claude" {
+        #[cfg(target_os = "linux")]
+        let start = info.located.pid.and_then(|pid| crate::tmux::control::foreground_start(&state.config.proc_dir, pid, &tty));
+        #[cfg(not(target_os = "linux"))]
+        let start: Option<u64> = None;
+        if start.is_none() || start != info.located.proc_start {
+            return Err(ApiError::conflict("needs_terminal", "터미널에서 Claude Code가 입력을 받을 수 있는지 확인하세요."));
+        }
+    }
+    Ok(info)
 }
 
 /// Old pages only knew Claude. They cannot address a new provider implicitly.
@@ -103,12 +155,18 @@ async fn agent(state: &AppState, pane: &PaneId) -> Result<Info, ApiError> {
 struct Target {
     kind: Option<String>,
     session_id: Option<String>,
+    // A restarted Codex can resume the very same thread in the same pane.
+    process_id: Option<String>,
 }
 
 impl Target {
     fn check(&self, info: &Info) -> Result<(), ApiError> {
+        if info.kind() == "codex" && self.kind.as_deref() == Some("codex") && self.process_id.is_none() {
+            return Err(ApiError::conflict("agent_gone", "Codex 실행 정보를 다시 받아야 합니다. 새로고침 후 대화를 확인하세요."));
+        }
         if self.kind.as_deref().unwrap_or("claude") != info.kind()
             || self.session_id.as_ref().is_some_and(|id| *id != info.located.session_id)
+            || self.process_id != info.located.process_id
             || (info.kind() == "codex" && self.session_id.is_none())
         {
             return Err(ApiError::conflict("agent_gone", "대화가 바뀌었습니다. 새 대화를 확인한 뒤 다시 보내세요."));
@@ -117,12 +175,38 @@ impl Target {
     }
 }
 
-/// Whether the pane's screen shows something that waits for a choice; `pasted` is the message just put there.
-async fn asks(state: &AppState, pane: &PaneId, info: &Info, pasted: &str) -> Result<bool, ApiError> {
-    let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
-    if info.kind() == "codex" {
-        return Ok(!claude::codex::composer(&screen) && !claude::codex::holds(&screen, pasted));
+/// Read the cursor and the pane in one tmux command queue. Copy mode, a
+/// missing cursor, or a screen we cannot account for stays in the terminal.
+async fn codex_input(state: &AppState, pane: &PaneId, pasted: Option<(&Info, &str)>) -> Result<bool, ApiError> {
+    // A fresh Codex TUI can still be drawing its welcome screen 150 ms after
+    // the paste. Only a known empty prompt warrants another look, never a second paste.
+    for delay in [0, 60, 100, 180, 300, 450] {
+        if delay > 0 { tokio::time::sleep(Duration::from_millis(delay)).await; }
+        // Looking up the process and reading its transcript can take time. Keep
+        // the final check of the visible input after that work, on every retry.
+        if let Some((original, _)) = pasted {
+            let current = agent(state, pane).await?;
+            if !same_agent(original, &current) || current.state.needs_terminal() {
+                return Ok(false);
+            }
+        }
+        let snapshot = state.tmux.run(&[
+            "display-message", "-p", "-t", pane.as_str(), "#{cursor_x} #{cursor_y} #{pane_in_mode}",
+            ";", "capture-pane", "-pe", "-t", pane.as_str(),
+        ]).await.map_err(tmux_error)?;
+        let Some((cursor, screen)) = snapshot.split_once('\n') else { return Ok(false) };
+        let Some(position) = cursor.strip_suffix(" 0") else { return Ok(false) };
+        let Some((_, text)) = pasted else { return Ok(claude::codex::empty_input(screen, position)) };
+        if !claude::codex::empty_input(screen, position) {
+            return Ok(claude::codex::pasted_input(screen, position, text));
+        }
     }
+    Ok(false)
+}
+
+/// Whether the Claude pane's screen shows something that waits for a choice.
+async fn asks(state: &AppState, pane: &PaneId) -> Result<bool, ApiError> {
+    let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
     let screen = claude::menu::under_box(&screen);
     Ok(claude::status::has_menu(&screen) || claude::menu::has_dialog(&screen))
 }
@@ -132,17 +216,13 @@ async fn asks(state: &AppState, pane: &PaneId, info: &Info, pasted: &str) -> Res
 async fn typeable(state: &AppState, pane: &PaneId, target: &Target) -> Result<Info, ApiError> {
     let info = agent(state, pane).await?;
     target.check(&info)?;
-    // A terminal draft belongs to its author. An empty Codex composer places
-    // the cursor just after "› ". Never append a web message to someone else's text.
     if info.kind() == "codex" {
-        let position = state.tmux.run(&["display-message", "-p", "-t", pane.as_str(), "#{cursor_x} #{cursor_y}"]).await.map_err(tmux_error)?;
-        let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
-        if !claude::codex::empty_input(&screen, position.trim()) {
+        if !codex_input(state, pane, None).await? {
             return Err(ApiError::conflict("needs_terminal", "터미널에 작성 중인 글이 있거나 입력창이 준비되지 않았습니다. 터미널을 확인하세요."));
         }
         return Ok(info);
     }
-    if info.state.needs_terminal() || asks(state, pane, &info, "").await? {
+    if info.state.needs_terminal() || asks(state, pane).await? {
         return Err(ApiError::conflict("needs_terminal", "지금은 채팅을 보낼 수 없습니다. 터미널에서 선택지나 입력 상태를 확인하세요."));
     }
     Ok(info)
@@ -176,7 +256,7 @@ async fn message(
 
 /// One message at a time, in the order they came, so that two never share an Enter.
 async fn submit(state: &AppState, pane: &PaneId, body: &Message) -> Result<(), ApiError> {
-    let _one = state.answering.lock().await;
+    let _one = state.answering.for_pane(pane).lock_owned().await;
     // Checked again right here: what the app last saw may be seconds old, and text pasted
     // into a menu or a bare shell would be taken as an answer or a command.
     let original = typeable(state, pane, &body.target).await?;
@@ -185,13 +265,13 @@ async fn submit(state: &AppState, pane: &PaneId, body: &Message) -> Result<(), A
     tokio::time::sleep(Duration::from_millis(150)).await;
     // A prompt that came up meanwhile would take the Enter as a yes.
     // Claude Code may go on with another session here, after a /clear sent just before this.
-    let mut replaced = false;
-    if original.kind() == "codex" {
+    let ready = if original.kind() == "codex" {
+        codex_input(state, pane, Some((&original, &body.text))).await?
+    } else {
         let current = agent(state, pane).await?;
-        body.target.check(&current)?;
-        replaced = current.located.process_id != original.located.process_id;
-    }
-    if replaced || asks(state, pane, &original, &body.text).await? {
+        same_process(&original, &current) && !current.state.needs_terminal() && !asks(state, pane).await?
+    };
+    if !ready {
         return Err(ApiError::conflict("needs_terminal", "보내는 사이에 화면이 바뀌어 중단했습니다. 글이 터미널의 입력칸에 남아 있을 수 있습니다."));
     }
     ops::send_key(&state.tmux, pane, "Enter").await.map_err(tmux_error)
@@ -215,10 +295,17 @@ async fn keys(
         "shift-tab" => "BTab",
         _ => return Err(ApiError::bad_request("bad_key", "보낼 수 없는 키입니다.")),
     };
-    // Escape only cancels. Shift-Tab inside a permission menu picks "allow for the session".
-    let _one = state.answering.lock().await;
+    // Shift-Tab inside a permission menu picks "allow for the session".
+    let _one = state.answering.for_pane(&pane).lock_owned().await;
     if key == "Escape" {
-        body.target.check(&agent(&state, &pane).await?)?;
+        let info = agent(&state, &pane).await?;
+        body.target.check(&info)?;
+        // Stop is for a running turn. Dismissing a prompt requires the snapshot
+        // checked by take_codex, even when a delayed Stop would send the same key.
+        if info.kind() == "codex" && (info.state != claude::status::State::Working
+            || screen_menu(&state, &pane, &info).await?.is_some()) {
+            return Err(moved());
+        }
     } else {
         let info = typeable(&state, &pane, &body.target).await?;
         if info.kind() == "codex" {
@@ -229,9 +316,9 @@ async fn keys(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn screen_menu(state: &AppState, pane: &PaneId) -> Result<Option<Menu>, ApiError> {
+async fn screen_menu(state: &AppState, pane: &PaneId, info: &Info) -> Result<Option<Menu>, ApiError> {
     let screen = state.tmux.run(&["capture-pane", "-p", "-t", pane.as_str()]).await.map_err(tmux_error)?;
-    if state.claude.info(pane).is_some_and(|info| info.kind() == "codex") {
+    if info.kind() == "codex" {
         return Ok(claude::codex::menu(&screen));
     }
     let mut menu = claude::menu::parse(&screen);
@@ -243,12 +330,12 @@ async fn screen_menu(state: &AppState, pane: &PaneId) -> Result<Option<Menu>, Ap
     Ok(menu)
 }
 
-/// The menu Claude Code waits on in this pane, read off its screen; null when there is none.
+/// The menu the current agent waits on in this pane, or null when there is none.
 async fn menu(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>) -> Result<Json<Value>, ApiError> {
-    if claude::inspect(&state, &pane).await.is_none() {
+    let Some(info) = claude::inspect(&state, &pane).await else {
         return Ok(Json(json!({"menu": null})));
-    }
-    Ok(Json(json!({"menu": screen_menu(&state, &pane).await?})))
+    };
+    Ok(Json(json!({"menu": screen_menu(&state, &pane, &info).await?})))
 }
 
 #[derive(Deserialize)]
@@ -258,6 +345,8 @@ struct Answer {
     /// The title and context of the menu the app showed, which the answer is for.
     title: String,
     context: Vec<String>,
+    /// Codex echoes the complete ordered choices from GET, including any visible hints.
+    choices: Option<Value>,
     number: Option<u32>,
     label: Option<String>,
     /// The answer to "Type something else".
@@ -301,8 +390,17 @@ fn moved() -> ApiError {
     ApiError::conflict("needs_terminal", "화면의 선택지가 바뀌었습니다. 터미널에서 확인해 주세요.")
 }
 
+fn same_process(original: &Info, current: &Info) -> bool {
+    original.located.pid == current.located.pid && original.located.proc_start == current.located.proc_start
+        && original.located.process_id == current.located.process_id
+}
+
+fn same_agent(original: &Info, current: &Info) -> bool {
+    original.located.session_id == current.located.session_id && same_process(original, current)
+}
+
 /// Brings the pointer of the menu on screen to `to`, looking at the screen after each arrow key.
-async fn point(state: &AppState, pane: &PaneId, mut shown: Menu, to: At) -> Result<Menu, ApiError> {
+async fn point(state: &AppState, pane: &PaneId, info: &Info, mut shown: Menu, to: At) -> Result<Menu, ApiError> {
     for _ in 0..MAX_STEPS {
         if shown.at == to {
             return Ok(shown);
@@ -310,9 +408,18 @@ async fn point(state: &AppState, pane: &PaneId, mut shown: Menu, to: At) -> Resu
         let key = if shown.at < to { "Down" } else { "Up" };
         ops::send_key(&state.tmux, pane, key).await.map_err(tmux_error)?;
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let now = screen_menu(state, pane).await?.ok_or_else(moved)?;
+        if !same_agent(info, &agent(state, pane).await?) {
+            return Err(moved());
+        }
+        let now = screen_menu(state, pane, info).await?.ok_or_else(moved)?;
         if now.title != shown.title || now.context != shown.context {
             return Err(moved());
+        }
+        if info.kind() == "codex" {
+            // A missed redraw or a concurrent key must not start a string of blind arrows.
+            let At::Choice(from) = shown.at else { return Err(moved()) };
+            let expected = if shown.at < to { from + 1 } else { from - 1 };
+            if now.at != At::Choice(expected) || now.choices != shown.choices { return Err(moved()); }
         }
         shown = now;
     }
@@ -328,7 +435,7 @@ fn written(menu: &Menu) -> bool {
 
 /// Refuses when any question of the menu holds an own answer, looking at each in turn: Escape
 /// would put the text into Claude Code's message box, ahead of what is sent next.
-async fn closable(state: &AppState, pane: &PaneId, mut shown: Menu) -> Result<(), ApiError> {
+async fn closable(state: &AppState, pane: &PaneId, info: &Info, mut shown: Menu) -> Result<(), ApiError> {
     let refuse = || ApiError::conflict("own_answer", "직접 쓴 답이 있어 여기서는 닫지 않습니다. 닫으면 그 글이 터미널의 입력칸에 남습니다.");
     let Some(ask) = shown.ask.filter(|ask| ask.of > 1) else {
         return if written(&shown) { Err(refuse()) } else { Ok(()) };
@@ -343,14 +450,17 @@ async fn closable(state: &AppState, pane: &PaneId, mut shown: Menu) -> Result<()
         let Some(key) = steps.next() else { return Ok(()) };
         at = if key == "Left" { at - 1 } else { at + 1 };
         if !shown.switch {
-            shown = point(state, pane, shown, At::Choice(1)).await?;
+            shown = point(state, pane, info, shown, At::Choice(1)).await?;
         }
         if !shown.switch {
             return Err(moved());
         }
         ops::send_key(&state.tmux, pane, key).await.map_err(tmux_error)?;
         tokio::time::sleep(Duration::from_millis(100)).await;
-        shown = screen_menu(state, pane).await?.filter(|menu| menu.ask.is_some_and(|ask| ask.at == at)).ok_or_else(moved)?;
+        if !same_agent(info, &agent(state, pane).await?) {
+            return Err(moved());
+        }
+        shown = screen_menu(state, pane, info).await?.filter(|menu| menu.ask.is_some_and(|ask| ask.at == at)).ok_or_else(moved)?;
     }
 }
 
@@ -376,15 +486,15 @@ async fn answer(
 }
 
 async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Value>, ApiError> {
-    let _one = state.answering.lock().await;
+    let _one = state.answering.for_pane(pane).lock_owned().await;
     let info = agent(state, pane).await?;
     body.target.check(&info)?;
-    let shown = screen_menu(state, pane).await?.filter(|menu| menu.title == body.title && menu.context == body.context).ok_or_else(moved)?;
+    let shown = screen_menu(state, pane, &info).await?.filter(|menu| menu.title == body.title && menu.context == body.context).ok_or_else(moved)?;
     if info.kind() == "codex" {
-        return take_codex(state, pane, body, shown).await;
+        return take_codex(state, pane, &info, body, shown).await;
     }
     let key = if body.close {
-        closable(state, pane, shown).await?;
+        closable(state, pane, &info, shown).await?;
         "Escape".to_string()
     } else if let Some(go) = body.go {
         let ask = shown.ask.filter(|ask| ask.of > 1).ok_or_else(moved)?;
@@ -399,7 +509,7 @@ async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Val
         // In the field and under the choices the arrows mean something else.
         let mut shown = shown;
         if !shown.switch {
-            shown = point(state, pane, shown, At::Choice(1)).await?;
+            shown = point(state, pane, &info, shown, At::Choice(1)).await?;
         }
         if !shown.switch {
             return Err(moved());
@@ -409,7 +519,7 @@ async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Val
         if !shown.next {
             return Err(moved());
         }
-        point(state, pane, shown, At::Under).await?;
+        point(state, pane, &info, shown, At::Under).await?;
         "Enter".to_string()
     } else {
         let (Some(number), Some(label)) = (body.number, body.label.as_deref()) else {
@@ -419,13 +529,13 @@ async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Val
         let typed = same(&shown).ok_or_else(moved)?;
         match body.text.as_deref().map(str::trim) {
             Some(text) if typed && !text.is_empty() => {
-                let open = point(state, pane, shown, At::Choice(number)).await?;
+                let open = point(state, pane, &info, shown, At::Choice(number)).await?;
                 if !open.field || same(&open) != Some(true) {
                     return Err(moved());
                 }
                 ops::paste(&state.tmux, pane, text).await.map_err(tmux_error)?;
                 tokio::time::sleep(Duration::from_millis(150)).await;
-                let now = screen_menu(state, pane).await?;
+                let now = screen_menu(state, pane, &info).await?;
                 if !now.is_some_and(|now| now.field && now.at == open.at && same_menu(&now, &open)) {
                     return Err(moved());
                 }
@@ -434,45 +544,50 @@ async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Val
             None if !typed && number <= 9 => {
                 // A digit is typed into an open field, and does nothing on the line under the choices.
                 if shown.field || shown.at == At::Under {
-                    point(state, pane, shown, At::Choice(1)).await?;
+                    point(state, pane, &info, shown, At::Choice(1)).await?;
                 }
                 number.to_string()
             }
             _ => return Err(ApiError::conflict("needs_terminal", "이 선택지는 터미널에서 답해 주세요.")),
         }
     };
+    if !same_agent(&info, &agent(state, pane).await?) {
+        return Err(moved());
+    }
     ops::send_key(&state.tmux, pane, &key).await.map_err(tmux_error)?;
     // Claude Code redraws a moment after the key.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    Ok(Json(json!({"menu": screen_menu(state, pane).await?})))
+    Ok(Json(json!({"menu": screen_menu(state, pane, &info).await?})))
 }
 
 /// Codex numbers need not be hotkeys. Move to an explicit choice and check
 /// the entire prompt and the target again immediately before pressing Enter.
-async fn take_codex(state: &AppState, pane: &PaneId, body: &Answer, shown: Menu) -> Result<Json<Value>, ApiError> {
-    if body.go.is_some() || body.next || body.text.is_some() {
+async fn take_codex(state: &AppState, pane: &PaneId, info: &Info, body: &Answer, shown: Menu) -> Result<Json<Value>, ApiError> {
+    if body.choices.as_ref() != Some(&json!(shown.choices)) || body.go.is_some() || body.next || body.text.is_some() {
         return Err(moved());
     }
     let key = if body.close {
+        if body.number.is_some() || body.label.is_some() { return Err(moved()); }
         "Escape"
     } else {
         let number = body.number.ok_or_else(moved)?;
         let choice = shown.choices.iter().find(|c| c.number == number).ok_or_else(moved)?;
         if body.label.as_ref() != Some(&choice.label) { return Err(moved()); }
         let at = At::Choice(number);
-        let selected = point(state, pane, shown.clone(), at).await?;
-        if selected.choices != shown.choices { return Err(moved()); }
+        point(state, pane, info, shown.clone(), at).await?;
         "Enter"
     };
-    body.target.check(&agent(state, pane).await?)?;
-    let current = screen_menu(state, pane).await?.ok_or_else(moved)?;
+    let latest = agent(state, pane).await?;
+    body.target.check(&latest)?;
+    if !same_agent(info, &latest) { return Err(moved()); }
+    let current = screen_menu(state, pane, &latest).await?.ok_or_else(moved)?;
     if current.title != shown.title || current.context != shown.context || current.choices != shown.choices
         || (!body.close && Some(current.at) != body.number.map(At::Choice)) {
         return Err(moved());
     }
     ops::send_key(&state.tmux, pane, key).await.map_err(tmux_error)?;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    Ok(Json(json!({"menu": screen_menu(state, pane).await?})))
+    Ok(Json(json!({"menu": screen_menu(state, pane, &latest).await?})))
 }
 
 /// The mode Claude Code shows under its input box; none where no Claude Code runs.

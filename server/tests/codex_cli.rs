@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use axum::{extract::State, http::header, routing::post, Router};
 use common::{spawn_app_with, tmux::TestTmux};
+use labdeck::claude::codex::empty_input;
 use serde_json::{json, Value};
 
 const TURNS: [(&str, &str); 2] = [
@@ -84,25 +85,60 @@ enabled = false
     ]);
     let client = app.login().await;
     let api = |part: &str| app.url(&format!("/api/panes/{}/{part}", pane.replace('%', "%25")));
+    let capture = || tmux.run(&[
+        "display-message", "-p", "-t", &pane, "#{cursor_x} #{cursor_y}", ";", "capture-pane", "-pe", "-t", &pane,
+    ]);
     for (n, &(prompt, answer)) in TURNS.iter().enumerate() {
         let began = Instant::now();
-        let agent = loop {
+        let (agent, home_column) = loop {
             let snapshot = get(&client, &app.url("/api/tmux")).await;
             let current = &snapshot["sessions"][0]["windows"][0]["panes"][0];
             let agent = &current["agent"];
-            if current["id"] == pane && agent["kind"] == "codex" && agent["state"] == "done" && tmux.screen(&pane).contains('›') {
-                break agent.clone();
+            // A previous user turn also starts with ›. Wait for the actual composer,
+            // exercising both the first prompt and the follow-up placeholder.
+            let styled = capture();
+            let (cursor, screen) = styled.split_once('\n').unwrap_or_default();
+            if current["id"] == pane && agent["kind"] == "codex" && agent["state"] == "done"
+                && empty_input(screen, cursor)
+            {
+                break (agent.clone(), cursor.split_once(' ').unwrap().0.to_owned());
             }
-            assert!(began.elapsed() < Duration::from_secs(30), "not ready: {agent}\n{}", tmux.screen(&pane));
+            assert!(began.elapsed() < Duration::from_secs(30), "not ready: {agent}\n{styled:?}");
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
         let id = agent["session_id"].as_str().unwrap();
+        let process = agent["process_id"].as_str().unwrap();
         assert!(!id.is_empty() && (n == 0 || !id.starts_with("pending-")));
+        if n == 1 {
+            // A human draft at Home must survive a web send entirely untouched.
+            let draft = "keep this terminal draft";
+            tmux.run(&["send-keys", "-t", &pane, "-l", draft]);
+            tmux.wait_for(&pane, draft);
+            tmux.run(&["send-keys", "-t", &pane, "Home"]);
+            let began = Instant::now();
+            while capture().split_whitespace().next() != Some(home_column.as_str()) {
+                assert!(began.elapsed() < Duration::from_secs(5), "Home: {:?}", capture());
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let blocked = json!({"kind":"codex","session_id":id,"process_id":process,"text":"do not mix"});
+            let response = client.post(api("message")).json(&blocked).send().await.unwrap();
+            assert_eq!(response.status(), 409);
+            assert_eq!(response.json::<Value>().await.unwrap()["error"], "needs_terminal");
+            let screen = tmux.screen(&pane);
+            assert!(screen.contains(draft) && !screen.contains("do not mix"), "{screen}");
+            // Remove only the draft created here, then prove that sending still works.
+            tmux.run(&["send-keys", "-t", &pane, "End", "C-u"]);
+            let began = Instant::now();
+            while !capture().split_once('\n').is_some_and(|(cursor, screen)| empty_input(screen, cursor)) {
+                assert!(began.elapsed() < Duration::from_secs(5), "not empty: {:?}", capture());
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
         turn.store(n, Ordering::SeqCst);
-        let message = json!({"kind":"codex","session_id":id,"text":prompt});
+        let message = json!({"kind":"codex","session_id":id,"process_id":process,"text":prompt});
         let response = client.post(api("message")).json(&message).send().await.unwrap();
         let status = response.status();
-        assert_eq!(status, 204, "{}\n{}", response.text().await.unwrap(), tmux.screen(&pane));
+        assert_eq!(status, 204, "{}\n{:?}", response.text().await.unwrap(), capture());
 
         let began = Instant::now();
         loop {

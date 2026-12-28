@@ -223,6 +223,7 @@ fn session(config: &Config, pid: u32, start: &str, cwd: &str) -> Option<Located>
     }
     Some(Located {
         pid: Some(pid),
+        proc_start: start.parse().ok(),
         process_id: Some(key),
         transcript,
         session_id,
@@ -272,8 +273,8 @@ pub(super) fn find(config: &Config, panes: &[PaneProcess<'_>], inside: &mut Hash
 fn numbered(line: &str) -> Option<(bool, u32, &str)> {
     let text = line.trim_start();
     let pointed = text.starts_with('›');
-    let (n, name) = text.trim_start_matches('›').trim_start().split_once(". ")?;
-    if n.len() > 2 || name.trim().is_empty() {
+    let (n, name) = text.strip_prefix('›').unwrap_or(text).trim_start().split_once(". ")?;
+    if n.len() > 2 || n.starts_with('0') || !n.bytes().all(|c| c.is_ascii_digit()) || name.trim().is_empty() {
         return None;
     }
     Some((pointed, n.parse().ok()?, name.trim()))
@@ -300,11 +301,152 @@ fn approval(line: &str) -> bool {
     line.contains("enter to confirm") && line.contains("to cancel")
 }
 
-pub fn empty_input(screen: &str, position: &str) -> bool {
-    let Some((col, row)) = position.split_once(' ') else { return false };
-    let Some(line) = row.parse::<usize>().ok().and_then(|y| screen.lines().nth(y)) else { return false };
-    let start = line.len() - line.trim_start().len();
-    line.trim_start().starts_with('›') && col.parse::<usize>().ok() == Some(start + 2) && composer(screen)
+fn cursor(position: &str) -> Option<(usize, usize)> {
+    let (x, y) = position.split_once(' ')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
+// Read capture-pane -e. Only a faint placeholder is a hint. SGR 2 inside
+// an RGB or indexed colour is a colour component, not the faint attribute.
+fn input_style(screen: &str, row: usize) -> Option<(String, bool)> {
+    let mut plain = String::with_capacity(screen.len());
+    let (mut faint, mut hint) = (false, true);
+    for (y, line) in screen.lines().enumerate() {
+        for (i, part) in line.split('\x1b').enumerate() {
+            let mut text = part;
+            if i != 0 {
+                let (sgr, rest) = part.strip_prefix('[')?.split_once('m')?;
+                let mut codes = sgr.split(';');
+                while let Some(code) = codes.next() {
+                    match code {
+                        "" | "0" | "22" => faint = false,
+                        "2" => faint = true,
+                        "38" | "48" | "58" => match codes.next()? {
+                            "2" => { codes.nth(2)?; }
+                            "5" => { codes.next()?; }
+                            _ => return None,
+                        },
+                        _ => (),
+                    }
+                }
+                text = rest;
+            }
+            if y == row && !faint && text.contains(|c| c != ' ' && c != '›') {
+                hint = false;
+            }
+            plain.push_str(text);
+        }
+        plain.push('\n');
+    }
+    Some((plain, hint))
+}
+
+// A blank first line can still have a draft on the next line. Only a rule
+// or the CLI status line, separated by padding, may follow the input.
+fn ends_here(screen: &str, styled: &str, row: usize) -> bool {
+    let mut below = screen.lines().skip(row + 1).map(str::trim_end);
+    let Some(next) = below.next() else { return true };
+    if !next.is_empty() && !(next.starts_with("──") && next.chars().all(|c| c == '─')) {
+        return false;
+    }
+    let mut rest = below.map(str::trim_start).filter(|line| !line.is_empty());
+    let Some(status) = rest.next() else { return true };
+    // A narrow Codex pane can drop one or both hints and keep the warning counter.
+    let shortcuts = |line: &str| {
+        let (hints, warning) = line.split_once("⚠ ").map_or((line, None), |(s, w)| (s.trim_end(), Some(w)));
+        if !matches!(hints, "" | "? for shortcuts" | "← for agents" | "← for agents · ? for shortcuts") {
+            return false;
+        }
+        let Some(warning) = warning else { return !hints.is_empty() };
+        let Some((count, label)) = warning.split_once(' ') else { return false };
+        count.parse::<u32>().is_ok_and(|n| n > 0)
+            && matches!(label, "warning · f2 to view" | "warnings · f2 to view")
+    };
+    let model = status.starts_with("gpt-") && status.contains(" · ");
+    match rest.next() {
+        None => model || shortcuts(status) || status.ends_with("% context left"),
+        Some(line) => {
+            // The colour TUI resets the input background instead of drawing the
+            // horizontal rule. Plain text resembling a two-line footer isn't enough.
+            let reset = styled.lines().nth(row + 2).is_some_and(|s| {
+                s.strip_prefix("\x1b[39m").unwrap_or(s).starts_with("\x1b[49m")
+            });
+            (!next.is_empty() || reset) && model && shortcuts(line) && rest.next().is_none()
+        }
+    }
+}
+
+// Continuations start at least two columns in, even if the first line has
+// scrolled off the pane. A › there belongs to the text, never to the gutter.
+fn input_prompt(line: &str) -> bool {
+    line.starts_with('›') || line.starts_with(" ›")
+}
+
+/// Home puts the cursor before a draft at exactly the same column as an empty input.
+pub fn empty_input(styled: &str, position: &str) -> bool {
+    let Some((col, row)) = cursor(position) else { return false };
+    let Some((screen, hint)) = input_style(styled, row) else { return false };
+    let Some(line) = screen.lines().nth(row).filter(|line| input_prompt(line)) else { return false };
+    let prompt = line.trim_start_matches(' ');
+    if col != line.len() - prompt.len() + 2 || !composer(&screen) || !ends_here(&screen, styled, row) {
+        return false;
+    }
+    match prompt.trim_end_matches(' ') {
+        "›" => true,
+        "› Ask Codex to do anything" | "› Ask a follow-up question" => hint,
+        _ => false,
+    }
+}
+
+/// Never submit an intervening edit, an unabsorbed paste or a collapsed preview.
+pub fn pasted_input(styled: &str, position: &str, text: &str) -> bool {
+    let Some((col, row)) = cursor(position) else { return false };
+    let Some((screen, _)) = input_style(styled, row) else { return false };
+    let lines: Vec<_> = screen.lines().collect();
+    let Some(visible) = lines.get(..=row) else { return false };
+    let Some(start) = visible.iter().rposition(|line| input_prompt(line)) else { return false };
+    let first = visible[start].trim_start_matches(' ');
+    let indent = visible[start].len() - first.len();
+    let Some(mut last) = first.strip_prefix("› ") else { return false };
+    let padding = " ".repeat(indent + 2);
+    let Some(mut remaining) = text.strip_prefix(last) else { return false };
+    let mut hidden_space = false;
+    for &line in &visible[start + 1..] {
+        let Some(part) = line.strip_prefix(&padding).or_else(|| line.is_empty().then_some("")) else { return false };
+        // A word wrap may hide a single separating space. Never trim the
+        // message, indentation after a real newline, or an empty row.
+        let rest = if let Some(rest) = remaining.strip_prefix('\n') {
+            rest
+        } else if part.is_empty() {
+            return false;
+        } else if remaining.starts_with(' ') && !last.is_empty()
+            && !last.ends_with(char::is_whitespace) && !part.starts_with(char::is_whitespace)
+        {
+            hidden_space = true;
+            &remaining[1..]
+        } else {
+            remaining
+        };
+        let Some(rest) = rest.strip_prefix(part) else { return false };
+        last = part;
+        remaining = rest;
+    }
+    // When inferring a missing space, also require an exact end column.
+    // Do not guess the width of combining marks or emoji.
+    let at_end = if hidden_space {
+        let end = last.chars().try_fold(padding.len(), |x, c| match c {
+            ' '..='~' | '›' => Some(x + 1),
+            '가'..='힣' => Some(x + 2),
+            _ => None,
+        });
+        end == Some(col)
+    } else if last.is_ascii() {
+        col == padding.len() + last.len()
+    } else {
+        col > padding.len()
+    };
+    at_end && remaining.is_empty() && ends_here(&screen, styled, row)
+        && (composer(&screen) || holds(&screen, text))
 }
 
 /// Only paste into a visible composer. A permission, login, picker or unseen
@@ -344,7 +486,7 @@ pub fn menu(screen: &str) -> Option<Menu> {
         let l = line.to_ascii_lowercase();
         approval(&l) || submission(&l)
     })?;
-    if end + 1 != lines.len() || lines[end].contains("⌃") || lines[end].contains("clear notes") {
+    if end + 1 != lines.len() || lines[end].contains('⌃') || lines[end].to_ascii_lowercase().contains("clear notes") {
         return None;
     }
     let first = lines[..end].iter().rposition(|line| matches!(numbered(line), Some((_, 1, _))))?;
@@ -367,6 +509,10 @@ pub fn menu(screen: &str) -> Option<Menu> {
                 chosen: false,
             });
         } else {
+            // Do not fold a second pointer or an incomplete option into another label.
+            if line.starts_with('›') || line.trim_start_matches(|c: char| c.is_ascii_digit()) == "." {
+                return None;
+            }
             let choice = choices.last_mut()?;
             choice.label.push(' ');
             choice.label.push_str(line);
@@ -379,6 +525,12 @@ pub fn menu(screen: &str) -> Option<Menu> {
             || line.starts_with("Implement this plan")
     })?;
     let head = lines[start];
+    if choices.len() < 2
+        || lines[start + 1..first].iter().any(|line| line.starts_with('›') || numbered(line).is_some())
+        || lines[start..end].iter().any(|line| line.contains('…') || line.to_ascii_lowercase().contains("truncated"))
+    {
+        return None;
+    }
     let question = head.starts_with("Question ");
     if question != submission(&lines[end].to_ascii_lowercase()) {
         return None;
@@ -389,10 +541,8 @@ pub fn menu(screen: &str) -> Option<Menu> {
         head
     };
     let mut context = vec![head.to_string()];
-    context.extend(lines[start + 1..first].iter().filter(|line| **line != title).map(|s| s.to_string()));
-    if !question
-        && (context.iter().any(|s| s.contains("…") || s.contains("truncated")) || (head.contains("following command") && context.len() < 2))
-    {
+    context.extend(lines[start + 1 + usize::from(question)..first].iter().map(|s| s.to_string()));
+    if head.contains("following command") && !context.iter().any(|line| line.starts_with("$ ")) {
         return None;
     }
     Some(Menu {
@@ -475,7 +625,7 @@ mod tests {
         assert!(!composer("Choose a model\n› 1. test\n  2. test2"));
         assert!(!composer("$ "));
         assert!(composer("› how to cancel this?\n──\ngpt-5 · ~"));
-        assert!(empty_input("──\n› Ask Codex\n──", "2 1"));
+        assert!(empty_input("──\n› \n──", "2 1"));
         assert!(!empty_input("──\n› unanswered draft\n──", "16 1"));
         assert!(!empty_input("──\n› text\n──", "2 0"));
     }
@@ -485,6 +635,8 @@ mod tests {
         let text = (1..=20).map(|n| format!("{n}. step")).collect::<Vec<_>>().join("\n");
         let screen = format!("• Output\n──\n› {}\n──\n  gpt-5 · ~\n\n", text.replace('\n', "\n  "));
         assert!(holds(&screen, &text));
+        assert!(pasted_input(&screen, "10 21", &text));
+        assert!(!pasted_input(&screen, "10 21", &text.replace("15. step", "15. stop")));
         // Wrapped after its first words, as on a narrow pane.
         assert!(holds("› look at\n  the results\n  gpt-5 · ~", "look at the results"));
         assert!(!holds(&screen, "another message"));
@@ -496,6 +648,113 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_mark_in_a_continuation_is_part_of_the_draft() {
+        assert!(!empty_input("› existing\n  › \n──", "4 1"));
+        assert!(!empty_input("› existing\n\n  › \x1b[2mAsk a follow-up question\x1b[0m\n──", "4 2"));
+        let screen = "› existing\n  › web\n──";
+        assert!(!pasted_input(screen, "7 1", "web"));
+        assert!(pasted_input(screen, "7 1", "existing\n› web"));
+        // The first row of a tall draft may already be out of sight.
+        assert!(!empty_input("  › \n──", "4 0"));
+        assert!(!pasted_input("  › web\n──", "7 0", "web"));
+        assert!(empty_input("› previous turn\n──\n \x1b[1m›\x1b[0m \n──", "3 2"));
+    }
+
+    #[test]
+    fn a_soft_wrap_can_hide_only_one_space_between_words() {
+        let screen = "› look at\n  the results\n\n  gpt-5 · ~";
+        assert!(pasted_input(screen, "13 1", "look at the results"));
+        assert!(pasted_input(screen, "13 1", "look at\nthe results"));
+        for changed in [
+            "look at  the results", "look at\tthe results", "look at\n the results",
+            "look at the  results", "look at the result", "look at the results ",
+        ] {
+            assert!(!pasted_input(screen, "13 1", changed), "{changed:?}");
+        }
+        assert!(!pasted_input("› look at\n  \n  the results\n──", "13 2", "look at the results"));
+        assert!(!pasted_input("› look at\n  the results\n  extra\n──", "13 1", "look at the results"));
+        assert!(!pasted_input(screen, "12 1", "look at the results"));
+        assert!(!pasted_input("› look at\n  e\u{301}\n──", "3 1", "look at e\u{301}"));
+    }
+
+    #[test]
+    fn a_coloured_47_by_25_pane_wraps_hangul_at_a_space() {
+        // Two prompt cells, 44 Hangul cells and a space fill the first row.
+        let first = "한글".repeat(11);
+        let screen = format!(
+            "{}\x1b[1m›\x1b[0m {first}\n  결과 확인\n\n\x1b[39m\x1b[49m  gpt-5 default · ~\n  ⚠ 2 warnings · f2 to view",
+            "\n".repeat(20),
+        );
+        assert!(pasted_input(&screen, "11 21", &format!("{first} 결과 확인")));
+        assert!(!pasted_input(&screen, "6 21", &format!("{first} 결과 확인")));
+        assert!(!pasted_input(&screen, "11 21", &format!("{first} 결과 변경")));
+    }
+
+    #[test]
+    fn the_shortcuts_after_a_completed_turn_may_use_a_second_row() {
+        let footer = "───\n  gpt-5 default · ~ · Check the first sample\n  ← for agents · ? for shortcuts      ⚠ 2 warnings · f2 to view";
+        let before = format!("› \x1b[2mAsk Codex to do anything\x1b[0m\n{footer}");
+        assert!(empty_input(&before, "2 0"));
+        assert!(pasted_input(&format!("› reply\n{footer}"), "7 0", "reply"));
+        let typing = footer.replace("← for agents · ? for shortcuts", "");
+        assert!(pasted_input(&format!("› 두 번째 표본도 확인해 줘\n{typing}"), "26 0", "두 번째 표본도 확인해 줘"));
+        assert!(!pasted_input(&format!("› reply\n{typing} more"), "7 0", "reply"));
+        assert!(!pasted_input(&format!("› reply\n{}", typing.replace("⚠ 2", "⚠ unknown")), "7 0", "reply"));
+        assert!(!empty_input(&before.replace("───", ""), "2 0"));
+        assert!(!empty_input(&before.replace("← for agents", "new draft"), "2 0"));
+        assert!(!empty_input(&format!("{before}\nextra"), "2 0"));
+    }
+
+    #[test]
+    fn a_narrow_coloured_composer_ends_when_the_background_resets() {
+        let footer = "\n\n\x1b[39m\x1b[49m  gpt-5 default · ~\n  ← for agents       ⚠ 2 warnings · f2 to view";
+        let before = format!("› \x1b[2mAsk Codex to do anything\x1b[0m{footer}");
+        assert!(empty_input(&before, "2 0"));
+        assert!(!empty_input(&before.replace("\x1b[49m", ""), "2 0"));
+        assert!(!empty_input(&before.replace("← for agents", "my draft"), "2 0"));
+        let typing = footer.replace("← for agents", "");
+        assert!(pasted_input(&format!("› reply{typing}"), "7 0", "reply"));
+        assert!(!pasted_input(&format!("› reply\n  next{typing}"), "7 0", "reply"));
+    }
+
+    #[test]
+    fn home_is_not_proof_of_an_empty_composer() {
+        for hint in ["Ask Codex to do anything", "Ask a follow-up question"] {
+            let styled = format!("\x1b[1m›\x1b[0m \x1b[2;48;2;2;10;20m{hint}\x1b[0m\n\n  gpt-5 · ~");
+            assert!(empty_input(&styled, "2 0"));
+            assert!(!empty_input(&styled, "3 0"));
+            for style in ["", "\x1b[38;5;2m", "\x1b[48;2;0;2;2m", "\x1b[2;22m"] {
+                assert!(!empty_input(&format!("› {style}{hint}"), "2 0"));
+            }
+            assert!(!empty_input(&format!("› \x1b[2m{hint} now"), "2 0"));
+        }
+        for draft in [
+            "아직 작성 중", "Ask Codex", "\x1b[2mUnknown hint", "[Pasted Content 1234 chars]",
+            "\n  second line", "\n\n  more text", "\n──\n› another prompt", "\n  ──my draft", "\n\n  notes · todo",
+            "1. Yes\n  2. No\nPress enter to confirm or esc to cancel",
+        ] {
+            assert!(!empty_input(&format!("› {draft}"), "2 0"), "{draft}");
+        }
+    }
+
+    #[test]
+    fn enter_requires_the_visible_paste_without_any_other_draft() {
+        assert!(pasted_input("› Check the first sample\n\n  gpt-5 · ~", "24 0", "Check the first sample"));
+        assert!(pasted_input("\x1b[1m›\x1b[0m Check the first sample\n──\n  ? for shortcuts", "24 0", "Check the first sample"));
+        assert!(pasted_input("› 두 번째 표본도 확인해 줘\n──", "26 0", "두 번째 표본도 확인해 줘"));
+        assert!(pasted_input("› first\n  second\n──", "8 1", "first\nsecond"));
+        assert!(pasted_input("› wrap\n  ped\n──", "5 1", "wrapped"));
+        assert!(!pasted_input("› web", "2 0", "web"));
+        assert!(!pasted_input("› web\n\n──", "2 1", "web"));
+        for changed in [
+            "› ", "› web and mine", "› my web", "› web\n  mine", "› web\n\n  another line",
+            "› [Pasted Content 1000 chars]", "› web\nPress enter to confirm or esc to cancel",
+        ] {
+            assert!(!pasted_input(changed, "5 0", "web"), "{changed}");
+        }
+    }
+
+    #[test]
     fn only_complete_prompts_with_an_explicit_choice_are_actionable() {
         let prompt = "Would you like to run the following command?\n $ echo test\n› 1. Yes, proceed (y)\n  2. No (esc)\nPress enter to confirm or esc to cancel";
         let m = menu(prompt).unwrap();
@@ -503,6 +762,10 @@ mod tests {
         assert_eq!(m.at, At::Choice(1));
         assert!(!composer(prompt));
         assert!(menu(&prompt.replace("echo test", "echo …")).is_none());
+        assert!(menu(&prompt.replace("$ echo test", "Reason: test")).is_none());
+        assert!(menu(&prompt.replace("Yes, proceed", "Yes, always …")).is_none());
+        assert!(menu(&prompt.replace("› 1.", "1. Earlier choice\n› 1.")).is_none());
+        assert!(menu(&prompt.replace("2. No (esc)", "2.")).is_none());
         assert!(menu(&prompt.replace("2.", "3.")).is_none());
         assert!(menu(&prompt.replace("›", " ")).is_none());
         assert!(menu(&format!("{prompt}\n› Ask Codex")).is_none());

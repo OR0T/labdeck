@@ -393,6 +393,7 @@ mod tests {
                 process_id: None,
                 session_id: "s1".into(),
                 pid: Some(1),
+                proc_start: Some(1),
                 status: None,
                 waiting_for: None,
                 background: 0,
