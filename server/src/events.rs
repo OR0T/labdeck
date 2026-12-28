@@ -136,12 +136,14 @@ struct Follow {
 async fn follow(state: &AppState, watched: &mut Follow) -> Option<String> {
     let info = state.claude.info(&watched.pane)?;
     let path = info.located.transcript;
-    let offset = match &watched.at {
-        Some((known, offset)) if *known == path => *offset,
+    let known = watched.at.as_ref().filter(|(known, _)| *known == path).map(|(_, offset)| *offset);
+    let reading = path.clone();
+    let offset = match known {
+        Some(offset) if tokio::task::spawn_blocking(move || transcript::goes_on(&reading, offset)).await.unwrap_or(true) => offset,
         // A session this connection has not followed yet: begin at its present end.
         _ => {
-            // The pane went on with another session (after /clear or a resume): what the
-            // app shows is the old one, so it is told to read again.
+            // The pane went on with another session (after /clear or a resume), or its file was
+            // written anew: what the app shows is the old one, so it is told to read again.
             let changed = watched.at.is_some();
             let reading = path.clone();
             let end = tokio::task::spawn_blocking(move || transcript::read_tail(&reading, None, 0).map(|page| page.end).unwrap_or(0))

@@ -681,3 +681,24 @@ async fn a_message_that_is_a_numbered_list_is_no_menu() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(std::fs::read_to_string(&log).unwrap(), format!("{list}\0그리고 esc to cancel 은 무슨 뜻이야?\0"));
 }
+
+#[tokio::test]
+async fn a_transcript_written_anew_is_read_again() {
+    let w = world().await;
+    let (pane, pane_pid) = w.pane("a", "cat");
+    let transcript = w.claude(pane_pid, 4242, "busy");
+    append_line(&transcript, &user("u0", "질문"));
+    append_line(&transcript, &assistant("a0", "지워질 답"));
+    let mut ws = w.app.ws("/ws/events").await;
+    ws.send(Message::Text(json!({"type": "watch", "panes": [pane]}).to_string().into())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Without its last line, and then longer than it was, before anyone looks.
+    std::fs::write(&transcript, format!("{}\n{}\n", user("u0", "질문"), assistant("a1", &"다시 쓴 답 ".repeat(40)))).unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while let Ok(Some(Ok(message))) = tokio::time::timeout_at(deadline, ws.next()).await {
+        if message.to_text().is_ok_and(|text| text.contains("\"reset\":true")) {
+            return;
+        }
+    }
+    panic!("the app goes on showing what is no longer there");
+}
