@@ -65,7 +65,10 @@ export default function Papers() {
   const [error, setError] = useState("");
   const [params, setParams] = useSearchParams();
   const dir = params.get("dir") ?? "";
-  const query = params.get("q") ?? "";
+  // While it is typed the text is kept here: the address follows a moment later, and a box
+  // set back to it would break up a Hangul syllable being put together.
+  const [typed, setTyped] = useState<string | null>(null);
+  const query = typed ?? params.get("q") ?? "";
 
   const [starting, setStarting] = useState(false);
 
@@ -112,6 +115,7 @@ export default function Papers() {
   const { folders, files } = searching ? { folders: [], files: search(papers, query) } : listing(papers, dir);
   const inFolder = (path: string) => `/papers${path ? `?dir=${encodeURIComponent(path)}` : ""}`;
   const onSearch = (text: string) => {
+    setTyped(text);
     const next = new URLSearchParams(params);
     if (text) next.set("q", text);
     else next.delete("q");
@@ -124,7 +128,7 @@ export default function Papers() {
       className="papers files"
       actions={
         <>
-          <input className="tool-search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => onSearch(e.target.value)} />
+          <input className="tool-search" type="search" aria-label={t.search} placeholder={t.search} value={query} onChange={(e) => onSearch(e.target.value)} onBlur={() => setTyped(null)} />
           {library?.reader && (
             <Link className="btn" to={openPath(library.reader, "Sunlight", "/", "papers")}>
               {t.openReader}
