@@ -1,7 +1,7 @@
 # labdeck
 
 labdeck is a single-binary web console for a Linux research server that puts tmux terminals,
-Claude Code chats, GPU and job monitoring, files, papers, and review servers on one page.
+Claude Code and Codex chats, GPU and job monitoring, files, papers, and review servers on one page.
 
 [![tests](https://github.com/OR0T/labdeck/actions/workflows/tests.yml/badge.svg)](https://github.com/OR0T/labdeck/actions/workflows/tests.yml) [![release](https://img.shields.io/github/v/release/OR0T/labdeck)](https://github.com/OR0T/labdeck/releases/latest) [![license](https://img.shields.io/github/license/OR0T/labdeck)](LICENSE)
 
@@ -12,19 +12,19 @@ Claude Code chats, GPU and job monitoring, files, papers, and review servers on 
 The web interface is in Korean. On phones each screen fills the display with a bottom bar; on
 screens 600 px or wider each tool opens as a window on a desktop with a Dock and menu bar.
 
-- Terminals and Claude Code (세션): open tmux sessions with tabs, splits, and prefix keys, or
-  read and reply to Claude Code panes as a live chat with folded tool calls.
+- In [Terminals](docs/terminals.md) (세션), open tmux sessions with tabs, splits, and prefix keys.
+  Switch a Claude Code or [Codex](docs/terminals.md#codex) pane to live chat to reply and inspect tool calls.
 - Server and jobs (서버): watch CPU, memory, disks, GPUs, your jobs, Claude Code / Codex /
   Antigravity limits, shared cloud pods, and EDA license seats.
 - Files (파일): browse, manage, preview, edit, search, download, and upload files (up to 2 GiB
-  each), and attach files to Claude Code messages.
+  each), and attach files to Claude Code or Codex messages.
 - Review tools (페이지): open local `tex-mcp-web`, `html-mcp-web` and
   [datadeck](https://github.com/OR0T/datadeck) servers inside labdeck over one forwarded port,
   keeping saved layouts across restarts.
 - Programs (프로그램): run X11 programs on the server, such as KLayout or a waveform viewer,
   inside labdeck. Needs `xpra` on the server.
-- Agents (에이전트): see at one look what every Claude Code session does, how far it is, and which
-  one waits for your answer.
+- [Agents](docs/agents.md) (에이전트) shows what Claude Code and Codex are working on and which
+  sessions need your reply.
 - Papers (논문): browse and search `~/papers`, write on PDFs with an Apple Pencil, mouse, or
   finger (`name.notes.json` beside the PDF), and send papers to Sunlight for translation and Q&A.
 
@@ -92,14 +92,14 @@ Full guides live in [docs/](docs/README.md):
 | [Install and update](docs/install.md) | Requirements, `install.sh` flags, CLI commands, auto-updates, Mac app |
 | [Settings](docs/settings.md) | `config.toml`, environment variables, precedence, paths |
 | [Access and security](docs/access.md) | Signing in, devices, Tailscale, Cloudflare tunnels, TOTP, tool ports and tunnels |
-| [Terminals and tmux](docs/terminals.md) | Session tabs, Claude Code chat, pane resizing, prefix keys |
+| [Terminals and tmux](docs/terminals.md) | Session tabs, Claude Code and Codex chat, pane resizing, prefix keys |
 | [Files](docs/files.md) | Browsing, uploads, previews, editing, attachments, `/` commands, waiting notices |
 | [Server and jobs](docs/server.md) | Metrics, jobs, AI limits, cloud pods, EDA license seats |
 | [Review tools](docs/reviews.md) | Pages screen, `*.labdeck.localhost` relay, layouts, custom TOMLs |
 | [Papers and Sunlight](docs/papers.md) | PDF reader, handwriting, zoom, Sunlight auto-setup and relay |
 | [Desktop and windows](docs/desktop.md) | Layouts, themes, window tiling, Dock, menu bar, shortcuts |
 | [Programs](docs/programs.md) | X11 programs through xpra, `DISPLAY`, keyboard, iPad, requirements |
-| [Agents](docs/agents.md) | What every Claude Code session does: goal, steps, subagents, waiting questions |
+| [Agents](docs/agents.md) | Claude Code and Codex progress, subagents and waiting questions |
 | [Development](docs/development.md) | Builds, server/unit/Playwright tests, benchmarks, tour images |
 
 ## Figures for reviewed documents
