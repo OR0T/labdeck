@@ -338,6 +338,36 @@ async fn probe_labdeck(ssh_local_port: u16, local_port: u16) -> ProbeResult {
     }
 }
 
+// Disconnect can arrive during retry backoff as well as while SSH is running.
+// Keep the selected host for an explicit Reconnect, but never retry on our own.
+async fn wait_for_target(
+    rx: &mut mpsc::UnboundedReceiver<ControlMsg>,
+    shared: &Arc<Mutex<TunnelSnapshot>>,
+    on_change: &StateCallback,
+) -> Option<(String, u16)> {
+    let previous = shared.lock().unwrap().clone();
+    if previous.status != TunnelStatus::Idle {
+        update_snapshot(shared, on_change, TunnelSnapshot {
+            host: previous.host.clone(),
+            remote_port: previous.remote_port,
+            message: Some("연결이 해제되었습니다.".into()),
+            ..TunnelSnapshot::default()
+        });
+    }
+    loop {
+        match rx.recv().await? {
+            ControlMsg::Connect { host, remote_port } => return Some((host, remote_port)),
+            ControlMsg::Reconnect => {
+                if let Some(host) = previous.host {
+                    return Some((host, previous.remote_port));
+                }
+            }
+            ControlMsg::Disconnect => {}
+            ControlMsg::Shutdown => return None,
+        }
+    }
+}
+
 async fn run_supervisor(
     mut rx: mpsc::UnboundedReceiver<ControlMsg>,
     shared: Arc<Mutex<TunnelSnapshot>>,
@@ -348,14 +378,11 @@ async fn run_supervisor(
 
     loop {
         let Some((host, remote_port)) = target.clone() else {
-            match rx.recv().await {
-                Some(ControlMsg::Connect { host, remote_port }) => {
-                    target = Some((host, remote_port));
-                    backoff_secs = 1;
-                }
-                Some(ControlMsg::Reconnect) | Some(ControlMsg::Disconnect) => {}
-                Some(ControlMsg::Shutdown) | None => break,
+            target = wait_for_target(&mut rx, &shared, &on_change).await;
+            if target.is_none() {
+                break;
             }
+            backoff_secs = 1;
             continue;
         };
 
@@ -849,6 +876,48 @@ mod tests {
         assert!(is_ready_http_response(b"HTTP/1.1 200 OK\r\n"));
         assert!(is_ready_http_response(b"HTTP/1.1 302 Found\r\n"));
         assert!(is_ready_http_response(b"HTTP/1.1 401 Unauthorized\r\n"));
+    }
+
+    #[tokio::test]
+    async fn reconnect_after_disconnect_keeps_the_host_and_nondefault_port() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let selected = ("example".to_string(), 9001);
+        let shared = Arc::new(Mutex::new(TunnelSnapshot {
+            host: Some(selected.0.clone()),
+            remote_port: selected.1,
+            ..TunnelSnapshot::default()
+        }));
+        let notify: StateCallback = Arc::new(|_| panic!("already idle"));
+        tx.send(ControlMsg::Reconnect).unwrap();
+        drop(tx);
+        assert_eq!(wait_for_target(&mut rx, &shared, &notify).await, Some(selected));
+    }
+
+    #[tokio::test]
+    async fn disconnect_during_backoff_clears_the_failed_connection() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut target = Some(("example".to_string(), 9001));
+        let mut backoff = 8;
+        let shared = Arc::new(Mutex::new(TunnelSnapshot {
+            status: TunnelStatus::Reconnecting,
+            host: Some("example".into()),
+            remote_port: 9001,
+            local_port: Some(9002),
+            last_error: Some("unreachable".into()),
+            ..TunnelSnapshot::default()
+        }));
+        tx.send(ControlMsg::Disconnect).unwrap();
+        assert!(wait_or_control(&mut rx, Duration::from_secs(8), &mut target, &mut backoff).await);
+        assert_eq!(target, None);
+        tx.send(ControlMsg::Shutdown).unwrap();
+        let notify: StateCallback = Arc::new(|s| assert_eq!(s.status, TunnelStatus::Idle));
+        assert_eq!(wait_for_target(&mut rx, &shared, &notify).await, None);
+        let state = shared.lock().unwrap();
+        assert_eq!(state.status, TunnelStatus::Idle);
+        assert_eq!(state.host.as_deref(), Some("example"));
+        assert_eq!(state.remote_port, 9001);
+        assert_eq!(state.local_port, None);
+        assert_eq!(state.last_error, None);
     }
 
     #[test]
