@@ -142,3 +142,22 @@ it("takes the drop sign away after a file was dropped on a folder of the list", 
   expect(sent.map((one) => one.path)).toEqual(["/w/a/x.txt"]);
   expect(screen.queryByText(t.dropHint)).toBeNull();
 });
+
+it("asks about the files of two uploads one after the other", async () => {
+  fakeServer({ "/w": [file("one"), file("two")] });
+  const sent = fakeUploads();
+  openFiles("/w");
+  await row("one");
+  pickUploads("one");
+  pickUploads("two");
+  await sent[1].end(409);
+  await sent[0].end(409);
+  expect(screen.getByRole("dialog").textContent).toContain("two");
+  fireEvent.click(screen.getByRole("button", { name: t.skip }));
+  await tick();
+  expect(screen.getByRole("dialog").textContent).toContain("one");
+  fireEvent.click(screen.getByRole("button", { name: t.skip }));
+  await tick();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getAllByText(t.transferSkipped)).toHaveLength(2);
+});
