@@ -224,6 +224,23 @@
   padding: 1px 5px;
   border-radius: 5px;
 }
+/* A file named in an answer, which opens over the talk. */
+.file-name {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: pointer;
+}
+.file-name:hover {
+  text-decoration: underline;
+}
 .md-code {
   position: relative;
 }

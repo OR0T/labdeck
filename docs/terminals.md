@@ -41,6 +41,7 @@ For file attachments, `/` command suggestions, and waiting-session notices, see 
 - With a mouse, the tab row collapses into a thin edge until the pointer touches it or the window title bar. The pin button keeps it visible; each device remembers its pin state across all terminal windows.
 - On a wide screen, typing goes directly to the terminal and the on-screen key row and input line stay hidden. Turn on Key row under the terminal (터미널 아래 키 줄) in Settings (설정) to show them.
 - A file Claude hands over is a card in the conversation, with a picture shown in it, that opens the file or downloads it. In the terminal a picture handed over also comes up small in the corner for 8 seconds; press it to see it whole.
+- Files named in an answer open over the conversation when they are pressed.
 - Names of files in the terminal are links, whole (`/home/me/plot.png`), from `~`, or from the pane's folder (`src/main.rs:12`): a click or a tap opens the file over the terminal, and closing it leaves the terminal as it was. A name is underlined under the mouse when there is such a file. Web addresses open in the browser.
 - Text input passes through labdeck's own text field so Hangul arrives as complete syllables.
 - A terminal keeps 2,000 lines of scrollback. Opening a pane loads up to the last 2,000 lines tmux holds.

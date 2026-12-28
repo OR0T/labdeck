@@ -405,3 +405,23 @@ test("a picture handed over comes up small in the terminal, once, and the keyboa
     unlinkSync(short);
   }
 });
+
+test("a file named in an answer is looked at over the talk", async ({ lab, signedIn: page }) => {
+  const folder = lab.tmux("display-message", "-p", "-t", "main:0.0", "#{pane_current_path}").trim();
+  const name = `said-${process.pid}.txt`;
+  writeFileSync(join(folder, name), "what the file says");
+  try {
+    append(idle(lab), say.assistant(`고친 파일은 \`${name}:3\` 이고 \`none.txt\` 는 없습니다.`));
+    await open(lab, page);
+    const at = page.url();
+    await page.getByRole("button", { name: `${name}:3` }).click();
+    const look = page.getByRole("dialog", { name: new RegExp(name) });
+    await expect(look).toContainText("what the file says");
+    await page.keyboard.press("Escape");
+    await expect(look).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "none.txt" })).toHaveCount(0);
+    expect(page.url()).toBe(at);
+  } finally {
+    unlinkSync(join(folder, name));
+  }
+});

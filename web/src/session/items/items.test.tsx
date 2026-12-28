@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
-import type { Item } from "../../api";
+import { describe, expect, it, vi } from "vitest";
+import { api, type Item } from "../../api";
 import { AssistantItem } from "./AssistantItem";
 import { DiffView, diffLines } from "./DiffView";
 import { QuestionItem } from "./QuestionItem";
@@ -214,5 +214,24 @@ describe("pictures and artifacts", () => {
     const item = tool({ name: "SendUserFile", input: { files: ["/made/up/a.png"] }, result: { ...done, error: true, text: "no such file" } });
     render(<MemoryRouter><ToolItem item={item} /></MemoryRouter>);
     expect(screen.queryByRole("button", { name: "a.png" })).toBeNull();
+  });
+
+  it("a file named in an answer is looked at from it; other words, code blocks and addresses stay as they are", async () => {
+    const asked: string[][] = [];
+    vi.spyOn(api, "post").mockImplementation(async (_path, body) => {
+      const { names } = body as { names: string[] };
+      asked.push(names);
+      return names.filter((name) => name.startsWith("src/")).map((name) => ({ name, path: `/made/up/${name}`, size: 1, modified: 1 })) as never;
+    });
+    const text = "`src/a.ts:12` [그 파일](src/b%20c.ts#L3) [d](src/d.ts:4) `gone.ts` `npm run build src/x.ts` [web](https://example.org/a.ts)\n\n```\nsrc/block.ts\n```";
+    render(<MemoryRouter><PaneContext.Provider value="%1"><AssistantItem text={text} /></PaneContext.Provider></MemoryRouter>);
+    await waitFor(() => expect(screen.getAllByRole("button").filter((button) => button.className === "file-name").map((button) => [button.textContent, button.title])).toEqual([
+      ["src/a.ts:12", "/made/up/src/a.ts"],
+      ["그 파일", "/made/up/src/b c.ts"],
+      ["d", "/made/up/src/d.ts"],
+    ]));
+    expect(asked).toEqual([["src/a.ts", "src/b c.ts", "src/d.ts", "gone.ts"]]);
+    expect(screen.getByRole("link").getAttribute("href")).toBe("https://example.org/a.ts");
+    vi.restoreAllMocks();
   });
 });
