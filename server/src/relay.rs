@@ -180,7 +180,7 @@ async fn open(State(state): State<AppState>, Authed(device): Authed, headers: ax
         return Err(ApiError::new(StatusCode::CONFLICT, "no_cloudflared", "서버에 cloudflared가 없어 밖에서는 이 도구를 열 수 없습니다."));
     };
     let host = format!("{name}.labdeck.localhost:{}", state.config.port);
-    match crate::doors::Doors::open(&state, program, device.id, Behind::Port(wanted.port), &host) {
+    match crate::doors::Doors::open(&state, program, device.id, Behind::Port(wanted.port), &host, wanted.ahead) {
         crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"})).into_response()),
         crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url})).into_response()),
         crate::doors::Opened::No => Err(ApiError::new(StatusCode::CONFLICT, "no_tunnel", "도구를 밖에서 여는 터널을 시작하지 못했습니다. 열어 둔 도구를 닫고 다시 해 보세요.")),
@@ -247,7 +247,7 @@ pub fn open_screen(state: &AppState, device: i64, workspace: &str, headers: &axu
         ));
     };
     let host = format!("{name}.labdeck.localhost:{}", state.config.port);
-    match crate::doors::Doors::open(state, program, device, Behind::Screen(workspace.to_string()), &host) {
+    match crate::doors::Doors::open(state, program, device, Behind::Screen(workspace.to_string()), &host, false) {
         crate::doors::Opened::Starting => Ok(Json(json!({"state": "starting"})).into_response()),
         crate::doors::Opened::On(url) => Ok(Json(json!({"state": "on", "url": url})).into_response()),
         crate::doors::Opened::No => Err(ApiError::new(
