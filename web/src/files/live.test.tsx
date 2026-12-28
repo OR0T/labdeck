@@ -84,3 +84,12 @@ it("shows what changed in the folder while the page was hidden", async () => {
   await tick(250);
   expect(names()).toEqual(["a.txt", "b.txt"]);
 });
+
+it("keeps the list on the screen when looking again finds no server", async () => {
+  const server = fakeServer({ "/w": [file("a.txt")] });
+  openFiles("/w");
+  await row("a.txt");
+  server.instead = (url) => (url.startsWith("/api/files/list") ? Promise.reject(new TypeError("offline")) : undefined);
+  await server.changed();
+  expect(names()).toEqual(["a.txt"]);
+});
