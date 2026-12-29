@@ -261,12 +261,19 @@ section > .group + .group {
 .lic-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(5em, 0.8fr) 5.5em minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
   gap: 4px 12px;
   padding: 5px 12px;
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
+}
+/* Every name is there to read: one too long for its place goes on to the next line. */
+.lic-name,
+.lic-users {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .lic-row.idle {
   font-weight: 500;

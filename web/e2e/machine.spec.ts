@@ -450,3 +450,24 @@ test("shows how busy the disks are, what is read and written, and who does it", 
     clearInterval(going);
   }
 });
+
+test("shows everyone who holds a license, on as many lines as they take", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  const names = Array.from({ length: 14 }, (_, i) => `member-number-${i + 1}`);
+  const label = "A_License_Feature_With_A_Very_Long_Name_For_Placing_And_Routing_Large_Blocks";
+  lab.pod("lic.json", { scanned_at: Date.now() / 1000, sections: [{ title: "Vendor A", ok: true, rows: [
+    { label, ours: 28, issued: 30, inuse: 28, users: names.map((name) => [name, 2]) },
+    { label: "Router", ours: 1, issued: 10, inuse: 1, users: [["kim", 1]] },
+  ] }] });
+  // In a wide panel the names stand beside the numbers, in a narrow one under them.
+  for (const width of test.info().project.name === "phone" ? [390] : [1550, 900, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${lab.url}/machine`);
+    const row = page.getByTestId("license").first();
+    await expect(row).toContainText("member-number-14 ×2");
+    await expect(row).toContainText(label);
+    const cut = await row.locator(".lic-name, .lic-users").evaluateAll((cells) =>
+      cells.filter((cell) => cell.scrollWidth > cell.clientWidth + 1 || cell.scrollHeight > cell.clientHeight + 1 || getComputedStyle(cell).textOverflow === "ellipsis").length);
+    expect(cut, `cut at ${width}px`).toBe(0);
+  }
+});
