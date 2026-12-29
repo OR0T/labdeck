@@ -13,8 +13,10 @@ function words(query) {
   return [...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean))];
 }
 
-function matches(text, terms) {
-  return terms.every(term => text.includes(term));
+function searchPattern(term) {
+  // "AI 변경" should match "AI를", without picking up "failed" or "main".
+  if (term === "ai") return "\\bai\\b";
+  return term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function highlight(item, pattern) {
@@ -40,15 +42,16 @@ function highlight(item, pattern) {
 
 let browsing;
 function filter() {
-  const terms = words(search.value);
+  const terms = words(search.value).map(searchPattern);
+  const tests = terms.map(source => new RegExp(source, "i"));
   const active = terms.length > 0;
   if (active && !browsing) browsing = topics.map(({ item }) => item.open);
-  const pattern = active && new RegExp(terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "gi");
+  const pattern = active && new RegExp(terms.join("|"), "gi");
   let count = 0;
   topics.forEach(({ item, text }, i) => {
     for (const mark of item.querySelectorAll("mark")) mark.replaceWith(mark.textContent);
     item.normalize();
-    item.hidden = !matches(text, terms);
+    item.hidden = !tests.every(test => test.test(text));
     if (item.hidden) return;
     if (active) {
       item.open = true;
