@@ -25,8 +25,10 @@ It uses the same server and web client as the [Mac app](README.md).
    Set any custom SSH port in the alias's `Port` entry. Enter in either field
    checks first, then connects once the port is confirmed. **서버 확인** checks
    the account, executable, selected and configured ports and prerequisites
-   over SSH without installing or starting anything. Enter a custom runtime
-   port yourself if it differs from both ports checked.
+   over SSH without installing or starting anything. If neither port works,
+   the app checks whether your running labdeck process specified a port.
+   It verifies that the server belongs to your account before suggesting it.
+   If no port appears, enter the port you used at startup and check again.
 5. If prompted, verify the account and port. **서버 실행** starts the existing
    binary. **설치하고 실행** installs the official Linux x86-64 binary in
    `~/.local/bin` and starts it. If the running port differs from the input,
