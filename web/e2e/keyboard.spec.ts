@@ -85,6 +85,22 @@ test("another desktop's terminal has the keyboard as it is shown, and the one le
   expect(["main", "build"].filter((name) => lab.screen(`${name}:0.0`).includes("lost"))).toEqual([]);
 });
 
+test("the first key after a desktop click reaches the terminal before the next timer", async ({ lab, signedIn: page }) => {
+  await page.clock.install();
+  await desktop(lab, page, [{ path: term("main") }, { path: "/settings", space: 1 }], ["", ""]);
+  await expect(field(page, 1)).toBeFocused();
+  await page.keyboard.press("Control+Alt+2");
+  await expect(win(page, 2)).toBeVisible();
+  const first = page.getByRole("group", { name: "데스크톱" }).getByRole("button").first();
+  const box = (await first.boundingBox())!;
+  // Hold the deferred focus check until the user has already started typing.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.type("quick");
+  await page.clock.resume();
+  await expect.poll(() => lab.screen("main:0.0")).toContain("quick");
+});
+
 test("another session's tab, and a press beside the terminal, leave the keyboard with the terminal", async ({ lab, signedIn: page }) => {
   await desktop(lab, page, [{ path: term("main") }]);
   await expect(field(page, 1)).toBeFocused();
