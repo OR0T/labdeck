@@ -156,6 +156,8 @@ To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
   servers labdeck talks to over HTTP.
 - [Sunlight](https://github.com/suffier1/sunlight) by Won: external paper reader installed from
   its author's site and not part of this repository or labdeck's releases.
+- [Night Owl and Light Owl](https://github.com/sdras/night-owl-vscode-theme) by Sarah Drasner (MIT):
+  the colours of the 올빼미 themes.
 
 Report issues with these tools to their own repositories.
 

@@ -6,7 +6,7 @@ import { useGuide } from "../guide/Welcome";
 import { chooseDockSide, DOCK_SIDES, keptDockSide, onDock, type DockSide } from "../shell/dock";
 import { chooseLayout, chosenLayout, onLayout, type Layout } from "../shell/layout";
 import { chooseWallpaper, chosenWallpaper, putUp, WALLPAPERS, type Wallpaper } from "../shell/wallpaper";
-import { chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
+import { THEMES, chooseTheme, design, terminalTheme, theme, type Design, type TerminalTheme, type Theme } from "../theme";
 import { ago } from "../time";
 import { Icon } from "../files/icons";
 import { Tool } from "../ui/Tool";
@@ -218,7 +218,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
               chooseTheme("theme", e.target.value);
             }}
           >
-            {(["system", "light", "dark", "night", "warm"] as const).map((value) => (
+            {(["system", ...THEMES] as const).map((value) => (
               <option key={value} value={value}>
                 {t.themes[value]}
               </option>
@@ -355,7 +355,7 @@ export function Settings({ onSignedOut }: { onSignedOut: () => void }) {
               chooseTheme("terminal-theme", e.target.value);
             }}
           >
-            {(["app", "light", "dark", "night", "warm"] as const).map((value) => (
+            {(["app", ...THEMES] as const).map((value) => (
               <option key={value} value={value}>
                 {t.themes[value]}
               </option>

@@ -107,7 +107,7 @@ export const strings = {
     look: "화면",
     theme: "화면 테마",
     terminalTheme: "터미널 테마",
-    themes: { system: "기기 설정대로", app: "화면과 같게", light: "밝게", dark: "어둡게", night: "밤", warm: "따뜻하게" },
+    themes: { system: "기기 설정대로", app: "화면과 같게", light: "밝게", dark: "어둡게", night: "밤", warm: "따뜻하게", owl: "올빼미 밤", "owl-light": "올빼미 낮" },
     design: "디자인",
     designs: { labdeck: "labdeck", raw: "Mac 그대로" },
     termTools: "터미널 아래 키 줄",

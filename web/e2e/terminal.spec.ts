@@ -450,6 +450,23 @@ for (const each of ["dom", "webgl"] as const) {
       await expect(terminal(page)).toHaveCSS("background-color", "rgb(16, 25, 48)");
     });
 
+    test("the owl themes colour the app and its terminal, one dark and one light", async ({ lab, signedIn: page }) => {
+      const root = page.locator("html");
+      for (const [name, id, app, ground] of [
+        ["올빼미 밤", "owl", "rgb(1, 22, 39)", "rgb(1, 22, 39)"],
+        ["올빼미 낮", "owl-light", "rgb(243, 239, 231)", "rgb(250, 246, 237)"],
+      ]) {
+        await page.goto(`${lab.url}/settings`);
+        await page.getByLabel("화면 테마").selectOption({ label: name });
+        await expect(root).toHaveAttribute("data-theme", id);
+        await expect(page.locator("body")).toHaveCSS("background-color", app);
+        await open(lab, page);
+        await expect(root).toHaveAttribute("data-term", id);
+        await expect(terminal(page)).toHaveCSS("background-color", ground);
+        await expect.poll(async () => colourAt(page, await blank(page))).toBe(ground);
+      }
+    });
+
     test("the raw design looks like the Mac's own tools and is remembered", async ({ lab, signedIn: page }) => {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.goto(`${lab.url}/settings`);

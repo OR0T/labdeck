@@ -53,7 +53,7 @@ const GROUNDS: [word: string, sgr: string][] = [
 ];
 
 for (const renderer of ["dom", "webgl"] as const)
-  for (const theme of ["light", "dark", "night", "warm"] as const)
+  for (const theme of ["light", "dark", "night", "warm", "owl", "owl-light"] as const)
     test(`${renderer}: text on a coloured ground can be read in the ${theme} theme`, async ({ lab, signedIn: page }) => {
       await page.addInitScript(
         ([renderer, theme]) => {
