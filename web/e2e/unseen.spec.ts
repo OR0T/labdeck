@@ -47,6 +47,8 @@ async function redrawn(lab: Lab, page: Page) {
     return count;
   });
   lab.tmux("send-keys", "-t", "main:0.0", "C-c");
+  // The prompt is back: what is typed before that is lost.
+  await expect.poll(() => lab.screen("main:0.0").trimEnd().split("\n").at(-1)).not.toMatch(/going on$|\^C$/);
   return changes;
 }
 

@@ -83,10 +83,13 @@ for (const layout of ["classic", "desktop"])
         await leave();
         await expect(settings).toBeVisible();
       }
-      const after = await held();
-      // Less than one of anything a round; the heap also holds what the test itself asked.
-      expect(after.nodes - before.nodes).toBeLessThan(ROUNDS);
-      expect(after.listeners - before.listeners).toBeLessThan(ROUNDS);
-      expect(after.heap - before.heap).toBeLessThan(ROUNDS * 200_000);
+      // Less than one of anything a round; the heap also holds what the test itself asked. What
+      // was closed last is let go a second or two after, so it is counted until it is.
+      await expect(async () => {
+        const after = await held();
+        expect(after.nodes - before.nodes).toBeLessThan(ROUNDS);
+        expect(after.listeners - before.listeners).toBeLessThan(ROUNDS);
+        expect(after.heap - before.heap).toBeLessThan(ROUNDS * 200_000);
+      }).toPass({ timeout: 10_000 });
     });
   }

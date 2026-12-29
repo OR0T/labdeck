@@ -515,6 +515,8 @@ test("a text being edited is there again after the browser ended the page, and i
   await expect(next.getByText("저장하지 않은 수정을 이어서 엽니다.")).toBeVisible();
   await next.keyboard.press("Control+s");
   await expect.poll(() => readFileSync(file, "utf8")).toBe("echo new\n");
+  // The file is written a moment before the page hears of it and lets the kept text go.
+  await expect(next.getByText("저장됨", { exact: true })).toBeVisible();
   await next.reload();
   await expect(next.getByText("echo new")).toBeVisible();
   await expect(next.locator("textarea")).toHaveCount(0);
