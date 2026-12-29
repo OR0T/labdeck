@@ -15,6 +15,19 @@ const rowsOf = async (scope: Scope) => (await view(scope)).rows;
 const shown = async (scope: Scope) => (await rowsOf(scope)).join("\n");
 const fontSize = async (scope: Scope) => (await view(scope)).fontSize;
 
+/** Take both readings from one frame after "seq 1 300" and the shell prompt.
+ * A redraw between two reads can leave an empty first row, which Number turns into zero. */
+async function sequenceWindow(scope: Scope) {
+  let lines: string[] = [];
+  await expect.poll(async () => {
+    lines = await rowsOf(scope);
+    const last = lines.length - 2;
+    return last > 0 && lines[last].trim() === "300" && lines[0].trim() === String(300 - last);
+  }, { message: "the visible sequence ends at 300 above the prompt" }).toBe(true);
+  const first = async () => Number((await rowsOf(scope))[0]?.trim() || NaN);
+  return { before: Number(lines[0].trim()), rows: lines.length, first };
+}
+
 /** Where on the page the last row that shows `text` is. */
 async function rowBox(scope: Scope, text: string) {
   const rows = await rowsOf(scope);
@@ -469,12 +482,9 @@ for (const each of ["dom", "webgl"] as const) {
       await term.locator(".xterm-screen").click();
       await page.keyboard.type("seq 1 300");
       await page.keyboard.press("Enter");
-      const first = async () => Number((await rowsOf(term))[0].trim());
-      // The command line has a 300 in it too: the last number stands alone in its line.
-      await expect.poll(() => shown(term)).toMatch(/^300\s*$/m);
-      const rows = Number(await term.getAttribute("data-rows"));
+      const { before, rows, first } = await sequenceWindow(term);
+      await expect(term).toHaveAttribute("data-rows", String(rows));
       const cell = (await term.locator(".xterm-screen").boundingBox())!.height / rows;
-      const before = await first();
       // The browser scales what a real wheel tells by the screen's density, so the turn is told here as the page hears it.
       const wheel = (deltaY: number) => term.locator(".xterm-screen").evaluate((screen, by) => void screen.dispatchEvent(new WheelEvent("wheel", { deltaY: by, bubbles: true, cancelable: true })), deltaY);
       // One turn of ten lines' height is ten lines.
@@ -574,12 +584,8 @@ for (const each of ["dom", "webgl"] as const) {
         await tile.locator(".xterm-screen").click();
         await page.keyboard.type("seq 1 300");
         await page.keyboard.press("Enter");
-        const first = async () => Number((await rowsOf(tile))[0].trim());
-        // The command line has a 300 in it too: the last number stands alone in its line.
-        await expect.poll(() => shown(tile)).toMatch(/^300\s*$/m);
-        const before = await first();
+        const { before, rows, first } = await sequenceWindow(tile);
         const box = (await tile.locator(".xterm-screen").boundingBox())!;
-        const rows = (await rowsOf(tile)).length;
         await tile.locator(".xterm-screen").evaluate((screen, by) => void screen.dispatchEvent(new WheelEvent("wheel", { deltaY: by, bubbles: true, cancelable: true })), (-10 * box.height) / rows);
         await expect.poll(first, { message: `pane ${pane}` }).toBe(before - 10);
         // A real wheel over the pane, wherever the keyboard is: it reaches this pane too.
