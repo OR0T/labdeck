@@ -307,7 +307,9 @@ function Talk({ pane, state, background, onOpenTerminal, target, box }: Props & 
   }
 
   function toEnd(el: HTMLElement) {
-    el.scrollTop = el.scrollHeight;
+    // Rows can be measured before the browser reports this scroll. Let the
+    // virtualizer keep the end in view instead of correcting the old offset.
+    virtualizer.scrollToEnd();
     end.current = { height: el.scrollHeight, view: el.clientHeight };
   }
 
