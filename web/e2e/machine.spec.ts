@@ -1,4 +1,6 @@
 import type { Page } from "@playwright/test";
+import { mkdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Lab } from "./fixtures";
 
 const KB_PER_GIB = 1024 * 1024;
@@ -411,4 +413,40 @@ test("without the sizes of the homes there is no such part", async ({ lab, signe
   await page.goto(`${lab.url}/machine`);
   await expect(section(page, "사용자")).toBeVisible();
   await expect(section(page, "홈 디렉토리")).toHaveCount(0);
+});
+
+test("shows how busy the disks are, what is read and written, and who does it", async ({ lab, signedIn: page }) => {
+  machine(lab);
+  const { dev } = statSync("/");
+  // As the system numbers it: twelve bits, of which the lower eight are in front of the first part.
+  const [major, minor] = [(dev >> 8) & 0xfff, (dev & 0xff) | ((dev >>> 12) & 0xfff00)];
+  mkdirSync(join(lab.procDir, "pressure"), { recursive: true });
+  lab.proc("pressure/io", "some avg10=25.00 avg60=1.00 avg300=0.10 total=5\n");
+  job(lab);
+  const began = Date.now();
+  // Two MB read and half a MB written in every second, for which the disk is busy a quarter of the time.
+  const go = () => {
+    const seconds = Math.round((Date.now() - began) / 10) / 100 + 1;
+    lab.proc("diskstats", `${major} ${minor} disk 1 0 ${Math.round(4096 * seconds)} 0 1 0 ${Math.round(1024 * seconds)} 0 0 ${Math.round(250 * seconds)} 0\n`);
+    lab.proc("500/io", `read_bytes: ${Math.round(1048576 * seconds)}\nwrite_bytes: 0\ncancelled_write_bytes: 0\n`);
+    lab.proc("uptime", `${(1000 + seconds).toFixed(2)} 1.00\n`);
+  };
+  go();
+  const going = setInterval(go, 100);
+  try {
+    await page.goto(`${lab.url}/machine`);
+    const io = section(page, "디스크 입출력");
+    await expect(io.getByTestId("meter-io-stall")).toContainText("25%");
+    const root = io.getByTestId("meter-io").first();
+    await expect(root).toContainText(/읽기 (1\.[5-9]|2\.\d) MB\/s · 쓰기 \d{3} KB\/s/);
+    await expect(root.getByRole("progressbar", { name: "/" })).toHaveAttribute("aria-valuenow", /^[123]\d$/);
+    await expect(root.getByTestId("history")).toBeVisible();
+    // No monitor here: the system tells of the user's own processes alone.
+    await expect(io.getByTestId("io-user")).toHaveCount(1);
+    await expect(io.getByTestId("io-user")).toContainText("MB/s");
+    await expect(page.getByTestId("job").first()).toContainText(/읽기 .*B\/s · 쓰기 0 B\/s/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    clearInterval(going);
+  }
 });

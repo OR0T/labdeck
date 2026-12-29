@@ -26,10 +26,22 @@ const HISTORY = 60;
 const RANK_EVERY_MS = 10_000;
 const LINE = { width: 120, height: 24 };
 
+/** Bytes a second. */
+interface Flow {
+  read: number;
+  write: number;
+}
+interface IoUser extends Flow {
+  name: string;
+  mine: boolean;
+}
 interface Past {
   cpu: (number | null)[];
   memory: (number | null)[];
   swap: (number | null)[];
+  stall: (number | null)[];
+  /** How busy each disk was, by its path. */
+  disks: Record<string, (number | null)[]>;
 }
 
 interface PaneRef {
@@ -61,6 +73,7 @@ interface Job {
   cpu: number;
   memory: number;
   gpu_memory: number;
+  io: Flow | null;
   processes: number;
   foreground: boolean;
   pane: PaneRef | null;
@@ -69,16 +82,21 @@ interface Sample {
   at: number;
   cpu: { cores: number; busy: number | null; load: [number, number, number] };
   memory: { total: number; available: number; swap_total: number; swap_free: number };
-  disks: { path: string; total: number; available: number }[];
+  disks: { path: string; total: number; available: number; io: (Flow & { busy: number }) | null }[];
   gpus: Gpu[];
   users: User[];
+  io_stall: number | null;
+  io_users: IoUser[];
   jobs: Job[];
 }
+
+const speed = (rate: number) => `${fileSize(rate)}/s`;
+const rates = (io: Flow) => t.ioRates(speed(io.read), speed(io.write));
 
 /** The latest sample, asked for again every second while the page can be seen, and how it went before. */
 function useSample() {
   const [sample, setSample] = useState<Sample | null>(null);
-  const [past, setPast] = useState<Past>({ cpu: [], memory: [], swap: [] });
+  const [past, setPast] = useState<Past>({ cpu: [], memory: [], swap: [], stall: [], disks: {} });
   const [error, setError] = useState("");
   const busy = useRef<number | null>(null);
   const seen = useSeen();
@@ -103,6 +121,8 @@ function useSample() {
               cpu: [...before.cpu, now.cpu.busy].slice(-HISTORY),
               memory: [...before.memory, used(now.memory.total, now.memory.available)].slice(-HISTORY),
               swap: [...before.swap, used(now.memory.swap_total, now.memory.swap_free)].slice(-HISTORY),
+              stall: [...before.stall, now.io_stall].slice(-HISTORY),
+              disks: Object.fromEntries(now.disks.flatMap((disk) => (disk.io ? [[disk.path, [...(before.disks[disk.path] ?? []), disk.io.busy].slice(-HISTORY)]] : []))),
             }));
             setError("");
           },
@@ -172,6 +192,7 @@ export default function Machine() {
   const host = useContext(HostContext);
   const { sample, past, error } = useSample();
   const order = useRef<{ names: string[]; at: number }>({ names: [], at: 0 });
+  const ioOrder = useRef<string[]>([]);
   const [watching, setWatching] = useState(() => watched().map((job) => job.id));
 
   function toggle(job: Job) {
@@ -185,6 +206,10 @@ export default function Machine() {
   const settle = Date.now() - order.current.at >= RANK_EVERY_MS;
   order.current = { names: ranked(order.current.names, names, settle), at: settle ? Date.now() : order.current.at };
   const users = order.current.names.flatMap((name) => sample?.users.find((user) => user.name === name) ?? []);
+  ioOrder.current = ranked(ioOrder.current, sample?.io_users.map((user) => user.name) ?? [], settle);
+  const ioUsers = ioOrder.current.flatMap((name) => sample?.io_users.find((user) => user.name === name) ?? []);
+  const ioTotal = (sample?.io_users ?? []).reduce((sum, user) => ({ read: sum.read + user.read, write: sum.write + user.write }), { read: 0, write: 0 });
+  const ioDisks = sample?.disks.filter((disk) => disk.io) ?? [];
   const tools = useUsage();
   const gpuTotal = sample?.gpus.reduce((sum, gpu) => sum + gpu.memory_total, 0) ?? 0;
   return (
@@ -223,6 +248,32 @@ export default function Machine() {
                 ))}
               </div>
             </section>
+
+            {(ioDisks.length > 0 || ioUsers.length > 0) && (
+              <section aria-label={t.io}>
+                <p className="group-label">{t.io}</p>
+                <div className="group">
+                  {sample.io_stall !== null && <Meter id="io-stall" label={t.ioStall} share={sample.io_stall} detail={t.ioStallDetail} history={past.stall} />}
+                  {ioDisks.map((disk) => (
+                    <Meter key={disk.path} id="io" label={disk.path} share={disk.io!.busy} detail={rates(disk.io!)} history={past.disks[disk.path]} />
+                  ))}
+                  {ioUsers.length > 0 && (
+                    <div className="user-row io head">
+                      <span>{t.user}</span>
+                      <span>{t.ioRead}</span>
+                      <span>{t.ioWrite}</span>
+                    </div>
+                  )}
+                  {ioUsers.map((user) => (
+                    <div className={user.mine ? "user-row io mine" : "user-row io"} data-testid="io-user" key={user.name}>
+                      <span className="ellipsis">{user.name}</span>
+                      <Part label={t.ioRead} share={ioTotal.read > 0 ? user.read / ioTotal.read : 0} text={user.read > 0 ? speed(user.read) : "–"} />
+                      <Part label={t.ioWrite} share={ioTotal.write > 0 ? user.write / ioTotal.write : 0} text={user.write > 0 ? speed(user.write) : "–"} />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {tools.length > 0 && (
               <section aria-label={t.usage}>
@@ -322,7 +373,8 @@ export default function Machine() {
                       <span className="job-command ellipsis">{job.command}</span>
                       <span className="job-meta">
                         {job.pane ? job.pane.session : t.outside} · CPU {cores(job.cpu)} · {fileSize(job.memory)}
-                        {job.gpu_memory > 0 && ` · GPU ${fileSize(job.gpu_memory)}`} · {lasted(now - job.started)}
+                        {job.gpu_memory > 0 && ` · GPU ${fileSize(job.gpu_memory)}`}
+                        {job.io && job.io.read + job.io.write > 0 && ` · ${rates(job.io)}`} · {lasted(now - job.started)}
                         {job.processes > 1 && ` · ${t.processes(job.processes)}`}
                       </span>
                     </>

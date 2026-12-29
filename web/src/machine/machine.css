@@ -133,6 +133,9 @@
   font-size: 13px;
   font-weight: 500;
 }
+.user-row.io {
+  grid-template-columns: minmax(0, 1fr) 92px 92px;
+}
 .home-row {
   padding: 5px 12px;
   font-size: 13px;
