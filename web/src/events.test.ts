@@ -86,6 +86,40 @@ describe("EventsClient", () => {
     expect(changed).toHaveBeenCalledTimes(3);
   });
 
+  it("keeps old listings read-only until the replacement socket supplies its own snapshot", () => {
+    const client = new EventsClient(() => new FakeSocket());
+    const listener = vi.fn();
+    client.onConversation("%1", listener);
+    client.start();
+    const old = latest();
+    old.accept();
+    const listing = { type: "tmux", snapshot: { sessions: [] } };
+    expect(client.getState().snapshotSignal).toBeNull();
+    old.receive(listing);
+    const first = client.getState().snapshotSignal!;
+    old.receive(listing);
+    expect(client.getState().snapshotSignal).toBe(first);
+    vi.setSystemTime(Date.now() + 60_000);
+    client.wake();
+    expect(first.aborted).toBe(true);
+    expect(client.getState().snapshot).toEqual(listing.snapshot);
+    old.accept();
+    expect(client.getState().connected).toBe(false);
+    latest().accept();
+    old.receive(listing);
+    old.receive({ type: "conversation", pane: "%1", items: [] });
+    latest().receive({ type: "pong" });
+    latest().receive({ type: "tmux", snapshot: {} });
+    expect(listener).not.toHaveBeenCalled();
+    expect(client.getState().snapshotSignal).toBeNull();
+    latest().receive(listing);
+    const fresh = client.getState().snapshotSignal!;
+    expect(fresh).not.toBe(first);
+    expect(fresh.aborted).toBe(false);
+    client.stop();
+    expect(fresh.aborted).toBe(true);
+  });
+
   it("delivers conversation items to listeners of that pane only", () => {
     const client = new EventsClient(() => new FakeSocket());
     const mine = vi.fn();

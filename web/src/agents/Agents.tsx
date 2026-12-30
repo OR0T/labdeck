@@ -7,7 +7,7 @@ import { useSeen } from "../shell/seen";
 import { strings } from "../strings";
 import { ago } from "../time";
 import { Tool } from "../ui/Tool";
-import { around, GROUPS, groupOf, ordered, type AgentSession, type Group, type Now, type Step, type Subagent } from "./view";
+import { around, GROUPS, groupOf, ordered, sameSession, type AgentSession, type Group, type Now, type Step, type Subagent } from "./view";
 import "../screens/screens.css";
 import "./agents.css";
 
@@ -193,7 +193,12 @@ export default function Agents() {
   const { snapshot } = useEvents();
   const [only, setOnly] = useState<Group | "all">("all");
   const count = (group: Group | "all") => (group === "all" ? sessions?.length : sessions?.filter((session) => groupOf(session) === group).length) ?? 0;
-  const places = new Map(agentPlaces(snapshot?.sessions ?? []).map((place) => [place.pane.id, sessionPath(place.session.name, place.window.id, place.pane.id)]));
+  const places = new Map(agentPlaces(snapshot?.sessions ?? []).map((place) => [place.pane.id, place]));
+  function destination(session: AgentSession) {
+    const place = session.pane && places.get(session.pane);
+    if (!place || !sameSession(session, place.agent)) return null;
+    return sessionPath(place.session.name, place.window.id, place.pane.id);
+  }
   const shown = sessions?.filter((session) => only === "all" || groupOf(session) === only);
   return (
     <Tool
@@ -217,7 +222,7 @@ export default function Agents() {
       )}
       {shown?.length === 0 && <p className="empty-note">{only === "all" ? t.none : t.noneHere}</p>}
       {shown?.map((session) => (
-        <Card key={`${session.kind ?? "claude"}.${session.id}`} session={session} to={(session.pane && places.get(session.pane)) || null} />
+        <Card key={`${session.kind ?? "claude"}.${session.id}`} session={session} to={destination(session)} />
       ))}
     </Tool>
   );

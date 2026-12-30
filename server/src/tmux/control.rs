@@ -979,6 +979,22 @@ fn stat_matches_foreground(stat: &[u8], tty_nr: i32, command: &str) -> bool {
         return false;
     }
     let Ok(rest) = std::str::from_utf8(&stat[close + 1..]) else { return false };
+    in_foreground(rest, tty_nr)
+}
+
+/// The CLI can be a child of a wrapper in the same job. Verify the foreground
+/// group and terminal, without assuming the group leader is the CLI itself.
+#[cfg(target_os = "linux")]
+pub(crate) fn foreground_start(proc_dir: &Path, pid: u32, tty: &Path) -> Option<u64> {
+    let tty_nr = tty_device(tty)?;
+    let stat = std::fs::read_to_string(proc_dir.join(pid.to_string()).join("stat")).ok()?;
+    let rest = stat.rsplit_once(')')?.1;
+    if !in_foreground(rest, tty_nr) { return None; }
+    rest.split_ascii_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+fn in_foreground(rest: &str, tty_nr: i32) -> bool {
     let mut fields = rest.split_ascii_whitespace();
     let Some(state) = fields.next() else { return false };
     if matches!(state, "Z" | "X" | "T" | "t") {

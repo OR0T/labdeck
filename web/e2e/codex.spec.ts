@@ -5,8 +5,11 @@ import { append, expect, test, type Lab } from "./fixtures";
 function codex(lab: Lab, prompt: string) {
   // A synthetic terminal and process table. No Codex login or model required.
   const exe = join(lab.dir, "codex");
-  copyFileSync("/bin/cat", exe);
-  lab.tmux("respawn-pane", "-k", "-t", "main:0.0", `printf '%b' '${prompt}'; exec ${exe}`);
+  // A multicall /bin/cat exits when invoked under the name "codex".
+  // Keep the named process alive and treat both the prompt and input as data.
+  copyFileSync("/bin/sh", exe);
+  lab.tmux("respawn-pane", "-k", "-t", "main:0.0", exe, "-c",
+    'printf "%b" "$1"; while IFS= read -r row; do printf "%s\n" "$row"; done', "codex", prompt);
   const pid = lab.tmux("display-message", "-p", "-t", "main:0.0", "#{pane_pid}");
   const dir = join(lab.procDir, pid);
   mkdirSync(join(dir, "fd"), { recursive: true });
@@ -45,6 +48,63 @@ test("Codex shows the right thread, updates live and isolates a draft on resume"
   await expect(page.getByText("새 대화입니다", { exact: true })).toBeVisible();
   await expect(box).toHaveValue("");
   await expect(page.getByText("원격 실험 확인")).toHaveCount(0);
+});
+
+test("each /new keeps pending text separate until explicitly restored to an empty thread", async ({ lab, signedIn: page }) => {
+  const attach = codex(lab, "› ");
+  const sends: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/message")) sends.push(request.url());
+  });
+  await page.goto(`${lab.url}/s/main`);
+  const box = page.getByLabel("메시지", { exact: true });
+  const recover = page.getByRole("button", { name: "이전 Codex 초안 불러오기" });
+  for (const id of ["one", "two", "three"]) {
+    // With no open rollout, the same CLI reports the same pending id each time.
+    await expect(page.getByText(/Codex에 첫 메시지를/)).toBeVisible();
+    await expect(box).toHaveValue("");
+    await box.fill(`초안 ${id}`);
+    const thread = attach(id, `대화 ${id}`);
+    await expect(page.getByText(`대화 ${id}`, { exact: true })).toBeVisible();
+    await expect(box).toHaveValue("");
+    await expect(recover).toBeVisible();
+    await box.fill("현재 글");
+    await expect(recover).toHaveCount(0);
+    await box.clear();
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await recover.click();
+    await expect(box).toHaveValue("");
+    page.once("dialog", (dialog) => dialog.accept());
+    await recover.click();
+    await expect(box).toHaveValue(`초안 ${id}`);
+    if (id === "two") {
+      await page.reload();
+      await expect(box).toHaveValue("초안 two");
+    }
+    thread.unlink();
+  }
+  expect(sends).toEqual([]);
+});
+
+test("a first /model opens the terminal and returning to chat does not replay it", async ({ lab, signedIn: page }) => {
+  codex(lab, "› ");
+  const sends: string[] = [];
+  await page.route("**/message", (route) => {
+    sends.push(route.request().postDataJSON().text);
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`${lab.url}/s/main`);
+  const box = page.getByLabel("메시지", { exact: true });
+  await box.fill("/model");
+  const send = page.getByRole("button", { name: "보내기" });
+  await send.click();
+  await expect(page).toHaveURL(/view=term/);
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  await page.getByRole("button", { name: "대화", exact: true }).click();
+  await expect(box).toHaveValue("");
+  await box.fill("다음 질문");
+  await expect(send).toBeEnabled();
+  expect(sends).toEqual(["/model"]);
 });
 
 test("Codex shows the exact command and rejects a stale approval", async ({ lab, signedIn: page }) => {

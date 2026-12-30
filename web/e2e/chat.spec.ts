@@ -118,6 +118,25 @@ test("a message on its way is kept through a reload", async ({ lab, signedIn: pa
   await expect(bubbles(page).filter({ hasText: "가는 중인 글" })).toHaveCount(1);
 });
 
+test("a new tab cannot recover a POST that its opener is still sending", async ({ lab, signedIn: page }) => {
+  idle(lab);
+  await open(lab, page);
+  const held = await hold(page);
+  await say_(page, "첫 탭에서 보내는 글");
+  await expect.poll(() => held.length).toBe(1);
+  const opened = page.waitForEvent("popup");
+  await page.evaluate(() => { window.open(location.href, "_blank"); });
+  const second = await opened;
+  await expect(second.getByText("답변 0 입니다.")).toBeVisible();
+  await expect(sending(second)).toHaveCount(0);
+  await expect(box(second)).toHaveValue("");
+  await second.close();
+  await expect(sending(page)).toHaveText("첫 탭에서 보내는 글 보내는 중");
+  await refuse(held[0]);
+  await expect(box(page)).toHaveValue("첫 탭에서 보내는 글");
+  expect(held).toHaveLength(1);
+});
+
 test("what writes nothing does not stay for ever", async ({ lab, signedIn: page }) => {
   await page.clock.install();
   idle(lab);

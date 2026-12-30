@@ -31,8 +31,34 @@ test("a menu that just took the place of another takes no tap at once", async ()
   expect(yes.disabled).toBe(true);
   fireEvent.click(yes);
   expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith("/api/panes/%251/menu", { title: question.title, context: question.context, number: 1, label: "A" });
   await act(() => vi.advanceTimersByTimeAsync(400));
   expect(yes.disabled).toBe(false);
+});
+
+test("Codex waits again when only an earlier choice changes and posts all the choices shown", async () => {
+  vi.useFakeTimers();
+  const target = { kind: "codex", session_id: "thread" } as const;
+  const changed = { ...permission, choices: [choice(1, "Yes, always"), choice(2, "No")] };
+  const get = vi.spyOn(api, "get").mockResolvedValue({ menu: permission });
+  const post = vi.spyOn(api, "post").mockResolvedValue({ menu: changed });
+  render(<MenuSheet pane="%1" target={target} onOpenTerminal={() => {}} />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  const no = screen.getByRole("button", { name: "No" });
+  expect(no).toBeEnabled();
+  get.mockResolvedValue({ menu: changed });
+  await act(() => vi.advanceTimersByTimeAsync(1600));
+  expect(screen.getByRole("button", { name: "Yes, always" })).toBeDisabled();
+  expect(no).toBeDisabled();
+  fireEvent.click(no);
+  expect(post).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  await act(async () => fireEvent.click(no));
+  const snapshot = { ...target, title: changed.title, context: changed.context, choices: changed.choices };
+  expect(post).toHaveBeenCalledWith("/api/panes/%251/menu", { ...snapshot, number: 2, label: "No" });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "닫기 (취소)" })));
+  expect(post).toHaveBeenLastCalledWith("/api/panes/%251/menu", { ...snapshot, close: true });
 });
 
 test("closing is not offered while the field holds a text", async () => {

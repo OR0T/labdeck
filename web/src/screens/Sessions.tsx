@@ -14,15 +14,18 @@ import "./screens.css";
 
 const t = strings.sessions;
 
-export function waitingAgent(session: Session) {
-  for (const window of session.windows) for (const pane of window.panes) if (isWaiting(pane.agent)) return pane.agent;
+function waitingPlace(session: Session) {
+  for (const window of session.windows) for (const pane of window.panes) if (isWaiting(pane.agent)) return { window, pane };
   return null;
 }
 
+export function waitingAgent(session: Session) {
+  return waitingPlace(session)?.pane.agent ?? null;
+}
+
 /** Which agent a session's row shows: one waiting first, else the one in the pane last looked at, else the latest. */
-export function sessionAgent(session: Session): Agent | null {
-  const waiting = waitingAgent(session);
-  if (waiting) return waiting;
+export function sessionAgent(session: Session, waiting = waitingPlace(session)): Agent | null {
+  if (waiting) return waiting.pane.agent;
   const active = session.windows.find((w) => w.active)?.panes.find((p) => p.active)?.agent;
   if (active) return active;
   let latest: Agent | null = null;
@@ -31,9 +34,11 @@ export function sessionAgent(session: Session): Agent | null {
 }
 
 export function SessionRow({ session }: { session: Session }) {
-  const agent = sessionAgent(session);
+  const waiting = waitingPlace(session);
+  const agent = sessionAgent(session, waiting);
+  const to = sessionPath(session.name, waiting?.window.id, waiting?.pane.id);
   return (
-    <Link className={agent ? "dense-row with-agent" : "dense-row"} data-testid="session-row" to={sessionPath(session.name)}>
+    <Link className={agent ? "dense-row with-agent" : "dense-row"} data-testid="session-row" to={to}>
       <span className="row-top">
         <span className="name ellipsis">{session.name}</span>
         <WaitingDot agent={agent} />

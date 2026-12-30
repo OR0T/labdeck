@@ -1,5 +1,13 @@
 // What the agents screen makes of the sessions the server lists.
-import type { AgentKind } from "../api";
+import type { Agent, AgentKind } from "../api";
+
+/** The overview and tmux refresh independently. Even the same pane can be on a new conversation. */
+export function sameSession(session: AgentSession, agent: Pick<Agent, "kind" | "session_id">): boolean {
+  if ((session.kind ?? "claude") !== agent.kind) return false;
+  // Only pre-Codex snapshots lacked session IDs.
+  if (agent.session_id === undefined) return session.kind === undefined && agent.kind === "claude";
+  return session.id === agent.session_id;
+}
 
 export interface Step {
   title: string;
