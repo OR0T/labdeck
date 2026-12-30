@@ -398,7 +398,7 @@ pub fn empty_input(styled: &str, position: &str) -> bool {
     }
 }
 
-/// Never submit an intervening edit, an unabsorbed paste or a collapsed preview.
+/// Called only after checking an empty composer and pasting once into the same agent.
 pub fn pasted_input(styled: &str, position: &str, text: &str) -> bool {
     let Some((col, row)) = cursor(position) else { return false };
     let Some((screen, _)) = input_style(styled, row) else { return false };
@@ -407,12 +407,68 @@ pub fn pasted_input(styled: &str, position: &str, text: &str) -> bool {
     let Some(start) = visible.iter().rposition(|line| input_prompt(line)) else { return false };
     let first = visible[start].trim_start_matches(' ');
     let indent = visible[start].len() - first.len();
-    let Some(mut last) = first.strip_prefix("› ") else { return false };
+    let Some(last) = first.strip_prefix("› ") else { return false };
+    if !ends_here(&screen, styled, row) { return false; }
+    // Codex collapses a large paste into a single element. Its count is
+    // Unicode scalar values, not UTF-8 bytes. No other text may accompany it.
+    if start == row && last.starts_with("[Pasted Content ") {
+        let count = text.chars().count();
+        if count > 1_000 && last == format!("[Pasted Content {count} chars]") {
+            return col == indent + 2 + last.len() && composer(&screen);
+        }
+    }
     let padding = " ".repeat(indent + 2);
+    let rest = &visible[start + 1..];
+    if matches_paste(last, rest, &padding, col, text, false) {
+        return composer(&screen) || holds(&screen, text);
+    }
+
+    // Codex redraws › on the first *visible* row of a scrolled editor.
+    // Require its full frame, a cursor on the last row and all visible text,
+    // never just the last line. At full pane height it can omit the dim ↑.
+    if start == 0 || rest.len() < 2 || row + 2 != lines.len() || text.chars().count() > 1_000 {
+        return false;
+    }
+    let rule = lines[row + 1];
+    if !rule.starts_with("──") || !rule.chars().all(|c| c == '─') || lines[start - 1] != rule {
+        return false;
+    }
+    let top = if styled.lines().nth(start).is_some_and(|s| s.trim_end_matches("\x1b[0m").ends_with("\x1b[2m↑")) {
+        last.strip_suffix('↑').unwrap_or(last).trim_end_matches(' ')
+    } else if start == 1 {
+        last
+    } else {
+        return false;
+    };
+    // A clipped first row can start at a hard break or inside a long wrapped
+    // line. Do not accept a fragment cut from the middle of a short line.
+    let width = rule.chars().count();
+    let mut cells = 0;
+    for (at, c) in text.char_indices() {
+        // Two cells at the right edge are reserved for the scroll indicator.
+        if at > 0 && (cells == 0 || cells + padding.len() + 2 >= width)
+            && matches_paste(top, rest, &padding, col, &text[at..], true)
+        {
+            return true;
+        }
+        cells = if c == '\n' { 0 } else { cells + cell_width(c).unwrap_or(1) };
+    }
+    false
+}
+
+fn cell_width(c: char) -> Option<usize> {
+    match c {
+        ' '..='~' | '›' => Some(1),
+        '가'..='힣' => Some(2),
+        _ => None,
+    }
+}
+
+fn matches_paste<'a>(mut last: &'a str, rest: &[&'a str], padding: &str, col: usize, text: &str, clipped: bool) -> bool {
     let Some(mut remaining) = text.strip_prefix(last) else { return false };
     let mut hidden_space = false;
-    for &line in &visible[start + 1..] {
-        let Some(part) = line.strip_prefix(&padding).or_else(|| line.is_empty().then_some("")) else { return false };
+    for &line in rest {
+        let Some(part) = line.strip_prefix(padding).or_else(|| line.is_empty().then_some("")) else { return false };
         // A word wrap may hide a single separating space. Never trim the
         // message, indentation after a real newline, or an empty row.
         let rest = if let Some(rest) = remaining.strip_prefix('\n') {
@@ -431,22 +487,13 @@ pub fn pasted_input(styled: &str, position: &str, text: &str) -> bool {
         last = part;
         remaining = rest;
     }
-    // When inferring a missing space, also require an exact end column.
+    // For clipped or word-wrapped input, require an exact end column.
     // Do not guess the width of combining marks or emoji.
-    let at_end = if hidden_space {
-        let end = last.chars().try_fold(padding.len(), |x, c| match c {
-            ' '..='~' | '›' => Some(x + 1),
-            '가'..='힣' => Some(x + 2),
-            _ => None,
-        });
-        end == Some(col)
-    } else if last.is_ascii() {
-        col == padding.len() + last.len()
-    } else {
-        col > padding.len()
+    let at_end = match last.chars().try_fold(padding.len(), |x, c| Some(x + cell_width(c)?)) {
+        Some(end) => col == end,
+        None => !clipped && !hidden_space && col > padding.len(),
     };
-    at_end && remaining.is_empty() && ends_here(&screen, styled, row)
-        && (composer(&screen) || holds(&screen, text))
+    at_end && remaining.is_empty()
 }
 
 /// Only paste into a visible composer. A permission, login, picker or unseen
@@ -745,12 +792,51 @@ mod tests {
         assert!(pasted_input("› first\n  second\n──", "8 1", "first\nsecond"));
         assert!(pasted_input("› wrap\n  ped\n──", "5 1", "wrapped"));
         assert!(!pasted_input("› web", "2 0", "web"));
+        assert!(!pasted_input("› 한글", "4 0", "한글"));
         assert!(!pasted_input("› web\n\n──", "2 1", "web"));
         for changed in [
             "› ", "› web and mine", "› my web", "› web\n  mine", "› web\n\n  another line",
             "› [Pasted Content 1000 chars]", "› web\nPress enter to confirm or esc to cancel",
         ] {
             assert!(!pasted_input(changed, "5 0", "web"), "{changed}");
+        }
+    }
+
+    #[test]
+    fn collapsed_pastes_require_the_exact_character_count_and_cursor() {
+        let text = "한글abc".repeat(200) + "끝";
+        let summary = "[Pasted Content 1001 chars]";
+        let screen = format!("› \x1b[38;5;6m{summary}\x1b[39m\n──\n  gpt-5 · ~");
+        assert!(pasted_input(&screen, "29 0", &text));
+        assert!(!pasted_input(&screen, "28 0", &text));
+        assert!(!pasted_input(&screen, "29 0", &(text.clone() + "a")));
+        assert!(!pasted_input("› [Pasted Content 1000 chars]", "29 0", &"한".repeat(1000)));
+        for changed in [
+            format!("› {summary}x"), format!("› x{summary}"), format!("› {summary}\n  draft"),
+            format!("› {summary}\n\nPress enter to confirm or esc to cancel"),
+        ] {
+            assert!(!pasted_input(&changed, "29 0", &text));
+        }
+    }
+
+    #[test]
+    fn a_scrolled_paste_needs_the_whole_visible_tail_and_editor_frame() {
+        let text = "hidden\n항목 40\n  indented\n\n항목 42";
+        let rule = "─".repeat(24);
+        let pane = format!("{rule}\n› 항목 40\n    indented\n\n  항목 42\n{rule}");
+        assert!(pasted_input(&pane, "9 4", text));
+        let scrolled = format!("history\n{}", pane.replace("40", "40              \x1b[2m↑"));
+        assert!(pasted_input(&scrolled, "9 5", text));
+        assert!(!pasted_input(&scrolled, "8 5", text));
+        assert!(!pasted_input(&scrolled, "9 5", "0123456789항목 40\n  indented\n\n항목 42"));
+        assert!(!pasted_input(&scrolled, "9 5", "hidden\nextra 항목 40\n  indented\n\n항목 42"));
+        for changed in [
+            format!("history\n{pane}"), scrolled.replace("\x1b[2m", ""),
+            scrolled.replace("40", "41"), scrolled.replace("    indented", "  indented"),
+            scrolled.replace("\n\n", "\n  draft\n"), scrolled.replace('─', "-"),
+            format!("{scrolled}\nPress enter to confirm or esc to cancel"),
+        ] {
+            assert!(!pasted_input(&changed, "9 5", text), "{changed}");
         }
     }
 

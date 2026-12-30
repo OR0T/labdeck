@@ -5,7 +5,7 @@ mod common;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use axum::{extract::State, http::header, routing::post, Router};
@@ -13,10 +13,16 @@ use common::{spawn_app_with, tmux::TestTmux};
 use labdeck::claude::codex::empty_input;
 use serde_json::{json, Value};
 
-const TURNS: [(&str, &str); 2] = [
-    ("Check the first sample", "Mocked answer one"),
-    ("두 번째 표본도 확인해 줘", "Mocked answer two"),
-];
+static TURNS: LazyLock<Vec<(String, &'static str)>> = LazyLock::new(|| vec![
+    ("Check the first sample".into(), "Mocked answer one"),
+    ("두 번째 표본도 확인해 줘".into(), "Mocked answer two"),
+    // One over Codex's collapse boundary, counting characters instead of bytes.
+    ("한글abc".repeat(200) + "끝", "Mocked answer three"),
+    // Below that boundary, but too many lines for our 28-row pane.
+    ((1..=55).map(|n| format!("항목 {n:02}")).collect::<Vec<_>>().join("\n"), "Mocked answer four"),
+    // Exactly at the threshold, wide glyphs wrap even without line breaks.
+    ("가나다라마바사아자차".repeat(100), "Mocked answer five"),
+]);
 
 // The CLI may also request a title. Count only messages that reach the conversation.
 async fn responses(State(turn): State<Arc<AtomicUsize>>) -> ([(header::HeaderName, &'static str); 1], String) {
@@ -42,7 +48,7 @@ async fn get(client: &reqwest::Client, url: &str) -> Value {
 
 #[tokio::test]
 #[ignore = "requires LABDECK_TEST_CODEX pointing to an installed Linux Codex CLI"]
-async fn real_cli_handles_two_turns_through_labdeck() {
+async fn real_cli_handles_drafts_long_pastes_and_scrolled_input_through_labdeck() {
     let cli = PathBuf::from(std::env::var_os("LABDECK_TEST_CODEX").expect("explicit LABDECK_TEST_CODEX is required"));
     assert!(cli.is_absolute() && cli.is_file());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -88,7 +94,7 @@ enabled = false
     let capture = || tmux.run(&[
         "display-message", "-p", "-t", &pane, "#{cursor_x} #{cursor_y}", ";", "capture-pane", "-pe", "-t", &pane,
     ]);
-    for (n, &(prompt, answer)) in TURNS.iter().enumerate() {
+    for (n, (prompt, answer)) in TURNS.iter().enumerate() {
         let began = Instant::now();
         let (agent, home_column) = loop {
             let snapshot = get(&client, &app.url("/api/tmux")).await;
@@ -146,7 +152,7 @@ enabled = false
             let items = conversation["items"].as_array().unwrap();
             let count = |role: &str, text: &str| items.iter().filter(|item| item["kind"] == role && item["text"] == text).count();
             if count("assistant", answer) > 0 {
-                for &(question, reply) in &TURNS[..=n] {
+                for (question, reply) in &TURNS[..=n] {
                     assert_eq!(count("user", question), 1, "{conversation}");
                     assert_eq!(count("assistant", reply), 1, "{conversation}");
                 }
