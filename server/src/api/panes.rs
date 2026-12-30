@@ -224,7 +224,12 @@ async fn submit(state: &AppState, pane: &PaneId, body: &Message) -> Result<(), A
     let _one = state.answering.take(pane.as_str()).await;
     // Checked again right here: what the app last saw may be seconds old, and text pasted
     // into a menu or a bare shell would be taken as an answer or a command.
+    let input = state.answering.input_count(pane.as_str());
     let original = typeable(state, pane, &body.target).await?;
+    let edited = || original.kind() == "codex" && state.answering.input_count(pane.as_str()) != input;
+    if edited() {
+        return Err(ApiError::conflict("needs_terminal", "터미널에서 입력 중입니다. 입력칸을 확인해 주세요."));
+    }
     ops::paste(&state.tmux, pane, &body.text).await.map_err(tmux_error)?;
     // Claude Code takes a moment to absorb a paste; an Enter sent with it can be swallowed.
     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -236,7 +241,7 @@ async fn submit(state: &AppState, pane: &PaneId, body: &Message) -> Result<(), A
         let current = agent(state, pane).await?;
         same_process(&original, &current) && !current.state.needs_terminal() && !asks(state, pane).await?
     };
-    if !ready {
+    if !ready || edited() {
         return Err(ApiError::conflict("needs_terminal", "보내는 사이에 화면이 바뀌어 중단했습니다. 글이 터미널의 입력칸에 남아 있을 수 있습니다."));
     }
     ops::send_key(&state.tmux, pane, "Enter").await.map_err(tmux_error)

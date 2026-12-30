@@ -5,8 +5,11 @@ import { append, expect, test, type Lab } from "./fixtures";
 function codex(lab: Lab, prompt: string) {
   // A synthetic terminal and process table. No Codex login or model required.
   const exe = join(lab.dir, "codex");
-  copyFileSync("/bin/cat", exe);
-  lab.tmux("respawn-pane", "-k", "-t", "main:0.0", `printf '%b' '${prompt}'; exec ${exe}`);
+  // A multicall /bin/cat exits when invoked under the name "codex".
+  // Keep the named process alive and treat both the prompt and input as data.
+  copyFileSync("/bin/sh", exe);
+  lab.tmux("respawn-pane", "-k", "-t", "main:0.0", exe, "-c",
+    'printf "%b" "$1"; while IFS= read -r row; do printf "%s\n" "$row"; done', "codex", prompt);
   const pid = lab.tmux("display-message", "-p", "-t", "main:0.0", "#{pane_pid}");
   const dir = join(lab.procDir, pid);
   mkdirSync(join(dir, "fd"), { recursive: true });

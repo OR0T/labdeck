@@ -16,17 +16,41 @@ use crate::{api, assets, events, guard, packed, term};
 
 /// One message or answer at a time in each pane. Another pane's does not wait for it.
 #[derive(Default)]
-pub struct Turns(std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
+pub struct Turns(std::sync::Mutex<std::collections::HashMap<String, Queue>>);
+
+#[derive(Default)]
+struct Queue {
+    gate: Arc<tokio::sync::Mutex<()>>,
+    input: u64,
+}
+
+// A PaneId is '%' and digits. tmux treats %01 and %1 as the same pane.
+fn pane_key(pane: &str) -> &str {
+    pane.strip_prefix('%').unwrap_or(pane).trim_start_matches('0')
+}
 
 impl Turns {
+    // Direct terminal input is never held up by a paste. Let the sender know
+    // the editor may have changed, even if a collapsed paste still looks right.
+    pub(crate) fn typed(&self, pane: &str) {
+        let mut turns = self.0.lock().unwrap_or_else(|broken| broken.into_inner());
+        if let Some(turn) = turns.get_mut(pane_key(pane)) {
+            turn.input = turn.input.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn input_count(&self, pane: &str) -> u64 {
+        let turns = self.0.lock().unwrap_or_else(|broken| broken.into_inner());
+        turns.get(pane_key(pane)).map_or(0, |turn| turn.input)
+    }
+
     pub async fn take(&self, pane: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        // A PaneId is '%' and digits. tmux treats %01 and %1 as the same pane.
-        let pane = pane.strip_prefix('%').unwrap_or(pane).trim_start_matches('0');
+        let pane = pane_key(pane);
         let turn = {
             let mut turns = self.0.lock().unwrap_or_else(|broken| broken.into_inner());
             // Those nobody holds or waits for.
-            turns.retain(|_, turn| Arc::strong_count(turn) > 1);
-            turns.entry(pane.to_owned()).or_default().clone()
+            turns.retain(|_, turn| Arc::strong_count(&turn.gate) > 1);
+            turns.entry(pane.to_owned()).or_default().gate.clone()
         };
         turn.lock_owned().await
     }
@@ -191,6 +215,9 @@ mod turns {
     async fn only_the_same_pane_waits() {
         let turns = Turns::default();
         let held = turns.take("%1").await;
+        turns.typed("%01");
+        assert_eq!(turns.input_count("%1"), 1);
+        assert_eq!(turns.input_count("%2"), 0);
         let _other = tokio::time::timeout(Duration::from_secs(1), turns.take("%2")).await.expect("another pane goes on");
         assert!(tokio::time::timeout(Duration::from_millis(50), turns.take("%1")).await.is_err());
         assert!(tokio::time::timeout(Duration::from_millis(50), turns.take("%01")).await.is_err());

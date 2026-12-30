@@ -541,6 +541,9 @@ async fn serve(state: AppState, mut socket: WebSocket, params: Params, device: i
                         if let Some(owner) = &owner {
                             owner.typed(&bytes);
                         }
+                        if !bytes.is_empty() {
+                            state.answering.typed(pane.as_str());
+                        }
                         control.input(&pane, &bytes);
                     }
                     Some(Ok(Message::Text(text))) => {

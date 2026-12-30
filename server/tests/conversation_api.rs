@@ -110,12 +110,15 @@ async fn locate_falls_back_to_newest_transcript_in_cwd_slug() {
     let w = world().await;
     let work = tempfile::tempdir().unwrap();
     let program = work.path().join("claude");
-    std::fs::copy("/bin/cat", &program).unwrap();
-    // `exec`, so the pane is the program whichever shell tmux starts it with: dash stays in front
-    // of a command it was given, and the pane would be called by the shell's name.
-    w.tmux.run(&["new-window", "-d", "-t", "base:", "-n", "f", "-c", work.path().to_str().unwrap(), &format!("exec {}", program.display())]);
+    // A multicall cat exits under an unfamiliar name. Start the named process
+    // directly and read input as data, without executing it as shell commands.
+    std::fs::copy("/bin/sh", &program).unwrap();
+    w.tmux.run(&[
+        "new-window", "-d", "-t", "base:", "-n", "f", "-c", work.path().to_str().unwrap(),
+        program.to_str().unwrap(), "-c", "while IFS= read -r line; do :; done",
+    ]);
     let pane = w.tmux.run(&["display-message", "-p", "-t", "base:f", "#{pane_id}"]);
-    // Until the shell has become the program, tmux names the pane by the shell.
+    // Wait for tmux to see the program's name.
     for _ in 0..100 {
         if w.tmux.run(&["display-message", "-p", "-t", "base:f", "#{pane_current_command}"]) == "claude" {
             break;
@@ -382,6 +385,28 @@ async fn a_delayed_codex_redraw_does_not_repeat_or_blindly_submit_the_paste() {
         assert_eq!(sent.matches("from the web").count(), 1, "{sent:?}");
         assert_eq!(sent.matches('\r').count(), usize::from(status == 204), "{sent:?}");
     }
+}
+
+#[tokio::test]
+async fn terminal_input_during_a_collapsed_paste_stops_the_automatic_enter() {
+    let w = world().await;
+    std::fs::write(w.app.state_dir.path().join("delay"), "").unwrap();
+    let (pane, mut body, keys) = codex_pane(&w, "› ", "› [Pasted Content 1001 chars]").await;
+    let mut socket = w.app.ws(&format!("/ws/term?pane={}&mode=native", pane.replace('%', "%25"))).await;
+    body["text"] = json!("x".repeat(1001));
+    let request = w.client.post(w.pane_url(&pane, "message")).json(&body);
+    let send = tokio::spawn(async move { request.send().await.unwrap() });
+    // Another page types before the repaint. The display itself looks unchanged.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while std::fs::metadata(&keys).unwrap().len() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
+    socket.send(Message::Binary(b"mine".to_vec().into())).await.unwrap();
+    let response = send.await.unwrap();
+    assert_eq!(response.status(), 409);
+    let sent = std::fs::read_to_string(keys).unwrap();
+    assert!(sent.contains("mine") && !sent.contains('\r'), "{sent:?}");
 }
 
 #[tokio::test]
