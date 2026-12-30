@@ -76,12 +76,12 @@ pub async fn set_env(tmux: &Tmux, session: &SessionId, env: &Env<'_>) -> Result<
 pub async fn new_session(tmux: &Tmux, workspace: &str, name: &str, folder: &str, env: &Env<'_>) -> Result<()> {
     let name = plain(&free_name(tmux, name, None).await?);
     let (folder, pairs) = (plain(folder), env.pairs().map(|(name, value)| format!("{name}={value}")));
-    let mut args = vec!["new-session", "-d", "-P", "-F", "#{session_id} #{pane_id}", "-n", "terminal", "-s", &name, "-c", &folder, "-e", ops::PICTURES];
+    let mut args = vec!["new-session", "-d", "-P", "-F", "#{pid} #{pane_pid}:#{session_id} #{pane_id}", "-n", "terminal", "-s", &name, "-c", &folder, "-e", ops::PICTURES];
     for pair in &pairs {
         args.extend(["-e", pair]);
     }
     let made = tmux.run(&args).await?;
-    let (session, pane) = made.trim().split_once(' ').ok_or(()).map_err(failed)?;
+    let (session, pane) = ops::started(&made).await.split_once(' ').ok_or(()).map_err(failed)?;
     let (session, pane): (SessionId, PaneId) = (session.parse().map_err(failed)?, pane.parse().map_err(failed)?);
     // Whoever attaches, labdeck's own readers too, would give the session their own DISPLAY.
     let id = session.as_str();
@@ -94,8 +94,8 @@ pub async fn new_session(tmux: &Tmux, workspace: &str, name: &str, folder: &str,
 pub async fn new_window(tmux: &Tmux, session: &SessionId, part: &str, folder: &str, display: &str) -> Result<(PaneId, u32)> {
     let (target, folder) = (format!("{session}:"), plain(folder));
     let name = if part == "starting" { "agent" } else { part };
-    let made = tmux.run(&["new-window", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-n", name, "-e", ops::PICTURES, "-c", &folder, "-t", &target]).await?;
-    let mut fields = made.split_whitespace();
+    let made = tmux.run(&["new-window", "-d", "-P", "-F", "#{pid} #{pane_pid}:#{pane_id} #{pane_pid}", "-n", name, "-e", ops::PICTURES, "-c", &folder, "-t", &target]).await?;
+    let mut fields = ops::started(&made).await.split_whitespace();
     let pane: PaneId = fields.next().unwrap_or_default().parse().map_err(failed)?;
     let Some(pid) = fields.next().and_then(|pid| pid.parse::<u32>().ok()).filter(|pid| *pid > 0) else {
         let _ = ops::kill_pane(tmux, &pane).await;
@@ -145,7 +145,12 @@ pub async fn unmark(tmux: &Tmux, pane: &PaneId) -> Result<()> {
 /// Starts the shell of the pane anew where it was, with the session's environment as it is now.
 pub async fn renew(tmux: &Tmux, pane: &PaneId, part: &str, display: &str) -> Result<()> {
     let folder = plain(&ops::pane_path(tmux, pane).await?);
-    tmux.run(&["respawn-pane", "-k", "-t", pane.as_str(), "-c", &folder]).await?;
+    let target = pane.as_str();
+    let made = tmux.run(&[
+        "respawn-pane", "-k", "-t", target, "-c", &folder, ";",
+        "display-message", "-p", "-t", target, "#{pid} #{pane_pid}:",
+    ]).await?;
+    ops::started(&made).await;
     mark(tmux, pane, part, display).await
 }
 

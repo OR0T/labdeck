@@ -44,6 +44,13 @@ async fn snapshot_needs_login() {
     assert_eq!(app.client.get(app.url("/api/tmux")).send().await.unwrap().status(), 401);
 }
 
+// These fixtures start outside labdeck. The first snapshot needs an actual shell,
+// not the child tmux just forked. The echoed command must not match the marker.
+fn shell_ready(tmux: &TestTmux, target: &str) {
+    tmux.run(&["send-keys", "-t", target, "echo SESSION-REA''DY", "Enter"]);
+    tmux.wait_for(target, "SESSION-READY");
+}
+
 #[tokio::test]
 async fn snapshot_lists_sessions_windows_panes() {
     let tmux = TestTmux::start();
@@ -51,6 +58,7 @@ async fn snapshot_lists_sessions_windows_panes() {
     tmux.run(&["new-window", "-d", "-t", "a:", "-n", "second"]);
     tmux.run(&["split-window", "-d", "-t", "a:second"]);
     tmux.run(&["new-session", "-d", "-s", "b"]);
+    shell_ready(&tmux, "a:first");
     let (app, client) = app_on(&tmux).await;
     let snap = snapshot(&app, &client).await;
     assert_eq!(snap["sessions"].as_array().unwrap().len(), 3);
@@ -95,6 +103,7 @@ async fn names_with_spaces_and_unicode_and_paths_with_tabs_survive() {
     let odd = dir.path().join("dir 한\tx");
     std::fs::create_dir(&odd).unwrap();
     tmux.run(&["new-session", "-d", "-s", "한글 a b", "-c", odd.to_str().unwrap()]);
+    shell_ready(&tmux, "한글 a b:");
     let (app, client) = app_on(&tmux).await;
     let snap = snapshot(&app, &client).await;
     let s = session(&snap, "한글 a b");
@@ -112,6 +121,42 @@ async fn folder_of(app: &TestApp, client: &reqwest::Client, name: &str) -> Strin
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     String::new()
+}
+
+#[tokio::test]
+async fn a_new_window_can_immediately_supply_the_next_windows_directory() {
+    let server = TestTmux::start();
+    let tmux = Tmux { bin: common::tmux_bin(), socket: Some(server.socket.clone()) };
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("새 작업 #1");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let dir = folder.to_str().unwrap();
+    let id = ops::new_session(&tmux, "work", dir).await.unwrap();
+    // Read the directory in the first call after creation, with no retry.
+    let cwd = |target: &str| server.run(&["display-message", "-p", "-t", target, "#{pane_current_path}"]);
+    let mut actual = cwd(&format!("{id}:"));
+    assert_eq!(actual, dir);
+    for _ in 0..4 {
+        let window = ops::new_window(&tmux, &id, Some(&actual)).await.unwrap();
+        actual = cwd(window.as_str());
+        assert_eq!(actual, dir);
+    }
+}
+
+#[tokio::test]
+async fn a_renewed_workspace_terminal_keeps_its_folder() {
+    use labdeck::workspaces::shell;
+    let server = TestTmux::start();
+    let tmux = Tmux { bin: common::tmux_bin(), socket: Some(server.socket.clone()) };
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().canonicalize().unwrap();
+    let dir = folder.to_str().unwrap();
+    let id = server.run(&["display-message", "-p", "-t", "base:", "#{session_id}"]).parse().unwrap();
+    let (pane, _) = shell::new_window(&tmux, &id, "terminal", dir, "").await.unwrap();
+    assert_eq!(ops::pane_path(&tmux, &pane).await.unwrap(), dir);
+    shell::renew(&tmux, &pane, "terminal", "").await.unwrap();
+    assert_eq!(ops::pane_path(&tmux, &pane).await.unwrap(), dir);
 }
 
 #[tokio::test]
