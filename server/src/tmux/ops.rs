@@ -10,9 +10,29 @@ use super::{Result, Tmux};
 /// placeholders as blank cells.
 pub const PICTURES: &str = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1";
 
+/// tmux can reply after fork but before the child changes directory and runs the shell.
+/// During that gap the pane reports the tmux server's folder. A second window opened
+/// immediately would inherit it. Use the two pids printed by -P, without another tmux
+/// call. Keep the new ids even if /proc is inaccessible or the child has already gone.
+pub(crate) async fn started(reply: &str) -> &str {
+    let reply = reply.trim();
+    let Some((pids, ids)) = reply.split_once(':') else { return reply };
+    let Some((server, pane)) = pids.split_once(' ') else { return ids };
+    let (Ok(server), Ok(pane)) = (server.parse::<u32>(), pane.parse::<u32>()) else { return ids };
+    let Ok(tmux) = std::fs::read_link(format!("/proc/{server}/exe")) else { return ids };
+    let child = format!("/proc/{pane}/exe");
+    for ms in [1, 2, 4, 8, 16, 32, 64, 128] {
+        if std::fs::read_link(&child).as_ref().ok() != Some(&tmux) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
+    ids
+}
+
 pub async fn new_session(tmux: &Tmux, name: &str, path: &str) -> Result<SessionId> {
     let (name, path) = (plain(name), plain(path));
-    let args = ["new-session", "-d", "-P", "-F", "#{session_id}", "-e", PICTURES, "-s", &name, "-c", &path];
+    let args = ["new-session", "-d", "-P", "-F", "#{pid} #{pane_pid}:#{session_id}", "-e", PICTURES, "-s", &name, "-c", &path];
     let out = match tmux.run(&args).await {
         // tmux before 3.2 has no -e here; the session is made without it.
         Err(super::TmuxError::Failed(error)) if error.contains("unknown option") => {
@@ -20,7 +40,7 @@ pub async fn new_session(tmux: &Tmux, name: &str, path: &str) -> Result<SessionI
         }
         other => other?,
     };
-    out.trim().parse().map_err(super::TmuxError::Failed)
+    started(&out).await.parse().map_err(super::TmuxError::Failed)
 }
 
 /// tmux reads names and folders as formats, where `#` begins something, and takes a `;` at the
@@ -45,11 +65,12 @@ pub async fn pane_path(tmux: &Tmux, pane: &PaneId) -> Result<String> {
 
 pub async fn new_window(tmux: &Tmux, session: &SessionId, path: Option<&str>) -> Result<WindowId> {
     let (target, path) = (format!("{session}:"), path.map(plain));
-    let mut args = vec!["new-window", "-P", "-F", "#{window_id}", "-e", PICTURES, "-t", &target];
+    let mut args = vec!["new-window", "-P", "-F", "#{pid} #{pane_pid}:#{window_id}", "-e", PICTURES, "-t", &target];
     if let Some(path) = &path {
         args.extend(["-c", path]);
     }
-    tmux.run(&args).await?.trim().parse().map_err(super::TmuxError::Failed)
+    let out = tmux.run(&args).await?;
+    started(&out).await.parse().map_err(super::TmuxError::Failed)
 }
 
 pub async fn rename_window(tmux: &Tmux, window: &WindowId, name: &str) -> Result<()> {

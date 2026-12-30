@@ -902,7 +902,7 @@ async fn plain_bash_does_not_get_ctrl_l() {
     tmux.run(&["new-window", "-d", "-t", "base:", "-n", "shell", "bash --norc --noprofile -i"]);
     let pane = pane_of(&tmux, "base:shell");
     let setup = format!(
-        "bind -x '\"\\C-l\": echo GOT-CTRL-L >> {}'; printf '\\033[38;5;77m\\U10EEEE\\u0305\\u0305\\U10EEEE\\u0305\\u030D\\033[39m\\nBASH-READY\\n'",
+        "bind -x '\"\\C-l\": echo GOT-CTRL-L >> {}'; printf '\\033[38;5;77m\\U10EEEE\\u0305\\u0305\\U10EEEE\\u0305\\u030D\\033[39m\\nBASH-%s\\n' READY",
         log.display()
     );
     tmux.run(&["send-keys", "-t", &pane, &setup, "Enter"]);
