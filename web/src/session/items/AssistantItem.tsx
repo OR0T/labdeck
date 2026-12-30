@@ -1,16 +1,20 @@
-import { memo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useRef, useState, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { strings } from "../../strings";
 import { copyText } from "../copy";
+import { fileIn, FileName } from "./FileName";
 
 const t = strings.chat;
 
 const plugins = [remarkGfm];
 
 const components: Components = {
-  // A link in an answer must never replace the app or get a handle on its window.
-  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+  // A link in an answer must never replace the app or get a handle on its window. One to a file is
+  // no address of the web.
+  a: ({ node: _node, ...props }) =>
+    /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(props.href ?? "") ? <a {...props} target="_blank" rel="noopener noreferrer" /> : <FileName file={fileOf(props.href) || fileIn(String(props.children))}><InBlock.Provider value={true}>{props.children}</InBlock.Provider></FileName>,
+  code: ({ node: _node, ...props }) => <Code {...props} />,
   // Wide tables scroll inside themselves instead of widening the page.
   table: ({ node: _node, ...props }) => (
     <div className="md-table">
@@ -19,6 +23,24 @@ const components: Components = {
   ),
   pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
 };
+
+const InBlock = createContext(false);
+
+/** A file named by a link, without the place in it, written as `:12` or `#L12`. */
+function fileOf(href = ""): string {
+  const bare = href.replace(/#.*$/, "").replace(/(:\d+){1,2}$/, "");
+  try {
+    return decodeURIComponent(bare);
+  } catch {
+    return bare;
+  }
+}
+
+function Code(props: { children?: ReactNode }) {
+  const inBlock = useContext(InBlock);
+  const code = <code {...props} />;
+  return inBlock || typeof props.children !== "string" ? code : <FileName file={fileIn(props.children)}>{code}</FileName>;
+}
 
 /** What a copy button says for a moment after it is pressed. */
 function useCopied(): [string, (text: string) => void] {
@@ -43,7 +65,7 @@ function CodeBlock({ children, ...props }: { children?: ReactNode }) {
   return (
     <div className="md-code">
       <pre ref={pre} {...props}>
-        {children}
+        <InBlock.Provider value={true}>{children}</InBlock.Provider>
       </pre>
       <button type="button" className="copy-code" aria-label={t.copyCode} onClick={() => copy(pre.current?.textContent ?? "")}>
         {said || t.copy}

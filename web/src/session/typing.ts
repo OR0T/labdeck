@@ -245,7 +245,8 @@ export function wireTyping(field: HTMLInputElement | HTMLTextAreaElement, given:
     if (text === undefined) return;
     event.preventDefault();
     flush();
-    const lines = text.replace(/\r?\n/g, "\r");
+    // The mark that ends a paste, inside what is pasted, would let the rest of it be typed as commands.
+    const lines = text.replace(/\x1b\[20[01]~/g, "").replace(/\r?\n/g, "\r");
     host.send(host.bracketedPaste() ? `\x1b[200~${lines}\x1b[201~` : lines);
   };
 

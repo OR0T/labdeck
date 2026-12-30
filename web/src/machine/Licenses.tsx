@@ -59,10 +59,10 @@ export function Licenses() {
             const free = Math.max(0, row.issued - row.inuse);
             return (
               <div className={row.ours > 0 ? "lic-row" : "lic-row idle"} data-testid="license" key={row.label}>
-                <span className="ellipsis">{row.label}</span>
+                <span className="lic-name">{row.label}</span>
                 <Part label={row.label} share={row.issued > 0 ? row.inuse / row.issued : 0} text={`${row.inuse} / ${row.issued}`} />
                 <span className={free > 0 ? "num" : "num full"}>{t.licenseFree(free)}</span>
-                {row.users.length > 0 && <span className="lic-users ellipsis">{row.users.map((user) => (user.seats > 1 ? `${user.name} ×${user.seats}` : user.name)).join(", ")}</span>}
+                {row.users.length > 0 && <span className="lic-users">{row.users.map((user) => (user.seats > 1 ? `${user.name}\u00a0×${user.seats}` : user.name)).join(", ")}</span>}
               </div>
             );
           })}

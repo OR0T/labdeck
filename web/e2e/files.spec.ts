@@ -445,3 +445,140 @@ test("HTML and Markdown previews block external requests, CP949/CRLF edits round
   await expect(symQl.getByRole("button", { name: "편집" })).toBeDisabled();
   await page.keyboard.press("Escape");
 });
+
+test("Enter on a button presses it and leaves the picked file closed", async ({ lab, signedIn: page }, testInfo) => {
+  test.skip(testInfo.project.name === "phone", "with a keyboard");
+  await page.goto(at(lab, tree(lab)));
+  await rows(page).filter({ hasText: "notes.md" }).click();
+  const button = page.getByRole("button", { name: "새 폴더" }).first();
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByRole("dialog")).not.toContainText("실험 노트");
+  await page.keyboard.press("Escape");
+  // On the list it opens the file, as before.
+  await rows(page).filter({ hasText: "notes.md" }).click();
+  await page.keyboard.press(" ");
+  await expect(page.getByRole("dialog")).toContainText("실험 노트");
+});
+
+test("the browser asks before the page is left with a file still going up", async ({ lab, signedIn: page }) => {
+  await page.goto(at(lab, tree(lab)));
+  await expect(rows(page)).toHaveCount(4);
+  const asks = () =>
+    page.evaluate(() => {
+      const leaving = new Event("beforeunload", { cancelable: true });
+      dispatchEvent(leaving);
+      return leaving.defaultPrevented;
+    });
+  let go = () => undefined as void;
+  const held = new Promise<void>((done) => (go = done));
+  await page.route(/\/api\/files\/content/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  expect(await asks()).toBe(false);
+  await page.getByLabel("파일 올리기").setInputFiles([{ name: "slow.txt", mimeType: "text/plain", buffer: Buffer.from("x") }]);
+  await expect.poll(asks).toBe(true);
+  go();
+  await expect(rows(page).filter({ hasText: "slow.txt" })).toBeVisible();
+  await expect.poll(asks).toBe(false);
+});
+
+test("a long table is drawn as it is scrolled to, to its last row", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  writeFileSync(join(root, "sweep.csv"), `n,delay\n${Array.from({ length: 1000 }, (_, i) => `${i + 1},d${i + 1}`).join("\n")}\n`);
+  await page.goto(`${lab.url}/files/view?path=${encodeURIComponent(join(root, "sweep.csv"))}`);
+  const drawn = page.locator(".csv-table tbody tr");
+  await expect(drawn).toHaveCount(300);
+  await expect(async () => {
+    await page.locator(".fileview-csv").evaluate((table) => table.scrollTo(0, table.scrollHeight));
+    await expect(drawn).toHaveCount(1000, { timeout: 300 });
+  }).toPass();
+  await expect(page.getByRole("cell", { name: "d1000", exact: true })).toBeVisible();
+});
+
+test("a text being edited is there again after the browser ended the page, and is saved over nothing newer", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  const file = join(root, "run.sh");
+  writeFileSync(file, "echo old\n");
+  const view = `${lab.url}/files/view?path=${encodeURIComponent(file)}`;
+  await page.goto(view);
+  await page.getByRole("button", { name: "편집", exact: true }).click();
+  await page.locator("textarea").fill("echo new\n");
+  await page.waitForTimeout(800);
+  // Ended as a system short of memory does it: another page of the same browser, nothing asked.
+  const next = await page.context().newPage();
+  await page.close({ runBeforeUnload: false });
+  await next.goto(view);
+  await expect(next.locator("textarea")).toHaveValue("echo new\n");
+  await expect(next.getByText("저장하지 않은 수정을 이어서 엽니다.")).toBeVisible();
+  await next.keyboard.press("Control+s");
+  await expect.poll(() => readFileSync(file, "utf8")).toBe("echo new\n");
+  // The file is written a moment before the page hears of it and lets the kept text go.
+  await expect(next.getByText("저장됨", { exact: true })).toBeVisible();
+  await next.reload();
+  await expect(next.getByText("echo new")).toBeVisible();
+  await expect(next.locator("textarea")).toHaveCount(0);
+});
+
+test("a text brought back and let go shows the file as it is now", async ({ lab, signedIn: page }) => {
+  const file = join(tree(lab), "notes.md");
+  writeFileSync(file, "first\n");
+  const view = `${lab.url}/files/view?path=${encodeURIComponent(file)}`;
+  await page.goto(view);
+  await page.getByRole("button", { name: "편집", exact: true }).click();
+  await page.locator("textarea").fill("mine\n");
+  await page.waitForTimeout(800);
+  const next = await page.context().newPage();
+  await page.close({ runBeforeUnload: false });
+  writeFileSync(file, "written by another\n");
+  await next.goto(view);
+  await expect(next.locator("textarea")).toHaveValue("mine\n");
+  await next.getByRole("button", { name: "변경 취소" }).click();
+  await expect(next.getByText("written by another")).toBeVisible();
+  await expect(next.getByText("first")).toHaveCount(0);
+});
+
+test("after a button was pressed, the arrows and Enter are for the list again", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  writeFileSync(join(root, "zz-last.txt"), "opened by Enter\n");
+  await page.goto(`${lab.url}/files?path=${encodeURIComponent(root)}`);
+  await expect(page.getByText("zz-last.txt")).toBeVisible();
+  await page.locator("button:visible").last().focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("opened by Enter")).toBeVisible();
+});
+
+test("a folder dropped on a folder of the list that has one of its name is asked about first", async ({ lab, signedIn: page }) => {
+  const root = tree(lab);
+  await page.goto(at(lab, root));
+  await rows(page).filter({ hasText: "runs" }).first().evaluate((row) => {
+    let read = false;
+    const file = { isFile: true, isDirectory: false, name: "new.txt", file: (give: (file: File) => void) => give(new File(["new"], "new.txt")) };
+    const folder = { isFile: false, isDirectory: true, name: "exp 1", createReader: () => ({ readEntries: (give: (all: unknown[]) => void) => (give(read ? [] : [file]), (read = true)) }) };
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], files: [], items: [{ kind: "file", webkitGetAsEntry: () => folder }], getData: () => "" } });
+    row.dispatchEvent(drop);
+  });
+  await expect(page.getByRole("dialog", { name: "폴더 병합 확인" })).toBeVisible();
+  expect(existsSync(join(root, "runs", "exp 1", "new.txt"))).toBe(false);
+  await page.getByRole("button", { name: "합쳐서 올리기" }).click();
+  await expect.poll(() => existsSync(join(root, "runs", "exp 1", "new.txt"))).toBe(true);
+  expect(existsSync(join(root, "runs", "exp 1", "train.log"))).toBe(true);
+});
+
+test("what was cut can still be pasted after another file was dragged away", async ({ lab, signedIn: page }, testInfo) => {
+  test.skip(testInfo.project.name === "phone", "a mouse drags");
+  const root = tree(lab);
+  await page.goto(at(lab, root));
+  await rows(page).filter({ hasText: "notes.md" }).first().click();
+  await page.keyboard.press("Control+x");
+  await rows(page).filter({ hasText: "plot.png" }).first().dragTo(rows(page).filter({ hasText: "runs" }).first());
+  await expect.poll(() => existsSync(join(root, "runs", "plot.png"))).toBe(true);
+  await rows(page).filter({ hasText: "runs" }).first().dblclick();
+  await expect(rows(page).filter({ hasText: "plot.png" })).toBeVisible();
+  await page.keyboard.press("Control+v");
+  await expect.poll(() => existsSync(join(root, "runs", "notes.md"))).toBe(true);
+});

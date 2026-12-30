@@ -27,6 +27,8 @@ The test checks that the terminal and its running process survive the switch, th
 
 Benchmarks and instructions for repeating them are in [`docs/perf/`](perf/).
 
+`web/e2e/leaks.spec.ts` runs with the other browser tests. It opens and closes each screen many times and fails when page elements, listeners or memory stay behind. Add a screen that holds canvases, sockets or timers to its list.
+
 ## Recording README screenshots and GIFs
 
 The images in `docs/images/` are captured against a server populated with synthetic sessions, jobs, and papers (requires Python with Pillow):

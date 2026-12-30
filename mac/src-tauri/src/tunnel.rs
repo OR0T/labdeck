@@ -1223,20 +1223,39 @@ mod tests {
         tunnel.shutdown();
     }
 
-    #[test]
-    fn ssh_has_ended_when_the_app_is_told_it_may_quit() {
+    #[tokio::test]
+    async fn ssh_has_ended_when_the_app_is_told_it_may_quit() {
         use std::io::Read;
+        use tokio::io::AsyncReadExt;
         // Takes ssh's connection and never answers, so ssh stays.
-        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let server = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let host = format!("ssh://nobody@{}", server.local_addr().unwrap());
         let tunnel = TunnelManager::new(Arc::new(|_| {}));
         tunnel.connect(host, free_port());
-        let (mut ssh, _) = server.accept().unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        // Wait for ssh itself to speak. Bound both waits in case it cannot reach loopback.
+        let hello = tokio::time::timeout(Duration::from_secs(10), async {
+            let (mut stream, _) = server.accept().await?;
+            let mut prefix = [0; 4];
+            stream.read_exact(&mut prefix).await?;
+            Ok::<_, std::io::Error>((stream, prefix))
+        })
+        .await;
+        let status = tunnel.snapshot().status;
         tunnel.shutdown();
-        ssh.set_nonblocking(true).unwrap();
-        // What ssh said first, then the end of the connection rather than a wait for more.
-        let ended = ssh.read_to_end(&mut Vec::new());
-        assert!(!ended.is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock));
+        let Ok(Ok((stream, prefix))) = hello else {
+            panic!("ssh did not greet the local listener ({status:?}): {hello:?}");
+        };
+        assert_eq!(&prefix, b"SSH-");
+        // A nonblocking read must see EOF or a reset immediately, not wait for the child.
+        let mut ssh = stream.into_std().unwrap();
+        if let Err(error) = ssh.read_to_end(&mut Vec::new()) {
+            use std::io::ErrorKind::{ConnectionAborted, ConnectionReset};
+            assert!(
+                matches!(error.kind(), ConnectionAborted | ConnectionReset),
+                "{error}"
+            );
+        }
     }
 }

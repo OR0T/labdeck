@@ -14,6 +14,24 @@ use crate::store::Store;
 use crate::term::Registry;
 use crate::{api, assets, events, guard, packed, term};
 
+/// One message or answer at a time in each pane. Another pane's does not wait for it.
+#[derive(Default)]
+pub struct Turns(std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
+
+impl Turns {
+    pub async fn take(&self, pane: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        // A PaneId is '%' and digits. tmux treats %01 and %1 as the same pane.
+        let pane = pane.strip_prefix('%').unwrap_or(pane).trim_start_matches('0');
+        let turn = {
+            let mut turns = self.0.lock().unwrap_or_else(|broken| broken.into_inner());
+            // Those nobody holds or waits for.
+            turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+            turns.entry(pane.to_owned()).or_default().clone()
+        };
+        turn.lock_owned().await
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
@@ -42,8 +60,9 @@ pub struct AppState {
     pub ports: Arc<crate::ports::Ports>,
     /// Held while a paper is on its way to the reader tool: one at a time.
     pub sending: Arc<tokio::sync::Mutex<()>>,
-    /// Keep each pane's input in order without waiting for other panes to redraw.
-    pub answering: Arc<api::panes::Answering>,
+    /// Held while a choice is checked against the screen and sent, or a message is pasted and
+    /// submitted: one at a time in a pane.
+    pub answering: Arc<Turns>,
     /// The downloads devices have asked for, each good once.
     pub tickets: Arc<crate::api::files::Tickets>,
     /// The layouts that are open, so that panning does not read them again.
@@ -161,4 +180,21 @@ pub fn build(state: AppState) -> Router {
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
     Json(json!({"app": "labdeck", "instance": state.instance}))
+}
+
+#[cfg(test)]
+mod turns {
+    use super::Turns;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn only_the_same_pane_waits() {
+        let turns = Turns::default();
+        let held = turns.take("%1").await;
+        let _other = tokio::time::timeout(Duration::from_secs(1), turns.take("%2")).await.expect("another pane goes on");
+        assert!(tokio::time::timeout(Duration::from_millis(50), turns.take("%1")).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(50), turns.take("%01")).await.is_err());
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(1), turns.take("%1")).await.expect("its turn came");
+    }
 }

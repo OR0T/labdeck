@@ -10,8 +10,33 @@ status() {
         [ -n "$port_found" ] || finish UNKNOWN
         finish running "$port_found"
     else
-        case "$reply" in 'not running on port '*) return 0 ;; *) finish UNKNOWN ;; esac
+        case "$reply" in
+            'not running on port '*) last_port=${reply#not running on port } ;;
+            *) finish UNKNOWN ;;
+        esac
     fi
+}
+
+# A port given to supervise need not be in the settings read by bare "status".
+# Only the live Labdeck process in this account's pid file may suggest a port.
+status_from_pid() {
+    candidate=$(
+        cd "/proc/$pid" 2>/dev/null || exit 1
+        [ -O . ] && [ exe -ef "$bin" ] || exit 1
+        LC_ALL=C awk -v role="$role" '
+            BEGIN { RS = "\0" }
+            NR == 2 && $0 != role { exit }
+            NR > 2 && ($0 == "--port" || /^--port=/) {
+                if ($0 == "--port") { if (getline != 1) exit }
+                else sub(/^--port=/, "")
+                if (/^[0-9]+$/ && length($0) <= 5 && $0+0 > 0 && $0+0 <= 65535) print $0+0
+                exit
+            }' cmdline 2>/dev/null
+    ) || return 0
+    # The child and supervisor can both repeat a port whose health check already timed out.
+    case "$candidate" in ''|"$port"|"$configured_port"|"$last_port") return 0 ;; esac
+    # A pid or command line alone never proves ownership. Check the instance-id.
+    status --port "$candidate"
 }
 
 check_port() {
@@ -55,6 +80,7 @@ main() {
         # status verifies /api/health against this user's instance-id.
         status --port "$port"
         status
+        configured_port=$last_port
         needed=start
     else
         bin="$HOME/.local/bin/labdeck"
@@ -63,12 +89,24 @@ main() {
     fi
     if [ "$action" != check ] && [ "$action" != "$needed" ]; then finish CHANGED; fi
     [ "$(uname -s)" = Linux ] || finish OS
-    for file in "$HOME"/.local/share/labdeck/serve.pid "$HOME"/.local/share/labdeck/supervise.pid; do
-        [ -f "$file" ] || continue
-        pid=$(cat "$file")
-        case "$pid" in ''|*[!0-9]*|0) finish UNKNOWN ;; esac
-        if kill -0 "$pid" 2>/dev/null; then finish ACTIVE; fi
+    active=no
+    for role in serve supervise; do
+        file="$HOME/.local/share/labdeck/$role.pid"
+        [ ! -L "$file" ] || finish UNKNOWN
+        [ -e "$file" ] || continue
+        [ -f "$file" ] && [ -O "$file" ] || finish UNKNOWN
+        pid=$(cat "$file") || finish UNKNOWN
+        case "$pid" in ''|*[!0-9]*|0*|1) finish UNKNOWN ;; esac
+        [ "$pid" -le 2147483647 ] 2>/dev/null || finish UNKNOWN
+        if kill -0 "$pid" 2>/dev/null; then
+            # A reused child pid shouldn't hide a verifiable supervisor.
+            active=yes
+            if [ "$needed" = start ]; then status_from_pid; fi
+        elif [ -d "/proc/$pid" ]; then
+            finish UNKNOWN
+        fi
     done
+    [ "$active" = no ] || finish ACTIVE
     [ "$uid" != 0 ] || finish ROOT
     check_port
     if [ -z "${LABDECK_TMUX:-}" ]; then LABDECK_TMUX=$(command -v tmux || true); fi

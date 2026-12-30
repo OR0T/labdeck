@@ -46,6 +46,7 @@ import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { Toolbar } from "./Toolbar";
 import { QuickLook } from "./QuickLook";
+import { copyText } from "../session/copy";
 import { extractDroppedFiles, keepBothPath, uploadOne, type DroppedFile, type UploadHandle } from "./transfers";
 import { TransfersPanel } from "./TransfersPanel";
 import { putAway } from "../shell/seen";
@@ -488,7 +489,8 @@ export default function Files() {
           });
           showUndoBanner(t.movedNotice(res.moved.length, destName));
         }
-        setClipboard((c) => (c?.mode === "cut" ? null : c));
+        // Others that were cut still wait to be pasted.
+        setClipboard((c) => (c?.mode === "cut" && c.items.some((item) => items.includes(item)) ? null : c));
         setSelected(new Set());
         load();
       } catch (e) {
@@ -650,12 +652,7 @@ export default function Files() {
   const doCopyPath = useCallback(
     async (paths: string[]) => {
       const text = paths.join("\n");
-      try {
-        await navigator.clipboard.writeText(text);
-        flashNote(t.pathCopied);
-      } catch {
-        flashNote(text);
-      }
+      flashNote((await copyText(text)) ? t.pathCopied : text);
     },
     [flashNote],
   );
@@ -677,6 +674,9 @@ export default function Files() {
       if (shellRef.current && target && !shellRef.current.contains(target) && target !== document.body) {
         return;
       }
+
+      // On a button the keyboard was taken to, these press it.
+      if ((e.key === "Enter" || e.key === " ") && target?.closest("button, a, select, summary")) return;
 
       const mod = e.metaKey || e.ctrlKey;
       const curIdx = focusedKey ? entryKeys.indexOf(focusedKey) : -1;
@@ -776,6 +776,8 @@ export default function Files() {
         }
         return;
       }
+      // The keys go to the list from here on: Enter is for what is picked, no longer for a button pressed before.
+      const toList = () => target?.closest("button, a, select, summary") && target.blur();
       if (e.key === "ArrowDown" || e.key === "ArrowUp" || (view === "grid" && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) {
         e.preventDefault();
         const delta =
@@ -784,6 +786,7 @@ export default function Files() {
           e.key === "ArrowRight" ? 1 : -1;
         const next = moveSelectionFocus(entryKeys, curIdx, delta, e.shiftKey, selected, anchorIndex);
         if (next) {
+          toList();
           setSelected(next.selected);
           setAnchorKey(entryKeys[next.anchor]);
           setFocusedKey(next.focused);
@@ -792,6 +795,7 @@ export default function Files() {
       }
       if (e.key === "Home" && entryKeys.length > 0) {
         e.preventDefault();
+        toList();
         setSelected(new Set([entryKeys[0]]));
         setAnchorKey(entryKeys[0]);
         setFocusedKey(entryKeys[0]);
@@ -799,6 +803,7 @@ export default function Files() {
       }
       if (e.key === "End" && entryKeys.length > 0) {
         e.preventDefault();
+        toList();
         const last = entryKeys.length - 1;
         setSelected(new Set([entryKeys[last]]));
         setAnchorKey(entryKeys[last]);
@@ -820,6 +825,7 @@ export default function Files() {
         }, 700);
         const idx = findByPrefix(shownEntries, ta.buf, curIdx >= 0 ? curIdx : 0);
         if (idx >= 0) {
+          toList();
           const k = entryKeys[idx];
           setSelected(new Set([k]));
           setAnchorKey(k);
@@ -861,6 +867,18 @@ export default function Files() {
     openEntry,
     openQuickLook,
   ]);
+
+  // Leaving the page ends what is still on its way up.
+  const uploading = transfers.some((x) => x.status === "uploading" || x.status === "queued");
+  useEffect(() => {
+    if (!uploading) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [uploading]);
 
   if (remembered) return <Navigate to={folderUrl(remembered)} replace />;
 
@@ -1115,7 +1133,15 @@ export default function Files() {
     queueTransfers(batch);
   }
 
-  function enqueueDropped(destDir: string, dropped: DroppedFile[]) {
+  function takeDropped(destDir: string, data: DataTransfer) {
+    const missed: string[] = [];
+    void extractDroppedFiles(data, (name) => missed.push(safeDisplayName(name))).then((dropped) => {
+      if (missed.length) setError(t.unreadable(missed));
+      void enqueueDropped(destDir, dropped);
+    });
+  }
+
+  async function enqueueDropped(destDir: string, dropped: DroppedFile[]) {
     if (dropped.length === 0) return;
     // Never silently merge a dropped folder into an already-existing folder without asking.
     const topFolders = new Set<string>();
@@ -1124,8 +1150,11 @@ export default function Files() {
       const slash = cleanRel.indexOf("/");
       if (slash > 0) topFolders.add(cleanRel.slice(0, slash));
     }
-    if (topFolders.size > 0 && listing && destDir === listing.path) {
-      const existingDirs = listing.entries
+    if (topFolders.size > 0) {
+      // Also where it was dropped on a folder of the list, or on one at the side. One that cannot
+      // be read answers for itself when the files are sent.
+      const there = listing && destDir === listing.path ? listing.entries : await listFolder(destDir).then((found) => found.entries, () => []);
+      const existingDirs = there
         .filter((e) => e.kind === "dir" && topFolders.has(e.name))
         .map((e) => e.name);
       if (existingDirs.length > 0) {
@@ -1141,7 +1170,7 @@ export default function Files() {
 
   function handleUploadFiles(files: File[]) {
     if (!listing) return;
-    enqueueDropped(
+    void enqueueDropped(
       listing.path,
       files.map((file) => ({ file, relPath: file.name })),
     );
@@ -1214,7 +1243,7 @@ export default function Files() {
       return;
     }
     if (e.dataTransfer.types.includes("Files")) {
-      void extractDroppedFiles(e.dataTransfer).then((dropped) => enqueueDropped(destDir, dropped));
+      takeDropped(destDir, e.dataTransfer);
     }
   }
 
@@ -1433,7 +1462,7 @@ export default function Files() {
         e.preventDefault();
         dragCounter.current = 0;
         setExternalDragOver(false);
-        void extractDroppedFiles(e.dataTransfer).then((dropped) => enqueueDropped(listing.path, dropped));
+        takeDropped(listing.path, e.dataTransfer);
       }}
     >
       <Toolbar

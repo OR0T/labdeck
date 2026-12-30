@@ -4,22 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { FrameLocator, Locator, Page } from "@playwright/test";
 import { expect, Lab, otherPort, test } from "./fixtures";
-
-/** A small PDF with one blank A5 page per entry. */
-function tinyPdf(pages: number): Buffer {
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Count ${pages} /Kids [${Array.from({ length: pages }, (_, n) => `${n + 3} 0 R`).join(" ")}] >>`];
-  for (let n = 0; n < pages; n++) objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] >>");
-  let text = "%PDF-1.4\n";
-  const offsets: number[] = [];
-  objects.forEach((body, n) => {
-    offsets.push(text.length);
-    text += `${n + 1} 0 obj\n${body}\nendobj\n`;
-  });
-  const xref = text.length;
-  text += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`;
-  text += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(text, "latin1");
-}
+import { tinyPdf } from "./pdf";
 
 function shelve(lab: Lab, name: string, pages = 2): string {
   const path = join(lab.home, "papers", name);
@@ -402,6 +387,21 @@ test("what was just written is saved when the page is left", async ({ lab, signe
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   // Well before the one-second wait after a stroke.
   await expect.poll(() => existsSync(notesOf(pdf)), { timeout: 600, intervals: [50] }).toBe(true);
+});
+
+test("what was written while the server was away is there when the paper is opened again", async ({ lab, signedIn: page }) => {
+  const pdf = shelve(lab, "paper.pdf");
+  await openPaper(page, lab, "paper.pdf");
+  await page.route(/\/api\/papers\/notes/, (route) => (route.request().method() === "PUT" ? route.abort() : route.continue()));
+  await page.getByRole("button", { name: "펜", exact: true }).click();
+  await drag(page, [0.2, 0.2], [0.6, 0.3]);
+  await expect(page.locator(".reader-status .danger")).toBeVisible();
+  expect(existsSync(notesOf(pdf))).toBe(false);
+  await page.unroute(/\/api\/papers\/notes/);
+  await page.evaluate(() => window.stop());
+  await openPaper(page, lab, "paper.pdf");
+  await expect.poll(() => existsSync(notesOf(pdf))).toBe(true);
+  expect(JSON.parse(readFileSync(notesOf(pdf), "utf8")).pages["1"]).toHaveLength(1);
 });
 
 test("the library is walked by folder and searched by name", async ({ lab, signedIn: page }) => {

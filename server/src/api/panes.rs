@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
 
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
@@ -10,6 +9,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::api::files::safety::normalize_lexical;
 use crate::api::tmux::tmux_error;
 use crate::app::AppState;
 use crate::auth::Authed;
@@ -20,44 +20,8 @@ use crate::tmux::ids::PaneId;
 use crate::tmux::ops;
 
 const MAX_MESSAGE_CHARS: usize = 100_000;
-
-type Input = tokio::sync::Mutex<()>;
-
-/// A message, a key and an answer all drive the same input field. Waiting
-/// for its redraw must not delay input into an unrelated terminal.
-#[derive(Default)]
-pub struct Answering(Mutex<HashMap<u64, Weak<Input>>>);
-
-impl Answering {
-    fn for_pane(&self, pane: &PaneId) -> Arc<Input> {
-        // PaneId is '%' and at most eleven digits. %01 and %1 are one pane.
-        let id = pane.as_str()[1..].parse().expect("validated pane id");
-        let mut inputs = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(input) = inputs.get(&id).and_then(Weak::upgrade) {
-            return input;
-        }
-        inputs.retain(|_, input| input.strong_count() > 0);
-        let input = Arc::new(Input::new(()));
-        inputs.insert(id, Arc::downgrade(&input));
-        input
-    }
-}
-
-#[tokio::test]
-async fn input_only_waits_for_the_same_pane_and_forgets_unused_panes() {
-    let inputs = Answering::default();
-    let lock = |id: &str| inputs.for_pane(&id.parse().unwrap());
-    let first = lock("%1").lock_owned().await;
-    let queued = lock("%01");
-    assert!(queued.try_lock().is_err());
-    let other = lock("%2").try_lock_owned().unwrap();
-    drop(first);
-    assert!(Arc::ptr_eq(&queued, &lock("%1")));
-    assert!(queued.try_lock().is_ok());
-    drop((queued, other));
-    let _next = lock("%3");
-    assert_eq!(inputs.0.lock().unwrap().len(), 1);
-}
+/// The most names looked up at once: a line of a terminal holds fewer.
+const MAX_NAMES: usize = 64;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -68,6 +32,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/panes/{pane}/menu", get(menu).post(answer))
         .route("/api/panes/{pane}/mode", get(mode))
         .route("/api/panes/{pane}/commands", get(commands))
+        .route("/api/panes/{pane}/files", post(files))
 }
 
 #[derive(Deserialize)]
@@ -256,7 +221,7 @@ async fn message(
 
 /// One message at a time, in the order they came, so that two never share an Enter.
 async fn submit(state: &AppState, pane: &PaneId, body: &Message) -> Result<(), ApiError> {
-    let _one = state.answering.for_pane(pane).lock_owned().await;
+    let _one = state.answering.take(pane.as_str()).await;
     // Checked again right here: what the app last saw may be seconds old, and text pasted
     // into a menu or a bare shell would be taken as an answer or a command.
     let original = typeable(state, pane, &body.target).await?;
@@ -296,7 +261,7 @@ async fn keys(
         _ => return Err(ApiError::bad_request("bad_key", "보낼 수 없는 키입니다.")),
     };
     // Shift-Tab inside a permission menu picks "allow for the session".
-    let _one = state.answering.for_pane(&pane).lock_owned().await;
+    let _one = state.answering.take(pane.as_str()).await;
     if key == "Escape" {
         let info = agent(&state, &pane).await?;
         body.target.check(&info)?;
@@ -486,7 +451,7 @@ async fn answer(
 }
 
 async fn take(state: &AppState, pane: &PaneId, body: &Answer) -> Result<Json<Value>, ApiError> {
-    let _one = state.answering.for_pane(pane).lock_owned().await;
+    let _one = state.answering.take(pane.as_str()).await;
     let info = agent(state, pane).await?;
     body.target.check(&info)?;
     let shown = screen_menu(state, pane, &info).await?.filter(|menu| menu.title == body.title && menu.context == body.context).ok_or_else(moved)?;
@@ -599,13 +564,53 @@ async fn mode(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path
     Json(json!({"mode": claude::status::mode(&screen)}))
 }
 
+/// The folder the program in the pane is in.
+async fn folder(state: &AppState, pane: &PaneId) -> Option<PathBuf> {
+    let out = state.tmux.run(&["display-message", "-p", "-t", pane.as_str(), "#{pane_current_path}"]).await.ok()?;
+    Some(PathBuf::from(out.trim_end_matches('\n'))).filter(|path| path.is_absolute())
+}
+
+#[derive(Deserialize)]
+struct Names {
+    names: Vec<String>,
+}
+
+/// Which of the names on the pane's screen are files, as a program in it would find them: whole
+/// paths, those from `~`, and those from the pane's folder. The others are left out.
+async fn files(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>, Body(asked): Body<Names>) -> Json<Value> {
+    let folder = folder(&state, &pane).await;
+    let home = state.config.home.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let mut found = Vec::new();
+        for name in asked.names.into_iter().take(MAX_NAMES) {
+            let path = match name.strip_prefix("~/") {
+                Some(rest) => home.join(rest),
+                None if name.starts_with('/') => PathBuf::from(&name),
+                None => match &folder {
+                    Some(folder) => folder.join(&name),
+                    None => continue,
+                },
+            };
+            let path = normalize_lexical(&path);
+            // One the page cannot name back is one it cannot open.
+            let (Ok(meta), Some(shown)) = (std::fs::metadata(&path), path.to_str()) else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let modified = meta.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |at| at.as_millis() as u64);
+            found.push(json!({"name": name, "path": shown, "size": meta.len(), "modified": modified}));
+        }
+        found
+    });
+    Json(json!(found.await.unwrap_or_default()))
+}
+
 /// What can follow a slash in a message to the session in this pane.
 async fn commands(State(state): State<AppState>, Authed(_): Authed, Path(pane): Path<PaneId>) -> Json<Value> {
     if claude::inspect(&state, &pane).await.is_some_and(|info| info.kind() == "codex") {
         return Json(json!(claude::codex::commands()));
     }
-    let folder = state.tmux.run(&["display-message", "-p", "-t", pane.as_str(), "#{pane_current_path}"]).await.ok();
-    let folder = folder.map(|out| std::path::PathBuf::from(out.trim_end_matches('\n'))).filter(|path| path.is_absolute());
+    let folder = folder(&state, &pane).await;
     let claude_dir = state.config.claude_dir.clone();
     let found = tokio::task::spawn_blocking(move || claude::commands::find(&claude_dir, folder.as_deref())).await.unwrap_or_default();
     Json(json!(found))

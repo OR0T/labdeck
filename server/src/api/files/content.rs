@@ -130,6 +130,52 @@ fn detect_eol(bytes: &[u8]) -> &'static str {
     if crlf > 0 && crlf >= lf_only { "crlf" } else { "lf" }
 }
 
+/// The lines of a text, each with what ends it: a browser's text box makes `\n` of all of them.
+fn lines_with_ends(text: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(['\r', '\n']) {
+        let end = if rest[at..].starts_with("\r\n") { 2 } else { 1 };
+        out.push((&rest[..at], &rest[at..at + end]));
+        rest = &rest[at + end..];
+    }
+    out.push((rest, ""));
+    out
+}
+
+/// An edited text with the line ends the file had, where it had more than one kind. None where
+/// one kind will do. A line that is new gets the usual one.
+fn with_ends_of(old: &str, new: &str, usual: &str) -> Option<String> {
+    let before = lines_with_ends(old);
+    let mut kinds = before.iter().map(|(_, end)| *end).filter(|end| !end.is_empty());
+    let first = kinds.next()?;
+    if kinds.all(|end| end == first) && first != "\r" {
+        return None;
+    }
+    let after = lines_with_ends(new);
+    let same = |pair: &(&(&str, &str), &(&str, &str))| pair.0 .0 == pair.1 .0;
+    let head = before.iter().zip(&after).take_while(same).count();
+    let most = before.len().min(after.len()) - head;
+    let tail = before.iter().rev().zip(after.iter().rev()).take_while(same).count().min(most);
+    let mut out = String::with_capacity(new.len() + before.len());
+    for (n, (line, end)) in after.iter().enumerate() {
+        out.push_str(line);
+        if end.is_empty() {
+            break;
+        }
+        let from_end = after.len() - n;
+        let was = if n < head || before.len() == after.len() {
+            before[n].1
+        } else if from_end <= tail {
+            before[before.len() - from_end].1
+        } else {
+            ""
+        };
+        out.push_str(if was.is_empty() { usual } else { was });
+    }
+    Some(out)
+}
+
 /// Only a potential text file needs a sample. A PDF byte range, for instance,
 /// can go straight to that range without reading up to 2 MiB from the front.
 async fn shown(
@@ -494,7 +540,16 @@ pub async fn upload(
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "파일이 너무 큽니다."));
     }
 
-    let has_text_transform = target.encoding.as_deref() == Some("cp949")
+    // What the file holds now, for an edit: its line ends are not to change with it.
+    let before = match &old {
+        Some(meta) if is_edit && meta.is_file() && meta.len() <= FULL_SNIFF_LIMIT => {
+            let bytes = tokio::fs::read(&dest).await.unwrap_or_default();
+            if target.encoding.as_deref() == Some("cp949") { from_cp949(&bytes, false) } else { String::from_utf8(bytes).ok() }
+        }
+        _ => None,
+    };
+    let has_text_transform = before.as_ref().is_some_and(|text| text.contains('\r'))
+        || target.encoding.as_deref() == Some("cp949")
         || target.bom.as_deref() == Some("1")
         || target.eol.as_deref() == Some("crlf");
 
@@ -505,7 +560,12 @@ pub async fn upload(
         let raw_bytes = receive_to_vec(body, FULL_SNIFF_LIMIT.min(state.config.upload_limit)).await?;
         let text = String::from_utf8(raw_bytes)
             .map_err(|_| ApiError::bad_request("bad_text", "유효한 UTF-8 텍스트가 아닙니다."))?;
-        let text = if target.eol.as_deref() == Some("crlf") {
+        let usual = if target.eol.as_deref() == Some("crlf") { "\r\n" } else { "\n" };
+        let text = if let Some(kept) =
+            before.as_deref().and_then(|old| with_ends_of(old.strip_prefix('\u{feff}').unwrap_or(old), &text, usual))
+        {
+            kept
+        } else if target.eol.as_deref() == Some("crlf") {
             text.replace("\r\n", "\n").replace('\n', "\r\n")
         } else {
             text
@@ -616,6 +676,23 @@ fn _unused_io(_: &dyn Read, _: &dyn Seek, _: &dyn AsRawFd) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_edit_keeps_the_line_ends_of_the_other_lines() {
+        let ends = |old, new| super::with_ends_of(old, new, "\n");
+        assert_eq!(ends("a\nb\n", "a\nc\n"), None);
+        assert_eq!(ends("a\r\nb\r\n", "a\nc\n"), None);
+        // One line changed, one put between, one taken out, one added at the end.
+        assert_eq!(ends("a\r\nb\nc\r\nd", "a\nB\nc\nd").unwrap(), "a\r\nB\nc\r\nd");
+        assert_eq!(ends("a\r\nb\nc\r\nd", "a\nx\nb\nc\nd").unwrap(), "a\r\nx\nb\nc\r\nd");
+        assert_eq!(ends("a\r\nb\nc\r\nd", "a\nc\nd").unwrap(), "a\r\nc\r\nd");
+        assert_eq!(ends("a\r\nb\nc", "a\nb\nc\nd").unwrap(), "a\r\nb\nc\nd");
+        // Two places at once, and a progress line written with bare returns.
+        assert_eq!(ends("a\r\nb\nc\r\nd\n", "A\nb\nC\nd\n").unwrap(), "A\r\nb\nC\r\nd\n");
+        assert_eq!(ends("1%\r2%\rdone\nend\n", "1%\n2%\ndone\nEnd\n").unwrap(), "1%\r2%\rdone\nEnd\n");
+        assert_eq!(ends("a\r\na\na\r\n", "a\n").unwrap(), "a\r\n");
+        assert_eq!(ends("a\r\nb\n", "").unwrap(), "");
+    }
+
     use super::*;
 
     #[tokio::test]

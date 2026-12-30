@@ -3,16 +3,19 @@
 
 pub mod gpu;
 pub mod homes;
+pub mod io;
 pub mod processes;
 pub mod system;
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
 
 use crate::app::AppState;
 use crate::config::Config;
+use io::Flow;
 use processes::Process;
 
 /// A sample this young is given again instead of measuring anew, in seconds.
@@ -21,6 +24,10 @@ const FRESH: i64 = 1;
 const STALE: i64 = 30;
 /// After `nvidia-smi` failed, it is not asked again for this long, in seconds.
 const GPU_REST: i64 = 60;
+/// Where the kernel tells of a device by its number, and of what it is put together from.
+const BLOCKS: &str = "/sys/dev/block";
+/// Where a monitor may leave every user's disk reads and writes, in the state folder.
+const USER_IO: &str = "user-io.tsv";
 const USERS_SHOWN: usize = 8;
 const COMMAND_LIMIT: usize = 200;
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh"];
@@ -33,7 +40,20 @@ pub struct Sample {
     pub disks: Vec<system::Disk>,
     pub gpus: Vec<Gpu>,
     pub users: Vec<User>,
+    /// The part of the last ten seconds, 0 to 1, in which something waited for a disk.
+    pub io_stall: Option<f64>,
+    /// Who reads and writes, the most first; only the signed-in user where no monitor tells of the others.
+    pub io_users: Vec<IoUser>,
     pub jobs: Vec<Job>,
+}
+
+/// One user's bytes a second.
+#[derive(Debug, Clone, Serialize)]
+pub struct IoUser {
+    pub name: String,
+    pub mine: bool,
+    #[serde(flatten)]
+    pub flow: Flow,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -83,6 +103,8 @@ pub struct Job {
     pub cpu: f64,
     pub memory: u64,
     pub gpu_memory: u64,
+    /// Bytes read from and written to disks a second; `None` until two readings can be compared.
+    pub io: Option<Flow>,
     pub processes: usize,
     pub foreground: bool,
     pub pane: Option<PaneRef>,
@@ -103,10 +125,33 @@ struct Counters {
     cpu: system::CpuTicks,
     /// By pid: start time and CPU ticks.
     ticks: HashMap<u32, (u64, u64)>,
+    io: IoCounters,
 }
 
-fn counters(cpu: system::CpuTicks, all: &[Process]) -> Counters {
-    Counters { cpu, ticks: all.iter().map(|p| (p.pid, (p.start, p.ticks))).collect() }
+struct IoCounters {
+    /// Seconds since boot.
+    at: Option<f64>,
+    /// By the device's number.
+    disks: HashMap<String, io::Counted>,
+    /// The signed-in user's processes, by pid: start time and bytes.
+    mine: HashMap<u32, (u64, Flow)>,
+}
+
+fn counters(config: &Config, cpu: system::CpuTicks, all: &[Process], disks: &[system::Disk]) -> Counters {
+    let me = me();
+    let devices = io::devices(&config.proc_dir);
+    let counted = |disk: &system::Disk| Some((disk.device.clone(), devices.counted(Path::new(BLOCKS), &disk.device)?));
+    let io = IoCounters {
+        at: io::uptime(&config.proc_dir),
+        disks: disks.iter().filter_map(counted).collect(),
+        mine: all.iter().filter(|p| p.uid == me).filter_map(|p| Some((p.pid, (p.start, io::of_process(&config.proc_dir, p.pid)?)))).collect(),
+    };
+    Counters { cpu, ticks: all.iter().map(|p| (p.pid, (p.start, p.ticks))).collect(), io }
+}
+
+fn me() -> u32 {
+    // SAFETY: getuid has no preconditions.
+    unsafe { libc::getuid() }
 }
 
 #[derive(Default)]
@@ -132,9 +177,9 @@ impl Sampler {
         }
         let config = state.config.clone();
         if kept.counters.is_none() || now - kept.at > STALE {
-            let proc_dir = config.proc_dir.clone();
+            let from = config.clone();
             kept.counters = tokio::task::spawn_blocking(move || {
-                counters(system::cpu_ticks(&proc_dir), &processes::read(&proc_dir))
+                counters(&from, system::cpu_ticks(&from.proc_dir), &processes::read(&from.proc_dir), &system::disks(&from.disks))
             })
             .await
             .ok();
@@ -186,7 +231,9 @@ fn take(config: &Config, now: i64, before: Option<&Counters>, panes: &[PaneRef],
     let asked = config.nvidia_smi.as_deref().filter(|_| ask_gpus).map(|program| gpu::read(program, config.gpu_wait));
     let gpus_failed = matches!(asked, Some(None));
     let (gpus, apps) = asked.flatten().unwrap_or_default();
-    let me = unsafe { libc::getuid() };
+    let me = me();
+    let mut disks = system::disks(&config.disks);
+    let after = counters(config, cpu, &all, &disks);
 
     // Machine time that passed since the last reading; a process's share of it, times
     // the number of cores, is how many cores it kept busy.
@@ -215,10 +262,7 @@ fn take(config: &Config, now: i64, before: Option<&Counters>, panes: &[PaneRef],
     }
     let mut users: Vec<User> = totals.into_values().collect();
     users.sort_by(|a, b| b.gpu_memory.cmp(&a.gpu_memory).then(b.cpu.total_cmp(&a.cpu)).then(b.memory.cmp(&a.memory)).then(a.name.cmp(&b.name)));
-    let mine_at = users.iter().position(|u| u.mine);
-    let mine = mine_at.filter(|at| *at >= USERS_SHOWN).map(|at| users.remove(at));
-    users.truncate(USERS_SHOWN);
-    users.extend(mine);
+    keep_first(&mut users, |user| user.mine);
 
     let gpus = gpus
         .into_iter()
@@ -235,17 +279,56 @@ fn take(config: &Config, now: i64, before: Option<&Counters>, panes: &[PaneRef],
         })
         .collect();
 
-    let jobs = jobs(config, &all, me, panes, &cores_of, &gpu_of, cpu.boot);
+    // The counters of the disks and of the processes are compared over the time between them.
+    let then = before.map(|b| &b.io);
+    let seconds = then.and_then(|then| Some(after.io.at? - then.at?)).filter(|seconds| *seconds > 0.0);
+    for disk in &mut disks {
+        let both = after.io.disks.get(&disk.device).zip(then.and_then(|then| then.disks.get(&disk.device)));
+        disk.io = both.zip(seconds).map(|((now, then), seconds)| now.since(then, seconds));
+    }
+    let io_of = |p: &Process| -> Option<Flow> {
+        let seconds = seconds?;
+        let ((start, now), (started, then)) = after.io.mine.get(&p.pid).zip(then?.mine.get(&p.pid))?;
+        (start == started).then(|| now.per_second(*then, seconds))
+    };
+    let mut io_users: Vec<IoUser> = match io::of_users(&config.state_dir.join(USER_IO), now) {
+        Some(told) => {
+            let own = name(me);
+            told.into_iter().map(|(name, flow)| IoUser { mine: name == own, name, flow }).filter(|user| user.mine || user.flow.sum() > 0).collect()
+        }
+        None => sum(all.iter().map(&io_of)).map(|flow| IoUser { name: name(me), mine: true, flow }).into_iter().collect(),
+    };
+    io_users.sort_by(|a, b| b.flow.sum().cmp(&a.flow.sum()).then(a.name.cmp(&b.name)));
+    keep_first(&mut io_users, |user| user.mine);
+
+    let jobs = jobs(config, &all, me, panes, &cores_of, &gpu_of, &io_of, cpu.boot);
     let sample = Sample {
         at: now,
         cpu: Cpu { cores: cpu.cores, busy, load: system::load(&config.proc_dir) },
         memory: system::memory(&config.proc_dir),
-        disks: system::disks(&config.disks),
+        disks,
         gpus,
         users,
+        io_stall: io::stall(&config.proc_dir),
+        io_users,
         jobs,
     };
-    (sample, counters(cpu, &all), gpus_failed)
+    (sample, after, gpus_failed)
+}
+
+/// The first few, and the signed-in user after them when not among them.
+fn keep_first<T>(users: &mut Vec<T>, mine: impl Fn(&T) -> bool) {
+    let own = users.iter().position(mine).filter(|at| *at >= USERS_SHOWN).map(|at| users.remove(at));
+    users.truncate(USERS_SHOWN);
+    users.extend(own);
+}
+
+/// All together; `None` when none of them could be told.
+fn sum(flows: impl Iterator<Item = Option<Flow>>) -> Option<Flow> {
+    flows.flatten().reduce(|mut all, one| {
+        all.add(one);
+        all
+    })
 }
 
 fn jobs(
@@ -255,6 +338,7 @@ fn jobs(
     panes: &[PaneRef],
     cores_of: &dyn Fn(&Process) -> f64,
     gpu_of: &dyn Fn(u32) -> u64,
+    io_of: &dyn Fn(&Process) -> Option<Flow>,
     boot: i64,
 ) -> Vec<Job> {
     let by_pid: HashMap<u32, &Process> = all.iter().map(|p| (p.pid, p)).collect();
@@ -305,6 +389,7 @@ fn jobs(
             cpu,
             memory,
             gpu_memory,
+            io: sum(members.iter().map(|p| io_of(p))),
             processes: members.len(),
             foreground,
             pane: pane.map(|(pane, _)| pane.clone()),

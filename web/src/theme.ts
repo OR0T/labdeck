@@ -3,26 +3,30 @@
 import type { ITheme } from "@xterm/xterm";
 import { readPref, writePref } from "./prefs";
 
-export type Theme = "system" | "light" | "dark" | "night" | "warm";
-export type TerminalTheme = "app" | "light" | "dark" | "night" | "warm";
-export type Shown = "light" | "dark" | "night" | "warm";
+/** The themes there are, in the order the settings list them. */
+export const THEMES = ["light", "dark", "night", "warm", "owl", "owl-light"] as const;
+export type Shown = (typeof THEMES)[number];
+export type Theme = "system" | Shown;
+export type TerminalTheme = "app" | Shown;
 /** labdeck's own look, or one that looks like the Mac's own tools. */
 export type Design = "labdeck" | "raw";
 
 export const THEME_CHANGED = "labdeck-theme";
 
+const known = (value: string): value is Shown => (THEMES as readonly string[]).includes(value);
+
 export function shown(theme: Theme, deviceDark: boolean): Shown {
-  if (theme === "light" || theme === "dark" || theme === "night" || theme === "warm") return theme;
+  if (known(theme)) return theme;
   return deviceDark ? "dark" : "light";
 }
 
 export function shownTerminal(terminal: TerminalTheme, app: Shown): Shown {
-  return terminal === "light" || terminal === "dark" || terminal === "night" || terminal === "warm" ? terminal : app;
+  return known(terminal) ? terminal : app;
 }
 
 /** Whether a shown theme is dark, for embedded pages that know only light and dark. */
 export function isDarkTheme(value: string | undefined): boolean {
-  return value === "dark" || value === "night";
+  return value === "dark" || value === "night" || value === "owl";
 }
 
 export function shownDesign(design: Design): Design {
@@ -128,6 +132,50 @@ export const NIGHT_COLOURS: ITheme = {
   selectionBackground: "#2e4578",
 };
 
+// The owl pair comes from Night Owl and Light Owl by Sarah Drasner (MIT License,
+// github.com/sdras/night-owl-vscode-theme). Colours too pale to read on their ground are
+// moved in lightness alone, until every one but black has a contrast of 4.5:1. The light one
+// stands on a slightly warm ground, and its greys are warm too.
+export const OWL_COLOURS: ITheme = {
+  black: "#1d3b53",
+  red: "#ef5350",
+  green: "#22da6e",
+  yellow: "#c5e478",
+  blue: "#82aaff",
+  magenta: "#c792ea",
+  cyan: "#21c7a8",
+  white: "#d6deeb",
+  brightBlack: "#7f9bb3",
+  brightRed: "#ff8a87",
+  brightGreen: "#6ee7a0",
+  brightYellow: "#ffeb95",
+  brightBlue: "#a9c5ff",
+  brightMagenta: "#dcb8f5",
+  brightCyan: "#7fdbca",
+  brightWhite: "#ffffff",
+  selectionBackground: "#1d4a70",
+};
+
+export const OWL_LIGHT_COLOURS: ITheme = {
+  black: "#403f53",
+  red: "#d62624",
+  green: "#077e5c",
+  yellow: "#886a01",
+  blue: "#2174b0",
+  magenta: "#cb2c79",
+  cyan: "#207c74",
+  white: "#6e6a64",
+  brightBlack: "#5f5b56",
+  brightRed: "#ba211f",
+  brightGreen: "#066d50",
+  brightYellow: "#765c01",
+  brightBlue: "#1c6396",
+  brightMagenta: "#b02669",
+  brightCyan: "#1c6b65",
+  brightWhite: "#403f53",
+  selectionBackground: "#d9dfe6",
+};
+
 /** A colour of a style sheet, #rgb or #rrggbb, with nothing of it left but its hue. */
 export const clear = (colour: string) => (/^#[0-9a-f]{3}$/i.test(colour) ? colour.replace(/[0-9a-f]/gi, "$&$&") : colour) + "00";
 
@@ -136,14 +184,15 @@ export function terminalColours(): ITheme {
   const root = document.documentElement;
   const style = getComputedStyle(root);
   const foreground = style.getPropertyValue("--term-fg").trim();
-  const palette =
-    root.dataset.term === "night"
-      ? NIGHT_COLOURS
-      : root.dataset.term === "dark"
-        ? root.dataset.design === "raw"
-          ? RAW_COLOURS
-          : {}
-        : LIGHT_COLOURS;
+  const palettes: Record<Shown, ITheme> = {
+    light: LIGHT_COLOURS,
+    dark: root.dataset.design === "raw" ? RAW_COLOURS : {},
+    night: NIGHT_COLOURS,
+    warm: LIGHT_COLOURS,
+    owl: OWL_COLOURS,
+    "owl-light": OWL_LIGHT_COLOURS,
+  };
+  const palette = palettes[root.dataset.term as Shown] ?? LIGHT_COLOURS;
   const ground = style.getPropertyValue("--term-bg").trim();
   // On glass the terminal's own ground is left out, and what lies under it paints a thinner one
   // (glass.css). The colour itself stays, for the contrast of the text is reckoned from it.

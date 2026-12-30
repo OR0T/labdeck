@@ -65,6 +65,11 @@ pub struct Disk {
     pub path: PathBuf,
     pub total: u64,
     pub available: u64,
+    /// `major:minor` of the device the file system is on.
+    #[serde(skip)]
+    pub device: String,
+    /// `None` until two readings can be compared, and for a file system on no disk of this machine.
+    pub io: Option<super::io::Activity>,
 }
 
 /// Free space where each of `paths` lives. Paths on a file system already listed, and
@@ -87,7 +92,7 @@ pub fn disks(paths: &[PathBuf]) -> Vec<Disk> {
         }
         seen.push(meta.dev());
         let block = stats.f_frsize;
-        found.push(Disk { path: path.clone(), total: stats.f_blocks * block, available: stats.f_bavail * block });
+        found.push(Disk { path: path.clone(), total: stats.f_blocks * block, available: stats.f_bavail * block, device: format!("{}:{}", libc::major(meta.dev()), libc::minor(meta.dev())), io: None });
     }
     found
 }

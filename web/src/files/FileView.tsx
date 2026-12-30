@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { strings } from "../strings";
-import { FilePreviewBody, forgetDraft, ZoomButtons } from "./FilePreviewBody";
+import { forgetDraft } from "./drafts";
+import { FilePreviewBody, ZoomButtons } from "./FilePreviewBody";
 import { baseName, folderOf, folderUrl, viewAs } from "./format";
 import { download, openInTab } from "./open";
 import { safeDisplayName } from "./types";

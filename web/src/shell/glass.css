@@ -18,13 +18,13 @@
   --pane-tone: saturate(220%) contrast(45%) brightness(145%);
   --pane-blur: blur(36px) var(--pane-tone);
 }
-:root[data-glass]:is([data-theme="dark"], [data-theme="night"]) .desk {
+:root[data-glass]:is([data-theme="dark"], [data-theme="night"], [data-theme="owl"]) .desk {
   --pane: color-mix(in srgb, var(--bg) 58%, transparent);
   --pane-edge: rgba(255, 255, 255, 0.16);
   --pane-tone: saturate(190%) contrast(70%) brightness(45%);
   --pane-blur: blur(36px) var(--pane-tone);
 }
-:root[data-glass]:is([data-theme="light"], [data-theme="warm"]) .desk {
+:root[data-glass]:is([data-theme="light"], [data-theme="warm"], [data-theme="owl-light"]) .desk {
   --muted: color-mix(in srgb, var(--ink) 74%, var(--bg));
 }
 
@@ -140,14 +140,14 @@
   --term-pane: 30%;
   background: color-mix(in srgb, var(--term-bg) var(--term-pane), transparent);
 }
-:root[data-glass]:is([data-theme="dark"], [data-theme="night"]):is([data-term="dark"], [data-term="night"]) .desk .win:has(.term) {
+:root[data-glass]:is([data-theme="dark"], [data-theme="night"], [data-theme="owl"]):is([data-term="dark"], [data-term="night"], [data-term="owl"]) .desk .win:has(.term) {
   --pane: color-mix(in srgb, var(--bg) 42%, transparent);
   --pane-tone: saturate(200%) contrast(70%) brightness(68%);
 }
-:root[data-glass]:is([data-theme="dark"], [data-theme="night"]):is([data-term="dark"], [data-term="night"]) .desk .win .term {
+:root[data-glass]:is([data-theme="dark"], [data-theme="night"], [data-theme="owl"]):is([data-term="dark"], [data-term="night"], [data-term="owl"]) .desk .win .term {
   --term-pane: 16%;
 }
-:root[data-glass]:is([data-theme="light"], [data-theme="warm"]):is([data-term="dark"], [data-term="night"]) .desk .win .term,
-:root[data-glass]:is([data-theme="dark"], [data-theme="night"]):is([data-term="light"], [data-term="warm"]) .desk .win .term {
+:root[data-glass]:is([data-theme="light"], [data-theme="warm"], [data-theme="owl-light"]):is([data-term="dark"], [data-term="night"], [data-term="owl"]) .desk .win .term,
+:root[data-glass]:is([data-theme="dark"], [data-theme="night"], [data-theme="owl"]):is([data-term="light"], [data-term="warm"], [data-term="owl-light"]) .desk .win .term {
   --term-pane: 74%;
 }

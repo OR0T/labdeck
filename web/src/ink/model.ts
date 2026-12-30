@@ -22,6 +22,10 @@ export interface Notes {
   version: 1;
   rev: number;
   pages: Record<string, Stroke[]>;
+  /** The name of this save, on its way to the server. */
+  save?: string;
+  /** The names of the last saves, from the server. */
+  saves?: string[];
 }
 
 const tenth = (value: number) => Math.round(value * 10) / 10;

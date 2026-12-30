@@ -1,4 +1,5 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { readPref } from "../prefs";
 
 /** Whether what a window shows can be seen: false while the window is put away, on another
  *  desktop, or wholly under other windows. A screen that asks the server on a timer stops then,
@@ -10,6 +11,29 @@ export const useSeen = () => useContext(Seen);
  *  it keeps its connections. */
 export const Away = createContext(false);
 export const useAway = () => useContext(Away);
+
+const REST_MS = 20_000;
+
+/** Whether the whole page has been hidden for a while: another tab, or an app put away. What is
+ *  quick to make again, as the drawing of a page is, need not be kept until then. */
+export function useRests(): boolean {
+  const [rests, setRests] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const changed = () => {
+      clearTimeout(timer);
+      if (document.hidden) timer = setTimeout(() => setRests(true), readPref("rest-ms", REST_MS));
+      else setRests(false);
+    };
+    changed();
+    document.addEventListener("visibilitychange", changed);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", changed);
+    };
+  }, []);
+  return rests;
+}
 
 /** Whether the window is the one in front, with the desktop as it is worked in: not while all
  *  windows are shown at once. A screen outside a window is always in front. */

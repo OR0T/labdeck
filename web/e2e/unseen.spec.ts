@@ -1,9 +1,11 @@
 // What a window that nothing shows stops doing, and what it keeps.
 import type { Page, WebSocket as Socket } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { append, expect, say, test, type Lab } from "./fixtures";
+import { tinyPdf } from "./pdf";
 
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 900, "wide screens only");
 
@@ -45,6 +47,8 @@ async function redrawn(lab: Lab, page: Page) {
     return count;
   });
   lab.tmux("send-keys", "-t", "main:0.0", "C-c");
+  // The prompt is back: what is typed before that is lost.
+  await expect.poll(() => lab.screen("main:0.0").trimEnd().split("\n").at(-1)).not.toMatch(/going on$|\^C$/);
   return changes;
 }
 
@@ -238,6 +242,17 @@ test("a terminal shown again takes its size back from a device that changed it m
   await expect.poll(() => told(page)).toBe("60x15");
   await back(page);
   await expect.poll(() => size(lab)).toBe(mine);
+  await expect.poll(() => told(page)).toBe(mine);
+
+  // A different space to fit on return must still produce a new grid.
+  await minimise(page);
+  await expect(host(page)).toBeHidden();
+  const { width, height } = page.viewportSize()!;
+  await page.setViewportSize({ width: width - 160, height });
+  await back(page);
+  await expect.poll(() => parseInt(size(lab), 10)).toBeLessThan(parseInt(mine, 10));
+  expect(parseInt(size(lab), 10)).toBeGreaterThan(60);
+  await expect.poll(() => told(page)).toBe(size(lab));
 });
 
 for (const [where, leave] of [["put away", minimise], ["on another desktop", otherDesktop]] as const) {
@@ -494,4 +509,35 @@ test("a terminal follows its window that was another size for a moment while the
   await expect.poll(fits).toBe(true);
   await page.setViewportSize(small);
   await expect.poll(fits).toBe(true);
+});
+
+test("the pages of a PDF give their pictures back while the whole page is hidden, and are there again where they were", async ({ lab, signedIn: page }) => {
+  await page.addInitScript(() => localStorage.setItem("labdeck.rest-ms", "1000"));
+  mkdirSync(join(lab.home, "papers"), { recursive: true });
+  const path = join(lab.home, "papers", "long.pdf");
+  writeFileSync(path, tinyPdf(12));
+  await desktop(lab, page, `/papers/view?path=${encodeURIComponent(path)}`);
+  const pages = page.locator(".pdf-pages");
+  const pixels = () => pages.evaluate((all) => [...all.querySelectorAll("canvas")].reduce((sum, canvas) => sum + canvas.width * canvas.height, 0));
+  const drawn = page.locator('[data-testid="page"] canvas[data-drawn]');
+  const hide = (on: boolean) =>
+    page.evaluate((on) => {
+      Object.defineProperty(document, "hidden", { get: () => on, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, on);
+  await expect(drawn.first()).toBeAttached();
+  await pages.evaluate((all) => (all.scrollTop = 1500));
+  await page.waitForTimeout(500);
+  const at = await pages.evaluate((all) => all.scrollTop);
+  expect(await pixels()).toBeGreaterThan(500_000);
+  // Hidden for a moment only, they stay.
+  await hide(true);
+  await hide(false);
+  await page.waitForTimeout(1300);
+  expect(await pixels()).toBeGreaterThan(500_000);
+  await hide(true);
+  await expect.poll(pixels).toBe(0);
+  await hide(false);
+  await expect(drawn.first()).toBeAttached();
+  expect(await pages.evaluate((all) => all.scrollTop)).toBe(at);
 });

@@ -26,6 +26,15 @@ export function removePref(key: string) {
   }
 }
 
+/** Texts and handwriting not saved yet, kept for the one who wrote them: gone when they sign out. */
+export function forgetUnsaved() {
+  try {
+    for (const key of Object.keys(localStorage)) if (/^labdeck\.(text-draft|ink-left):/.test(key)) localStorage.removeItem(key);
+  } catch {
+    // see above
+  }
+}
+
 export const FONT_MIN = 11;
 export const FONT_MAX = 20;
 export const FONT_DEFAULT = 14;

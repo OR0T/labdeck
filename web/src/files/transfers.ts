@@ -19,7 +19,17 @@ interface FsEntry {
   };
 }
 
-async function readEntry(entry: FsEntry, prefix: string): Promise<DroppedFile[]> {
+/** What cannot be read (a file gone, or not allowed) is told to `missed`, and the rest comes. */
+async function readEntry(entry: FsEntry, prefix: string, missed: (name: string) => void): Promise<DroppedFile[]> {
+  try {
+    return await read(entry, prefix, missed);
+  } catch {
+    missed(entry.name);
+    return [];
+  }
+}
+
+async function read(entry: FsEntry, prefix: string, missed: (name: string) => void): Promise<DroppedFile[]> {
   if (entry.isFile && entry.file) {
     const file = await new Promise<File>((resolve, reject) => entry.file!(resolve, reject));
     return [{ file, relPath: prefix ? `${prefix}/${entry.name}` : entry.name }];
@@ -35,7 +45,7 @@ async function readEntry(entry: FsEntry, prefix: string): Promise<DroppedFile[]>
     const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
     const out: DroppedFile[] = [];
     for (const child of children) {
-      out.push(...(await readEntry(child, nextPrefix)));
+      out.push(...(await readEntry(child, nextPrefix, missed)));
     }
     return out;
   }
@@ -43,7 +53,7 @@ async function readEntry(entry: FsEntry, prefix: string): Promise<DroppedFile[]>
 }
 
 /** Extracts files and recursively traverses dropped folders from a DataTransfer. */
-export async function extractDroppedFiles(dt: DataTransfer): Promise<DroppedFile[]> {
+export async function extractDroppedFiles(dt: DataTransfer, missed: (name: string) => void = () => undefined): Promise<DroppedFile[]> {
   const items = [...(dt.items ?? [])];
   const entries: FsEntry[] = [];
   for (const item of items) {
@@ -54,7 +64,7 @@ export async function extractDroppedFiles(dt: DataTransfer): Promise<DroppedFile
   if (entries.length > 0) {
     const out: DroppedFile[] = [];
     for (const entry of entries) {
-      out.push(...(await readEntry(entry, "")));
+      out.push(...(await readEntry(entry, "", missed)));
     }
     return out;
   }

@@ -142,6 +142,68 @@ async fn disks_report_each_file_system_once() {
     assert!(found[0]["available"].as_u64().unwrap() <= found[0]["total"].as_u64().unwrap());
 }
 
+/// What the system tells of the disk `dir` is on, and of what a process of the user has done.
+fn disk_counters(proc_dir: &Path, dir: &Path, up: f64, sectors: [u64; 2], busy: u64) {
+    use std::os::unix::fs::MetadataExt;
+    let dev = std::fs::metadata(dir).unwrap().dev();
+    put(proc_dir, "uptime", &format!("{up:.2} 1.00\n"));
+    put(proc_dir, "diskstats", &format!("{:4} {:7} disk 5 0 {} 1 6 0 {} 2 0 {busy} 3 0 0 0 0\n", libc::major(dev), libc::minor(dev), sectors[0], sectors[1]));
+}
+
+fn process_io(proc_dir: &Path, pid: u32, read: u64, write: u64, cancelled: u64) {
+    put(proc_dir, &format!("{pid}/io"), &format!("rchar: 1\nwchar: 2\nsyscr: 3\nsyscw: 4\nread_bytes: {read}\nwrite_bytes: {write}\ncancelled_write_bytes: {cancelled}\n"));
+}
+
+#[tokio::test]
+async fn reads_and_writes_are_told_per_disk_user_and_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let disks = vec![dir.path().to_path_buf()];
+    let (app, client) = app_with(|config| config.disks = disks).await;
+    let told = app.state_dir.path().join("user-io.tsv");
+    let proc_dir = app.proc_dir.path();
+    let gib_pages = (1u64 << 30) / unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+    process(proc_dir, &plain(700, me(), 0, gib_pages + 1));
+    process(proc_dir, &plain(900, me() + 1, 0, 10));
+    process_io(proc_dir, 700, 1000, 5000, 1000);
+    disk_counters(proc_dir, dir.path(), 100.0, [1000, 2000], 500);
+    put(proc_dir, "pressure/io", "some avg10=12.50 avg60=1.00 avg300=0.10 total=5\nfull avg10=3.00 avg60=1.00 avg300=0.10 total=4\n");
+    cpu(proc_dir, 100, 100, 800);
+    let first = machine(&app, &client).await;
+    assert_eq!(first["disks"][0]["io"], Value::Null, "no time passed between the two readings");
+    assert_eq!(first["io_users"], json!([]));
+    assert!(close(&first["io_stall"], 0.125));
+
+    process_io(proc_dir, 700, 3000, 9000, 2000);
+    disk_counters(proc_dir, dir.path(), 102.0, [1400, 2100], 1500);
+    app.clock.advance(5);
+    let sample = machine(&app, &client).await;
+    assert_eq!(sample["disks"][0]["io"], json!({"read": 400 * 512 / 2, "write": 100 * 512 / 2, "busy": 0.5}));
+    assert!(sample["disks"][0].get("device").is_none());
+    // Nobody tells of the others here: the system lets each see only their own.
+    let mine = json!({"read": 1000, "write": 1500});
+    assert_eq!(sample["io_users"].as_array().unwrap().len(), 1);
+    assert_eq!(sample["io_users"][0]["mine"], true);
+    assert_eq!([&sample["io_users"][0]["read"], &sample["io_users"][0]["write"]], [&mine["read"], &mine["write"]]);
+    let job = sample["jobs"].as_array().unwrap().iter().find(|j| j["pid"] == 700).unwrap();
+    assert_eq!(job["io"], mine);
+
+    // A monitor's numbers are for everyone; who does nothing is left out, but never me.
+    let own = sample["io_users"][0]["name"].as_str().unwrap().to_string();
+    let scan = |at: i64| format!("# cache\n# scanned_at_unix={at}\nidle\t0\t0\n{own}\t0\t0\nkim\t10\t500\nlee\t4000.7\t0\nbroken\tx\n");
+    std::fs::write(&told, scan(app.clock.now())).unwrap();
+    app.clock.advance(5);
+    let sample = machine(&app, &client).await;
+    assert_eq!(
+        sample["io_users"],
+        json!([{"name": "lee", "mine": false, "read": 4000, "write": 0}, {"name": "kim", "mine": false, "read": 10, "write": 500}, {"name": own, "mine": true, "read": 0, "write": 0}])
+    );
+    // One that has stopped is not believed.
+    std::fs::write(&told, scan(app.clock.now() - 3600)).unwrap();
+    app.clock.advance(5);
+    let sample = machine(&app, &client).await;
+    assert!(sample["io_users"].as_array().unwrap().iter().all(|user| user["mine"] == true));
+}
+
 #[tokio::test]
 async fn gpus_come_from_nvidia_smi_and_odd_values_are_left_empty() {
     let dir = tempfile::tempdir().unwrap();
@@ -271,7 +333,7 @@ async fn commands_in_panes_and_heavy_ones_outside_are_jobs() {
     assert_eq!(
         jobs[0],
         json!({"id": format!("500:{shell}"), "pid": 500, "started": 1_700_000_002, "command": "python train.py --lr 0.1", "cpu": 1.0, "memory": 150 * page,
-               "gpu_memory": 1024 * MIB, "processes": 2, "foreground": true, "pane": in_pane})
+               "gpu_memory": 1024 * MIB, "io": null, "processes": 2, "foreground": true, "pane": in_pane})
     );
     assert_eq!(jobs[1]["pane"], Value::Null);
     assert_eq!(jobs[1]["command"], "big");

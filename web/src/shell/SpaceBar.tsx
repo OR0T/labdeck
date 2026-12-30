@@ -67,7 +67,12 @@ export function SpaceBar({ spaces, current, spaceName, onSelect, onRename, onAdd
                   ? { transform: `translate3d(${shift}px, 0, 0)` }
                   : undefined
             }
-            onPointerDown={(event) => onItemPointerDown(index, event)}
+            onPointerDown={(event) => {
+              // A key typed before the deferred focus check would make a clicked
+              // button :focus-visible and keep the keyboard from the terminal.
+              if (event.pointerType === "mouse" && event.button === 0) event.preventDefault();
+              onItemPointerDown(index, event);
+            }}
             onKeyDown={(event) => onKeyDown(index, event)}
             onClick={() => {
               if (consumeSuppressedClick()) return;

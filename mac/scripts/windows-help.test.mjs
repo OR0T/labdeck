@@ -58,7 +58,7 @@ test("first-use searches lead to the SSH, port and login instructions, including
   const { search, visible } = guide();
   for (const [query, expected] of [
     ["SSH 별칭 -p", /Host my-lab[\s\S]*Port 2222[\s\S]*새로고침/],
-    ["실제 포트", /8770[\s\S]*9012[\s\S]*이 PC의 포트/],
+    ["실제 포트", /내 계정[\s\S]*8770[\s\S]*9012[\s\S]*직접 입력[\s\S]*이 PC의 포트/],
     ["인증 실패 BatchMode", /ssh -o BatchMode=yes my-lab exit/],
     ["첫로그인 설정코드", /Linux 터미널[\s\S]*~\/\.local\/bin\/labdeck setup-code[\s\S]*10분[\s\S]*10자/],
     ["안내 다시보기", /처음 연결 안내[\s\S]*로그인 후 설정 → 사용 안내[\s\S]*이전 버전[\s\S]*도움말 → Windows 사용법/],
@@ -67,6 +67,20 @@ test("first-use searches lead to the SSH, port and login instructions, including
     assert.equal(visible().length, 1, query);
     assert.match(visible()[0].textContent, expected, query);
   }
+});
+
+test("Codex help covers program-first use, switching agents and starting from a shell", () => {
+  const { search, visible } = guide();
+  for (const [query, steps] of [
+    ["프로그램 코덱스", /새 작업 공간[\s\S]*툴 창[\s\S]*에이전트[\s\S]*Codex 시작[\s\S]*멈춤/],
+    ["AI 변경", /변경[\s\S]*프로그램[\s\S]*이전 AI의 대화/],
+    ["tmux Codex", /새 세션[\s\S]*codex[\s\S]*대화[\s\S]*터미널/],
+  ]) {
+    search(query);
+    assert.equal(visible().length, 1, query);
+    assert.match(visible()[0].textContent, steps, query);
+  }
+  assert.doesNotMatch(html, /Claude Code용입니다/);
 });
 
 test("print restores search results and Esc restores expanded topics outside IME composition", () => {

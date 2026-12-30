@@ -650,7 +650,11 @@ async fn the_cursor_belongs_to_the_screen_it_comes_with() {
     let server = Tmux { bin: common::tmux_bin(), socket: Some(tmux.socket.clone()) };
     let reader = Session::start(&server, tmux.run(&["display-message", "-p", "-t", "base:", "#{session_id}"]).parse().unwrap(), Default::default(), Default::default()).unwrap();
     let (mut looked, mut wrong) = (0, Vec::new());
-    for _ in 0..1500 {
+    // On a busy computer fewer of them are whole.
+    for _ in 0..10_000 {
+        if looked == 600 {
+            break;
+        }
         let mut viewer = reader.subscribe(&pane);
         let Some(Event::Screen { data, .. }) = viewer.events.recv().await else { panic!("the screen comes first") };
         reader.unsubscribe(&pane, viewer.id);
@@ -663,7 +667,7 @@ async fn the_cursor_belongs_to_the_screen_it_comes_with() {
             wrong.push((at + 1, cursor));
         }
     }
-    assert!(looked > 500, "{looked} screens were whole");
+    assert!(looked == 600, "{looked} screens were whole");
     assert!(wrong.is_empty(), "of {looked} screens {} had the cursor elsewhere (row, cursor): {:?}", wrong.len(), &wrong[..wrong.len().min(9)]);
 }
 

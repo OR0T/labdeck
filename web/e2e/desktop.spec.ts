@@ -1800,3 +1800,40 @@ test("what leads to another application opens beside the window it was pressed i
   await terminal.getByRole("link", { name: "세션 목록" }).click();
   await expect(windows(page)).toHaveCount(1);
 });
+
+test("a window whose screen cannot be shown says so, and the others go on", async ({ lab, signedIn: page }) => {
+  await page.goto(`${lab.url}/api/desk`);
+  await page.evaluate(() => localStorage.setItem("labdeck.layout", '"desktop"'));
+  await page.goto(`${lab.url}/s/main?view=term`);
+  await expect(page.locator(".term-host[data-renderer]")).toBeVisible();
+  let broken = true;
+  await page.route(/\/assets\/Machine-[^/]*\.js/, (route) => (broken ? route.abort() : route.continue()));
+  // The page loads itself once more for a part that does not come, as after an update.
+  await page.goto(`${lab.url}/machine`);
+  const failed = page.getByRole("alert").filter({ hasText: "이 화면을 보여 주지 못했습니다" });
+  await expect(failed).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".term-host[data-renderer]")).toBeAttached();
+  await expect(page.getByTestId("window")).toHaveCount(2);
+  broken = false;
+  await failed.getByRole("button", { name: /다시 열기|labdeck 새로 고침/ }).last().click();
+  await expect(page.getByText("CPU").first()).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
+test("a reload right after a window went elsewhere finds it there, also when its last save did not come through", async ({ lab, signedIn: page }) => {
+  lab.tmux("new-session", "-d", "-s", "other", "-x", "100", "-y", "30", "/bin/sh");
+  await page.goto(`${lab.url}/api/desk`);
+  await page.evaluate(() => localStorage.setItem("labdeck.layout", '"desktop"'));
+  await page.goto(`${lab.url}/s/main`);
+  await expect(page.getByTestId("window")).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => fetch("/api/desk", { headers: { "x-labdeck-key": JSON.parse(localStorage.getItem("labdeck.device-key") ?? '""') } }).then((r) => r.text()))).toContain("/s/main");
+  await page.route(/\/api\/desk$/, (route) => (route.request().method() === "PUT" ? route.abort() : route.continue()));
+  await page.locator(".session-tabs").getByRole("tab", { name: "other" }).dispatchEvent("click");
+  await expect(page).toHaveURL(/\/s\/other$/);
+  await page.reload();
+  await expect(page.getByRole("dialog", { name: "other" })).toBeVisible();
+  await expect(page.getByTestId("window")).toHaveCount(1);
+  // The server is told once it can be.
+  await page.unroute(/\/api\/desk$/);
+  await expect.poll(() => page.evaluate(() => fetch("/api/desk", { headers: { "x-labdeck-key": JSON.parse(localStorage.getItem("labdeck.device-key") ?? '""') } }).then((r) => r.text())), { timeout: 15_000 }).toContain("/s/other");
+});

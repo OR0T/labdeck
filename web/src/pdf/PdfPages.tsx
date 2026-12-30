@@ -3,6 +3,7 @@ import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { drawScale } from "../ink/model";
 import { keepInPlace, pinch, type Focus } from "./pinch";
+import { useRests } from "../shell/seen";
 import { strings } from "../strings";
 import "./pdf.css";
 
@@ -26,12 +27,13 @@ function letGo(canvas: HTMLCanvasElement) {
   canvas.height = 0;
 }
 
-function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?: Overlay }) {
+function PdfPage({ doc, number, rests, overlay }: { doc: Doc; number: number; rests: boolean; overlay?: Overlay }) {
   const holder = useRef<HTMLDivElement>(null);
   /** The drawing on screen. It is made here rather than by React, so that a new drawing,
    *  made aside, can take its place whole. */
   const canvas = useRef<HTMLCanvasElement | null>(null);
-  const [near, setNear] = useState(false);
+  const [close, setNear] = useState(false);
+  const near = close && !rests;
   const [aspect, setAspect] = useState(USUAL_ASPECT);
   const [width, setWidth] = useState(0);
 
@@ -49,7 +51,7 @@ function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?:
 
   // The page is drawn when it comes near the screen, and again when its size changes.
   // Far from the screen it gives its bitmap back: a long paper would otherwise hold more
-  // canvas memory than a phone or tablet allows.
+  // canvas memory than a phone or tablet allows. So it does once the whole page is hidden for a while.
   useEffect(() => {
     if (!near) {
       const shown = canvas.current;
@@ -109,6 +111,7 @@ function PdfPage({ doc, number, overlay }: { doc: Doc; number: number; overlay?:
 /** Every page of a PDF, one under the other, drawn as it comes near the screen. */
 export default function PdfPages({ url, zoom, onZoom, overlay, onError }: { url: string; zoom: number; onZoom: (zoom: number) => void; overlay?: Overlay; onError?: () => void }) {
   const [doc, setDoc] = useState<Doc | null>(null);
+  const rests = useRests();
   const failed = useRef(onError);
   failed.current = onError;
   const scroller = useRef<HTMLDivElement>(null);
@@ -148,7 +151,7 @@ export default function PdfPages({ url, zoom, onZoom, overlay, onError }: { url:
   return (
     <div className="pdf-pages" ref={scroller}>
       <div className="pdf-sheet" ref={sheet} style={{ width: `${zoom * 100}%` }}>
-        {doc && Array.from({ length: doc.numPages }, (_, n) => <PdfPage key={n + 1} doc={doc} number={n + 1} overlay={overlay} />)}
+        {doc && Array.from({ length: doc.numPages }, (_, n) => <PdfPage key={n + 1} doc={doc} number={n + 1} rests={rests} overlay={overlay} />)}
       </div>
     </div>
   );

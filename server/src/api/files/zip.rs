@@ -160,6 +160,8 @@ struct CdEntry {
     name: Vec<u8>,
     crc: u32,
     size: u64,
+    /// Its sizes are of eight bytes, as the head before the file said.
+    large: bool,
     offset: u64,
     dos_time: u16,
     dos_date: u16,
@@ -187,8 +189,16 @@ struct ZipStreamer {
     tx: mpsc::Sender<Result<Vec<u8>, std::io::Error>>,
     offset: u64,
     entries: Vec<CdEntry>,
+    /// What is not in the archive, and why.
+    left: Vec<String>,
     aborted: bool,
 }
+
+/// Told in the archive itself, by a file that lists them: at most this many.
+const MOST_LEFT: usize = 2000;
+/// From this size on a file's sizes are written with eight bytes; a little below what four hold,
+/// as the file may still grow.
+const LARGE: u64 = 0xFFFF_FFFF - 64 * 1024 * 1024;
 
 impl ZipStreamer {
     fn is_cancelled(&self) -> bool {
@@ -240,6 +250,7 @@ impl ZipStreamer {
             name,
             crc: 0,
             size: 0,
+            large: false,
             offset,
             dos_time,
             dos_date,
@@ -252,15 +263,29 @@ impl ZipStreamer {
     fn write_file(&mut self, disk_path: &Path, zip_name: &str, mtime: i64, mode: u32) -> bool {
         // Open with O_NOFOLLOW | O_NONBLOCK and verify S_ISREG so FIFOs never hang and symlinks are never followed.
         let Ok((mut file, _)) = open_regular_nonblock(disk_path, false) else {
+            self.leave(zip_name, UNREADABLE);
             return true;
         };
+        let large = file.metadata().is_ok_and(|meta| meta.len() >= LARGE);
+        self.write_from(&mut file, large, zip_name, mtime, mode)
+    }
+
+    fn leave(&mut self, zip_name: &str, why: &str) {
+        if self.left.len() < MOST_LEFT {
+            self.left.push(format!("{zip_name} ({why})"));
+        } else if self.left.len() == MOST_LEFT {
+            self.left.push("…".into());
+        }
+    }
+
+    fn write_from(&mut self, file: &mut dyn Read, large: bool, zip_name: &str, mtime: i64, mode: u32) -> bool {
         let name = zip_name.as_bytes().to_vec();
         let (dos_time, dos_date) = unix_to_dos(mtime);
         let offset = self.offset;
 
         let mut hdr = Vec::with_capacity(30 + name.len());
         hdr.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        hdr.extend_from_slice(&20u16.to_le_bytes());
+        hdr.extend_from_slice(&(if large { 45u16 } else { 20 }).to_le_bytes());
         hdr.extend_from_slice(&0x0808u16.to_le_bytes()); // data descriptor + UTF-8
         hdr.extend_from_slice(&0u16.to_le_bytes()); // store
         hdr.extend_from_slice(&dos_time.to_le_bytes());
@@ -269,8 +294,14 @@ impl ZipStreamer {
         hdr.extend_from_slice(&0u32.to_le_bytes());
         hdr.extend_from_slice(&0u32.to_le_bytes());
         hdr.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        hdr.extend_from_slice(&0u16.to_le_bytes());
+        // Sizes of eight bytes after the file have to be announced here.
+        hdr.extend_from_slice(&(if large { 20u16 } else { 0 }).to_le_bytes());
         hdr.extend_from_slice(&name);
+        if large {
+            hdr.extend_from_slice(&0x0001u16.to_le_bytes());
+            hdr.extend_from_slice(&16u16.to_le_bytes());
+            hdr.extend_from_slice(&[0; 16]);
+        }
         if !self.send(hdr) {
             return false;
         }
@@ -299,7 +330,7 @@ impl ZipStreamer {
         let mut dd = Vec::with_capacity(24);
         dd.extend_from_slice(&0x0807_4b50u32.to_le_bytes());
         dd.extend_from_slice(&crc.to_le_bytes());
-        if size >= 0xFFFF_FFFF {
+        if large || size >= 0xFFFF_FFFF {
             dd.extend_from_slice(&size.to_le_bytes());
             dd.extend_from_slice(&size.to_le_bytes());
         } else {
@@ -314,6 +345,7 @@ impl ZipStreamer {
             name,
             crc,
             size,
+            large: large || size >= 0xFFFF_FFFF,
             offset,
             dos_time,
             dos_date,
@@ -332,14 +364,14 @@ impl ZipStreamer {
         let mut need_zip64 = self.entries.len() >= 0xFFFF || cd_start >= 0xFFFF_FFFF;
 
         for e in &self.entries {
-            let needs_64_entry = e.size >= 0xFFFF_FFFF || e.offset >= 0xFFFF_FFFF;
+            let needs_64_entry = e.large || e.offset >= 0xFFFF_FFFF;
             if needs_64_entry {
                 need_zip64 = true;
             }
             let mut extra = Vec::new();
             if needs_64_entry {
                 let mut fields = Vec::new();
-                if e.size >= 0xFFFF_FFFF {
+                if e.large {
                     fields.extend_from_slice(&e.size.to_le_bytes());
                     fields.extend_from_slice(&e.size.to_le_bytes());
                 }
@@ -352,6 +384,7 @@ impl ZipStreamer {
             }
             let flags: u16 = if e.is_dir { 0x0800 } else { 0x0808 };
             let version_needed: u16 = if needs_64_entry { 45 } else { 20 };
+            let short = if e.large { u32::MAX } else { e.size as u32 };
 
             cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
             cd.extend_from_slice(&((3u16 << 8) | version_needed).to_le_bytes());
@@ -361,8 +394,8 @@ impl ZipStreamer {
             cd.extend_from_slice(&e.dos_time.to_le_bytes());
             cd.extend_from_slice(&e.dos_date.to_le_bytes());
             cd.extend_from_slice(&e.crc.to_le_bytes());
-            cd.extend_from_slice(&(e.size.min(0xFFFF_FFFF) as u32).to_le_bytes());
-            cd.extend_from_slice(&(e.size.min(0xFFFF_FFFF) as u32).to_le_bytes());
+            cd.extend_from_slice(&short.to_le_bytes());
+            cd.extend_from_slice(&short.to_le_bytes());
             cd.extend_from_slice(&(e.name.len() as u16).to_le_bytes());
             cd.extend_from_slice(&(extra.len() as u16).to_le_bytes());
             cd.extend_from_slice(&0u16.to_le_bytes());
@@ -429,8 +462,11 @@ impl Names {
     }
 }
 
+const UNREADABLE: &str = "읽을 수 없음";
+const LINK: &str = "다른 곳을 가리키는 링크";
+
 fn stream_zip(paths: Vec<PathBuf>, tx: mpsc::Sender<Result<Vec<u8>, std::io::Error>>) {
-    let mut writer = ZipStreamer { tx, offset: 0, entries: Vec::new(), aborted: false };
+    let mut writer = ZipStreamer { tx, offset: 0, entries: Vec::new(), left: Vec::new(), aborted: false };
     let mut visited_dirs: HashSet<(u64, u64)> = HashSet::new();
     let mut emitted = 0usize;
     let roots = paths.clone();
@@ -440,14 +476,18 @@ fn stream_zip(paths: Vec<PathBuf>, tx: mpsc::Sender<Result<Vec<u8>, std::io::Err
         if writer.is_cancelled() || emitted >= MAX_ZIP_ENTRIES {
             break;
         }
-        let Ok(meta) = std::fs::symlink_metadata(&root) else { continue };
-        if meta.file_type().is_symlink() {
-            continue; // Never follow top-level symlinks when archiving.
-        }
         let base_name = root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "root".to_string());
+        let Ok(meta) = std::fs::symlink_metadata(&root) else {
+            writer.leave(&base_name, UNREADABLE);
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            writer.leave(&base_name, LINK); // Never follow top-level symlinks when archiving.
+            continue;
+        }
         let base_name = names.own(base_name);
         if meta.is_file() {
             emitted += 1;
@@ -469,7 +509,10 @@ fn stream_zip(paths: Vec<PathBuf>, tx: mpsc::Sender<Result<Vec<u8>, std::io::Err
                 if !writer.write_dir(&prefix, dmeta.mtime(), dmeta.mode()) {
                     break;
                 }
-                let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+                let Ok(rd) = std::fs::read_dir(&dir) else {
+                    writer.leave(&format!("{prefix}/"), UNREADABLE);
+                    continue;
+                };
                 let budget = MAX_ZIP_ENTRIES.saturating_sub(emitted).saturating_add(1);
                 let mut children: Vec<PathBuf> = rd.flatten().take(budget).map(|e| e.path()).collect();
                 children.sort();
@@ -477,11 +520,15 @@ fn stream_zip(paths: Vec<PathBuf>, tx: mpsc::Sender<Result<Vec<u8>, std::io::Err
                     if writer.is_cancelled() {
                         break;
                     }
-                    let Ok(cmeta) = std::fs::symlink_metadata(&child) else { continue };
-                    if cmeta.file_type().is_symlink() {
-                        continue; // Never follow symlinks when archiving directories.
-                    }
                     let cname = child.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let Ok(cmeta) = std::fs::symlink_metadata(&child) else {
+                        writer.leave(&format!("{prefix}/{cname}"), UNREADABLE);
+                        continue;
+                    };
+                    if cmeta.file_type().is_symlink() {
+                        writer.leave(&format!("{prefix}/{cname}"), LINK); // Never follow symlinks when archiving directories.
+                        continue;
+                    }
                     let rel = names.own(format!("{prefix}/{cname}"));
                     if cmeta.is_dir() {
                         if stack.len() < MAX_ZIP_ENTRIES {
@@ -503,6 +550,11 @@ fn stream_zip(paths: Vec<PathBuf>, tx: mpsc::Sender<Result<Vec<u8>, std::io::Err
     if emitted >= MAX_ZIP_ENTRIES && !writer.is_cancelled() && entries(&roots) > MAX_ZIP_ENTRIES {
         // It grew since the ticket was given: a broken download, not an archive that looks whole.
         writer.abort_with_error(std::io::Error::other("too many files for one archive"));
+    }
+    if !writer.left.is_empty() && !writer.is_cancelled() {
+        let text = format!("이 ZIP에 들어가지 못한 것\n\n{}\n", writer.left.join("\n"));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+        writer.write_from(&mut text.as_bytes(), false, &names.own("빠진 파일.txt".into()), now, 0o644);
     }
     writer.finish();
 }

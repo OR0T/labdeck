@@ -1,12 +1,14 @@
 # Server and jobs
 
-The Server (서버) screen displays CPU, memory, swap (when present), disks (`/` and your home directory, or the folders listed in `disks`), GPUs, per-user totals, and your own jobs. A job is one of your process groups: commands running inside tmux panes and heavy process groups outside them. Other users' command lines are never read.
+The Server (서버) screen displays CPU, memory, swap (when present), disks and their I/O (`/` and your home directory, or the folders listed in `disks`), GPUs, per-user totals, and your own jobs. A job is one of your process groups: commands running inside tmux panes and heavy process groups outside them. Other users' command lines are never read.
 
 ## Metrics and job notifications
 
 - Nothing is polled unless the Server screen is open. While open, labdeck reads `/proc` and `nvidia-smi` every second.
 - CPU and memory plots show the last minute, and each user has bars for their share of CPU, memory, and GPU memory.
 - Set `LABDECK_NVIDIA_SMI=/path/to/nvidia-smi` (or `nvidia_smi` in `config.toml`) if `nvidia-smi` is not on `PATH`, or set it to an empty value to hide GPU metrics.
+- Disk I/O (디스크 입출력) shows, for each listed disk, how fast it is read and written and the part of the time it is busy (for a RAID, its busiest disk), and how much of the last ten seconds something waited for a disk (디스크 대기, from `/proc/pressure/io`). Jobs show their own reads and writes. Only what reaches the disks counts, not what the page cache answers. A disk that is not on this machine, such as a network folder, has no row.
+- Linux tells each user only the reads and writes of their own processes. To see the other users too, let a monitor that runs as root write their rates to a file, and link it as `user-io.tsv` in labdeck's state folder (`labdeck config` prints it as `state`). The file has a line `# scanned_at_unix=<time>`, then `<user><TAB><bytes read per second><TAB><bytes written per second>` lines. Numbers older than 30 seconds are ignored.
 - Home directories (홈 디렉토리) shows how much of the disk each account's home takes up. Adding them up looks at every file, so it runs at most once a day, when the Server screen is open, at the lowest priority; 다시 재기 counts again at once, and the last result is kept across restarts. Folders you may not read and other disks mounted inside a home are left out of the sum and named under it (`≥` marks a sum with unreadable folders). Accounts come from `getent passwd` (UID 1000 and up); set `LABDECK_GETENT` (or `getent` in `config.toml`) to an empty value to turn it off.
 - Notify (알림) on a job alerts you while the app is open when that job finishes.
 - Jobs cannot be stopped from the Server screen; stop them from the pane's terminal.

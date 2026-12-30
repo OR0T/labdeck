@@ -190,6 +190,14 @@ it("wraps pasted text when the program asked for that", () => {
   expect(paste.defaultPrevented).toBe(true);
 });
 
+it("takes the mark that ends a paste out of what is pasted", () => {
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  Object.assign(paste, { clipboardData: { getData: () => "a\x1b[201~\nrm b" } });
+  field.dispatchEvent(paste);
+  expect(sent.join("")).not.toContain("\x1b[201~\r");
+  expect(sent.join("")).toContain("a\rrm b");
+});
+
 it("keeps a paste to itself, so nothing around the field sends it a second time", () => {
   let outside = 0;
   const heard = () => outside++;

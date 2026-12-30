@@ -48,6 +48,25 @@ describe("api", () => {
     await expect(api.get("/api/tmux")).rejects.toMatchObject({ status: 0, code: "offline" });
   });
 
+  it("a question whose answer never comes is given up, and a change is not", async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: (AbortSignal | null | undefined)[] = [];
+      vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) => new Promise((_, no) => {
+        signals.push(init?.signal);
+        init?.signal?.addEventListener("abort", () => no(new DOMException("late", "AbortError")));
+      })));
+      const asked = api.get("/api/tmux").catch((e) => e);
+      void api.post("/api/commands", { text: "ls" });
+      void api.get("/api/files/gds/info?path=/a.gds");
+      await vi.advanceTimersByTimeAsync(91_000);
+      expect(await asked).toMatchObject({ status: 0, code: "offline" });
+      expect([signals[1], signals[2]]).toEqual([undefined, undefined]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("204 resolves to undefined and JSON bodies are parsed", async () => {
     respond(204);
     expect(await api.post("/api/auth/logout")).toBeUndefined();

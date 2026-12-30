@@ -235,6 +235,8 @@ export function FileList(props: FileListProps) {
     const scroller = scrollRef.current;
     if (!scroller) return;
     const rect = scroller.getBoundingClientRect();
+    // The scrollbar: what is chosen stays.
+    if (e.clientX >= rect.left + scroller.clientWidth || e.clientY >= rect.top + scroller.clientHeight) return;
     const x0 = e.clientX - rect.left + scroller.scrollLeft;
     const y0 = e.clientY - rect.top + scroller.scrollTop;
     let moved = false;

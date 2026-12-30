@@ -15,6 +15,19 @@ const rowsOf = async (scope: Scope) => (await view(scope)).rows;
 const shown = async (scope: Scope) => (await rowsOf(scope)).join("\n");
 const fontSize = async (scope: Scope) => (await view(scope)).fontSize;
 
+/** Take both readings from one frame after "seq 1 300" and the shell prompt.
+ * A redraw between two reads can leave an empty first row, which Number turns into zero. */
+async function sequenceWindow(scope: Scope) {
+  let lines: string[] = [];
+  await expect.poll(async () => {
+    lines = await rowsOf(scope);
+    const last = lines.length - 2;
+    return last > 0 && lines[last].trim() === "300" && lines[0].trim() === String(300 - last);
+  }, { message: "the visible sequence ends at 300 above the prompt" }).toBe(true);
+  const first = async () => Number((await rowsOf(scope))[0]?.trim() || NaN);
+  return { before: Number(lines[0].trim()), rows: lines.length, first };
+}
+
 /** Where on the page the last row that shows `text` is. */
 async function rowBox(scope: Scope, text: string) {
   const rows = await rowsOf(scope);
@@ -437,6 +450,23 @@ for (const each of ["dom", "webgl"] as const) {
       await expect(terminal(page)).toHaveCSS("background-color", "rgb(16, 25, 48)");
     });
 
+    test("the owl themes colour the app and its terminal, one dark and one light", async ({ lab, signedIn: page }) => {
+      const root = page.locator("html");
+      for (const [name, id, app, ground] of [
+        ["올빼미 밤", "owl", "rgb(1, 22, 39)", "rgb(1, 22, 39)"],
+        ["올빼미 낮", "owl-light", "rgb(243, 239, 231)", "rgb(250, 246, 237)"],
+      ]) {
+        await page.goto(`${lab.url}/settings`);
+        await page.getByLabel("화면 테마").selectOption({ label: name });
+        await expect(root).toHaveAttribute("data-theme", id);
+        await expect(page.locator("body")).toHaveCSS("background-color", app);
+        await open(lab, page);
+        await expect(root).toHaveAttribute("data-term", id);
+        await expect(terminal(page)).toHaveCSS("background-color", ground);
+        await expect.poll(async () => colourAt(page, await blank(page))).toBe(ground);
+      }
+    });
+
     test("the raw design looks like the Mac's own tools and is remembered", async ({ lab, signedIn: page }) => {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.goto(`${lab.url}/settings`);
@@ -469,12 +499,9 @@ for (const each of ["dom", "webgl"] as const) {
       await term.locator(".xterm-screen").click();
       await page.keyboard.type("seq 1 300");
       await page.keyboard.press("Enter");
-      const first = async () => Number((await rowsOf(term))[0].trim());
-      // The command line has a 300 in it too: the last number stands alone in its line.
-      await expect.poll(() => shown(term)).toMatch(/^300\s*$/m);
-      const rows = Number(await term.getAttribute("data-rows"));
+      const { before, rows, first } = await sequenceWindow(term);
+      await expect(term).toHaveAttribute("data-rows", String(rows));
       const cell = (await term.locator(".xterm-screen").boundingBox())!.height / rows;
-      const before = await first();
       // The browser scales what a real wheel tells by the screen's density, so the turn is told here as the page hears it.
       const wheel = (deltaY: number) => term.locator(".xterm-screen").evaluate((screen, by) => void screen.dispatchEvent(new WheelEvent("wheel", { deltaY: by, bubbles: true, cancelable: true })), deltaY);
       // One turn of ten lines' height is ten lines.
@@ -574,12 +601,8 @@ for (const each of ["dom", "webgl"] as const) {
         await tile.locator(".xterm-screen").click();
         await page.keyboard.type("seq 1 300");
         await page.keyboard.press("Enter");
-        const first = async () => Number((await rowsOf(tile))[0].trim());
-        // The command line has a 300 in it too: the last number stands alone in its line.
-        await expect.poll(() => shown(tile)).toMatch(/^300\s*$/m);
-        const before = await first();
+        const { before, rows, first } = await sequenceWindow(tile);
         const box = (await tile.locator(".xterm-screen").boundingBox())!;
-        const rows = (await rowsOf(tile)).length;
         await tile.locator(".xterm-screen").evaluate((screen, by) => void screen.dispatchEvent(new WheelEvent("wheel", { deltaY: by, bubbles: true, cancelable: true })), (-10 * box.height) / rows);
         await expect.poll(first, { message: `pane ${pane}` }).toBe(before - 10);
         // A real wheel over the pane, wherever the keyboard is: it reaches this pane too.

@@ -12,7 +12,7 @@ mod listing;
 mod npy;
 mod office;
 mod ops;
-mod safety;
+pub(super) mod safety;
 mod search;
 mod text;
 mod trash;

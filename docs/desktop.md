@@ -18,8 +18,8 @@ On screens 600 px wide or more (tablets, unfolded phones, laptops, desktops), la
 
 All appearance settings are saved per device in Settings (설정):
 
-- App theme: follow device, light, dark, night, or warm.
-- Terminal theme: match app, light, dark, night, or warm.
+- App theme: follow device, light, dark, night, warm, or the owl pair (올빼미 밤 for a dim room, 올빼미 낮 for a bright one).
+- Terminal theme: match app, or any of the same themes.
 - Design (디자인): labdeck's default look or Mac-like (Mac 그대로), which uses system fonts (SF and SF Mono), tighter corners, plain greys, and a black terminal with iTerm-like colours.
 - Wallpaper (배경화면): choose a built-in wallpaper or upload your own image.
 

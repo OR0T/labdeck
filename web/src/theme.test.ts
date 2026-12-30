@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyTheme, isDarkTheme, NIGHT_COLOURS, shown, shownDesign, shownTerminal, terminalColours } from "./theme";
+import { applyTheme, isDarkTheme, NIGHT_COLOURS, OWL_COLOURS, OWL_LIGHT_COLOURS, shown, shownDesign, shownTerminal, terminalColours } from "./theme";
 
 const tokensCss = readFileSync(resolve(__dirname, "tokens.css"), "utf8");
 
@@ -45,6 +45,16 @@ describe("shown", () => {
     expect(shown("night", true)).toBe("night");
     expect(shown("night", false)).toBe("night");
     expect(shown("system", true)).toBe("dark");
+  });
+  it("has an owl pair that is chosen, never followed", () => {
+    for (const owl of ["owl", "owl-light"] as const) {
+      expect(shown(owl, true)).toBe(owl);
+      expect(shown(owl, false)).toBe(owl);
+      expect(shownTerminal(owl, "light")).toBe(owl);
+      expect(shownTerminal("app", owl)).toBe(owl);
+    }
+    expect(isDarkTheme("owl")).toBe(true);
+    expect(isDarkTheme("owl-light")).toBe(false);
   });
   it("falls back to the device for a value it does not know", () => {
     expect(shown("purple" as never, true)).toBe("dark");
@@ -180,4 +190,30 @@ describe("night contrast", () => {
       }
     }
   });
+});
+
+describe("owl contrast", () => {
+  for (const [name, palette] of [
+    ["owl", OWL_COLOURS],
+    ["owl-light", OWL_LIGHT_COLOURS],
+  ] as const) {
+    it(`keeps words readable in ${name} (>= 4.5:1)`, () => {
+      const app = readBlock(tokensCss, `:root[data-theme="${name}"]`);
+      const term = readBlock(tokensCss, `:root[data-term="${name}"]`);
+      const pairs: [string, string][] = [
+        ...["--ink", "--muted", "--accent", "--waiting", "--danger"].flatMap((ink) => [[app[ink], app["--bg"]], [app[ink], app["--surface"]]] as [string, string][]),
+        [app["--on-accent"], app["--accent"]],
+        [app["--good-ink"], app["--good-bg"]],
+        [app["--accent"], app["--good-bg"]],
+        [app["--bad-ink"], app["--bad-bg"]],
+        [app["--danger"], app["--bad-bg"]],
+        [app["--waiting"], app["--warn-bg"]],
+        [term["--term-fg"], term["--term-bg"]],
+        [term["--term-muted"], term["--term-bg"]],
+      ];
+      for (const [key, colour] of Object.entries(palette)) if (key !== "black" && key !== "selectionBackground") pairs.push([colour as string, term["--term-bg"]]);
+      pairs.push([term["--term-fg"], palette.selectionBackground!]);
+      for (const [ink, ground] of pairs) expect(contrast(ink, ground), `${ink} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    });
+  }
 });

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { later } from "../later";
+import { Mishap } from "../Mishap";
+import { raise } from "../notices/bus";
+import { strings } from "../strings";
 import type { QuickLookProps } from "./QuickLook";
 import { type FileEntry } from "./types";
 
@@ -31,7 +34,15 @@ export function useLook(): [(path: string) => void, React.ReactNode] {
     look,
     createPortal(
       <div onMouseDown={own} onClick={own} onKeyDown={own} onTouchStart={own}>
-        <QuickLook dirPath={path.slice(0, cut) || "/"} items={[entry]} index={0} onIndexChange={() => undefined} onClose={() => setPath(null)} onSaved={() => undefined} />
+        <Mishap
+          at={path}
+          onFail={() => {
+            setPath(null);
+            raise({ title: strings.mishap.file, text: entry.name, to: `/files?path=${encodeURIComponent(path.slice(0, cut) || "/")}` });
+          }}
+        >
+          <QuickLook dirPath={path.slice(0, cut) || "/"} items={[entry]} index={0} onIndexChange={() => undefined} onClose={() => setPath(null)} onSaved={() => undefined} />
+        </Mishap>
       </div>,
       document.body,
     ),

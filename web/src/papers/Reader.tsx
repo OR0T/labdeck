@@ -12,6 +12,7 @@ import { openPath } from "../reviews/Reviews";
 import { strings } from "../strings";
 import { Dialog } from "../ui/Dialog";
 import type { Library } from "./Papers";
+import { leftOf } from "./left";
 import "./papers.css";
 
 const t = strings.papers;
@@ -23,6 +24,7 @@ function bookOf(path: string) {
   return new Notebook({
     load: () => api.get<Notes>(notesUrl(path)),
     save: (notes, leaving) => api.put<{ rev: number }>(notesUrl(path), notes, leaving && JSON.stringify(notes).length < KEPT_ALIVE),
+    ...leftOf(path),
     stale: (error) => error instanceof ApiError && error.code === "stale",
   });
 }

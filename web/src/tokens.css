@@ -129,6 +129,66 @@
   --term-muted: #8a7b68;
 }
 
+:root[data-theme="owl"] {
+  --bg: #011627;
+  --surface: #0b2539;
+  --ink: #d6deeb;
+  --muted: #9cb2c6;
+  --line: #1d3b53;
+  --accent: #82aaff;
+  --on-accent: #011627;
+  --waiting: #f5b368;
+  --danger: #ff8683;
+  --good-bg: #0c3a40;
+  --good-ink: #7fdbca;
+  --bad-bg: #3d1c2b;
+  --bad-ink: #ffaaa7;
+  --warn-bg: #35301f;
+  --well: #010f1b;
+  --raised: #1d3b53;
+  --on-raised-muted: #c3d0dd;
+
+  color-scheme: dark;
+}
+
+:root[data-term="owl"] {
+  --term-bg: #011627;
+  --term-fg: #d6deeb;
+  --term-bar: #0b2942;
+  --term-key: #1d3b53;
+  --term-muted: #8aa3b8;
+}
+
+:root[data-theme="owl-light"] {
+  --bg: #f3efe7;
+  --surface: #fcf9f3;
+  --ink: #403f53;
+  --muted: #5f5c69;
+  --line: #e4ddd1;
+  --accent: #2f62c0;
+  --on-accent: #ffffff;
+  --waiting: #9a4f08;
+  --danger: #b82d2d;
+  --good-bg: #e2f0e4;
+  --good-ink: #0a5b44;
+  --bad-bg: #fae4dd;
+  --bad-ink: #8f2323;
+  --warn-bg: #f8ebca;
+  --well: #eae5da;
+  --raised: #403f53;
+  --on-raised-muted: #d6d0cd;
+
+  color-scheme: light;
+}
+
+:root[data-term="owl-light"] {
+  --term-bg: #faf6ed;
+  --term-fg: #403f53;
+  --term-bar: #ece6da;
+  --term-key: #fdfbf6;
+  --term-muted: #6d6975;
+}
+
 /* The "raw" design: the system's own faces, small corners and plain greys, so the app
    sits beside Finder, Xcode and iTerm without looking like a visitor. */
 :root[data-design="raw"] {
