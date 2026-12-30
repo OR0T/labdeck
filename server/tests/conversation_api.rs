@@ -29,6 +29,13 @@ impl World {
         self.tmux.run(&["new-window", "-d", "-t", "base:", "-n", name, program]);
         let out = self.tmux.run(&["display-message", "-p", "-t", &format!("base:{name}"), "#{pane_id} #{pane_pid}"]);
         let (id, pid) = out.split_once(' ').unwrap();
+        // tmux can answer before the child has taken the pane's terminal.
+        let has_terminal = || std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()
+            .and_then(|s| Some(s.rsplit_once(')')?.1.split_whitespace().nth(4)? != "0"));
+        for _ in 0..200 {
+            if has_terminal() != Some(false) { break; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         (id.to_string(), pid.parse().unwrap())
     }
 
