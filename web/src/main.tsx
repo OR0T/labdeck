@@ -11,9 +11,6 @@ import { App } from "./App";
 import { keepBackspace } from "./backspace";
 import { followDevice } from "./theme";
 
-// Only Safari on an iPhone or iPad says this, of an app opened from the home screen (tokens.css).
-if ((navigator as { standalone?: boolean }).standalone) document.documentElement.dataset.homeScreen = "";
-
 followDevice();
 keepBackspace();
 startAhead();

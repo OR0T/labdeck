@@ -1522,12 +1522,13 @@ test("the menu bar stands under the band an iPad draws below its status bar, how
   });
   expect(letters).toBeGreaterThanOrEqual(60);
 
-  // From the home screen: the page may begin under the status bar and be told of none.
+  // From the home screen the iPad may lay the page under a solid status bar and tell it of none:
+  // there is no band then, and the bar begins where the page does.
   await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
   await page.reload();
   await expect.poll(barAt).toBe(54);
   await told(0);
-  await expect.poll(barAt).toBe(22);
+  await expect.poll(barAt).toBe(0);
 });
 
 test("the title bar of full windows is kept by its pin, in room of its own, until it is let go", async ({ lab, signedIn: page }) => {
